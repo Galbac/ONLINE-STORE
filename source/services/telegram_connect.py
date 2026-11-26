@@ -1,5 +1,6 @@
 import secrets
 from source.config.settings import settings
+from source.errors.notification import NotificationTelegramDisabledError
 from source.db.models.user import User
 from source.schemas.pydantic.telegram import TelegramConnectResponse, TelegramStatusResponse
 from source.services.redis import RedisService
@@ -20,11 +21,14 @@ class TelegramConnectService:
                 is_connected=True,
             )
 
+        if not settings.telegram.enabled or not settings.telegram.bot_username:
+            raise NotificationTelegramDisabledError
+
         token = secrets.token_urlsafe(16)
         ttl = 600
         await redis_service.set(f"tg_connect:{token}", str(user.id), ttl_seconds=ttl)
 
-        bot_name = getattr(settings.telegram, "bot_username", "GroceryStoreShopBot")
+        bot_name = settings.telegram.bot_username.lstrip("@")
         url = f"https://t.me/{bot_name}?start={token}"
 
         return TelegramConnectResponse(

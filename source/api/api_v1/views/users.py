@@ -14,6 +14,7 @@ from source.errors.auth import (
     PhoneOtpExpiredError,
     PhoneOtpInvalidError,
     PhoneOtpRateLimitError,
+    PhoneVerificationUnavailableError,
     UserDeleteConfirmationRequiredError,
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
@@ -272,6 +273,8 @@ async def send_phone_otp(
             user=current_user,
             ip_address=client_ip,
         )
+    except PhoneVerificationUnavailableError as error:
+        raise HTTPException(status_code=503, detail="Подтверждение телефона временно недоступно") from error
     except PhoneOtpRateLimitError as error:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -312,6 +315,9 @@ async def verify_phone_otp(
         )
         await commiter.commit()
         return response
+    except PhoneVerificationUnavailableError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=503, detail="Подтверждение телефона временно недоступно") from error
     except PhoneOtpExpiredError as error:
         await commiter.rollback()
         raise HTTPException(

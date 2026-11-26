@@ -39,7 +39,7 @@ async def get_public_store_settings(
         )
         for item in normalized_sched
     ]
-    working_hours = getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched)
+    working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
     return PublicStoreSettingsResponse(
         shop_name=store_settings.shop_name,

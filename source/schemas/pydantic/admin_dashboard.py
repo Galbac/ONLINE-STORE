@@ -148,7 +148,7 @@ class TopProductItem(BaseModel):
     current_stock: Decimal
     unit: str
     abc_group: str = "A"
-    xyz_group: str = "X"
+    xyz_group: str | None = None
 
 
 class MarketBasketPairItem(BaseModel):
@@ -188,8 +188,8 @@ class CourierRatingItem(BaseModel):
     id: int
     name: str
     delivered_orders_count: int
-    tips_amount: Decimal = Decimal("0.00")
-    rating: float = 4.9
+    tips_amount: Decimal | None = None
+    rating: float | None = None
 
 
 class LoyaltyAnalyticsSummary(BaseModel):
@@ -236,8 +236,8 @@ class InventorySummary(BaseModel):
     low_stock_count: int
     total_stock_value: Decimal
     active_stock_alerts: int
-    estimated_lost_revenue: Decimal = Field(default=Decimal("0.00"))
-    turnover_days: int = 14
+    estimated_lost_revenue: Decimal | None = None
+    turnover_days: int | None = None
     top_stock_alerts: list[StockAlertProductItem] = Field(default_factory=list)
 
 
@@ -245,19 +245,21 @@ class RetentionCohortItem(BaseModel):
     cohort_name: str
     users_count: int
     m0: float = 100.0
-    m1: float = 0.0
-    m2: float = 0.0
-    m3: float = 0.0
+    m1: float | None = None
+    m2: float | None = None
+    m3: float | None = None
 
 
 class OperationsAnalytics(BaseModel):
-    picking_minutes: int = 12
-    transit_minutes: int = 18
-    total_lifecycle_minutes: int = 30
+    picking_minutes: int | None = None
+    transit_minutes: int | None = None
+    total_lifecycle_minutes: int | None = None
+    nps_score: float | None = None
+    on_time_delivery_percent: float | None = None
     cancel_rate_percent: float = 0.0
-    csat_score: float = 4.8
+    csat_score: float | None = None
     total_reviews_count: int = 0
-    total_tips_amount: Decimal = Field(default=Decimal("0.00"))
+    total_tips_amount: Decimal | None = None
     top_couriers: list[CourierRatingItem] = Field(default_factory=list)
 
 
@@ -274,7 +276,7 @@ class FinancialSummary(BaseModel):
     total_discount: Decimal
     total_promo_discount: Decimal
     promo_depth_percent: float = Field(default=0.0)
-    acquiring_saved_amount: Decimal = Field(default=Decimal("0.00"))
+    acquiring_saved_amount: Decimal | None = None
     currency: str = "RUB"
 
 
@@ -304,4 +306,5 @@ class AdminAnalyticsResponse(BaseModel):
     hourly_distribution: list[HourlySalesItem]
     customers: CustomerAnalytics
     inventory: InventorySummary
+    sales_timeline_group_by: Literal["day", "month"] = "day"
     sales_timeline: list[AdminSalesSeriesItem]

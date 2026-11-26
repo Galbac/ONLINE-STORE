@@ -20,6 +20,7 @@ from source.errors.auth import (
     PaymentCancellationStatusNotAllowedError,
     PaymentConfirmationNotSupportedError,
     PaymentConfirmationStatusNotAllowedError,
+    PaymentConfirmationAmountMismatchError,
     PaymentNotFoundError,
     PaymentProviderConfirmError,
     PaymentProviderCancelError,
@@ -528,6 +529,7 @@ class PaymentService:
 
         active_payment = None
         try:
+            await session.refresh(order, with_for_update=True)
             order_service.validate_order_for_payment(order=order, user=user)
             active_payment = await payment_repository.get_active_by_order_id(
                 session=session, order_id=order.id
@@ -758,12 +760,17 @@ class PaymentService:
             raise PaymentNotFoundError
         if order.user_id != user.id:
             raise PaymentAccessDeniedError
+        await session.refresh(order, with_for_update=True)
+        await session.refresh(payment, with_for_update=True)
         if payment.status == "paid":
             raise PaymentAlreadyConfirmedError
         if payment.status not in {"waiting_for_capture", "authorized"}:
             raise PaymentConfirmationStatusNotAllowedError
         if settings.payments.capture_mode != "manual":
             raise PaymentConfirmationNotSupportedError
+
+        if amount is not None and amount != payment.amount:
+            raise PaymentConfirmationAmountMismatchError
 
         try:
             provider_status = await payment_provider_service.confirm_payment(
@@ -855,6 +862,8 @@ class PaymentService:
             raise PaymentNotFoundError
         if order.user_id != user.id:
             raise PaymentAccessDeniedError
+        await session.refresh(order, with_for_update=True)
+        await session.refresh(payment, with_for_update=True)
         if payment.status == "paid":
             raise PaymentAlreadyPaidError
         if payment.status not in {"pending", "waiting_for_capture", "authorized"}:
@@ -935,13 +944,16 @@ class PaymentService:
         )
         if payment is None:
             raise PaymentNotFoundError
-        if payment.status != "paid":
-            raise PaymentNotPaidError
         order = await order_repository.get_by_id(
             session=session, order_id=payment.order_id
         )
         if order is None:
             raise PaymentNotFoundError
+
+        await session.refresh(order, with_for_update=True)
+        await session.refresh(payment, with_for_update=True)
+        if payment.status != "paid":
+            raise PaymentNotPaidError
 
         already_refunded = await refund_repository.sum_refunded_by_payment_id(
             session=session,

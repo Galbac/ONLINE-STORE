@@ -5,6 +5,7 @@ from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
 from source.errors.legal_document import EmptyLegalDocumentUpdateError, LegalDocumentNotFoundError
 from source.repositories.legal_document import LegalDocumentRepository
+from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.schemas.pydantic.legal_document import (
     AdminLegalDocumentListItemResponse,
     AdminLegalDocumentUpdateRequest,
@@ -97,11 +98,11 @@ class LegalDocumentService:
             await audit_log_service.log_action(
                 session=session,
                 user_id=user.id,
-                action="admin.legal_document.update",
-                entity_type="legal_document",
-                entity_id=updated_doc.id,
-                before=before_state,
-                after=update_fields,
+                audit_log_repository=AdminAuditLogRepository(),
+                login=user.email or user.phone or str(user.id),
+                event="admin.legal_document.update",
+                details={"entity_type": "legal_document", "entity_id": updated_doc.id,
+                         "before": before_state, "after": update_fields},
             )
 
         await commiter.commit()

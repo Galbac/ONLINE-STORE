@@ -26,21 +26,27 @@ class OrderTrackingService:
             return None
 
         history = await order_status_history_repository.get_by_order_id(session=session, order_id=order_id)
-        history_map = {h.status: h.created_date for h in history}
-
         is_cancelled = order.status == "cancelled"
-
+        is_pickup = order.delivery_type == "pickup"
+        aliases = {"new": "created", "pending_payment": "created", "in_delivery": "delivering",
+                   "awaiting_confirmation": "confirmed"}
+        aliases.update({"assembled": "ready_for_pickup", "delivered": "completed"} if is_pickup else {"completed": "delivered"})
+        history_map = {aliases.get(h.status, h.status): h.created_date for h in history}
         all_steps = [
             ("created", "Заказ оформлен", "Мы получили ваш заказ и проверяем позиции"),
             ("confirmed", "Подтвержден", "Заказ подтвержден и отправлен на сборку"),
-            ("assembling", "Сборка заказа", "Сборщик комплектует самые свежие продукты"),
-            ("in_delivery", "Курьер в пути", "Заказ передан в доставку и направляется к вам"),
-            ("delivered", "Доставлен", "Заказ успешно вручен покупателю"),
+            ("assembling", "Сборка заказа", "Сборщик комплектует заказ"),
         ]
-
-        # Determine index of current status
+        all_steps += [
+            ("ready_for_pickup", "Готов к выдаче", "Заказ можно забрать в выбранном магазине"),
+            ("completed", "Получен", "Заказ выдан покупателю"),
+        ] if is_pickup else [
+            ("assembled", "Собран", "Заказ готов к передаче курьеру"),
+            ("delivering", "Курьер в пути", "Заказ передан в доставку"),
+            ("delivered", "Доставлен", "Заказ вручен покупателю"),
+        ]
         status_indices = {step[0]: i for i, step in enumerate(all_steps)}
-        current_idx = status_indices.get(order.status, 0)
+        current_idx = status_indices.get(aliases.get(order.status, order.status), 0)
 
         steps: list[OrderTrackingStep] = []
         if is_cancelled:
@@ -83,7 +89,7 @@ class OrderTrackingService:
                     )
                 )
 
-        est_delivery = "Сегодня в течение 45-60 минут" if order.status in {"confirmed", "assembling", "in_delivery"} else None
+        est_delivery = None
 
         return OrderTrackingResponse(
             order_id=order.id,

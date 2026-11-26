@@ -119,6 +119,13 @@ class AddressUpdateRequest(BaseModel):
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
 
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AddressUpdateRequest":
+        for field in ('city', 'street', 'house', 'is_default'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
+
 
 class AddressListResponse(BaseModel):
     items: list[AddressResponse]

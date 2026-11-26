@@ -30,11 +30,17 @@ from source.schemas.pydantic.order import (
 )
 from source.services.admin_auth import PermissionService
 from source.services.admin_order import AdminOrderService
+from source.config.settings import settings
 from source.services.admin_order_print import AdminOrderPrintService
 from source.services.order_cache import OrderCacheService
 from source.services.order_status import OrderStatusService
 from source.services.product_cache import ProductCacheService
 from source.services.stock import StockService
+
+
+@pytest.fixture(autouse=True)
+def configured_one_c_endpoint(monkeypatch):
+    monkeypatch.setattr(settings.one_c, "api_url", "https://one-c.example.test")
 
 
 class FakeRedisService:
@@ -77,7 +83,7 @@ class FakeOrderRepository:
         self.count_calls += 1
         return len(self._filter(query))
 
-    async def admin_get_by_id(self, *, session, order_id: int):
+    async def admin_get_by_id(self, *, session, order_id: int, for_update: bool = False):
         self.list_calls += 1
         return next((order for order in self.orders if order.id == order_id), None)
 
@@ -257,7 +263,7 @@ class FakeProductRepository:
             ),
         ]
 
-    async def get_by_ids(self, *, session, product_ids: list[int]):
+    async def get_by_ids(self, *, session, product_ids: list[int], for_update: bool = False):
         product_ids_set = set(product_ids)
         return [product for product in self.products if product.id in product_ids_set]
 
@@ -435,7 +441,7 @@ class FakePaymentService:
     def __init__(self) -> None:
         self.refund_requested = False
 
-    async def create_refund_request(self, *, order) -> None:
+    async def create_refund_request(self, *, order, session=None, payment_repository=None, **kwargs) -> None:
         self.refund_requested = True
 
 

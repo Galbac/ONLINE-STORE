@@ -1,0 +1,60 @@
+import json
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from source.config.settings import settings
+from source.errors.auth import PhoneVerificationUnavailableError, PhoneOtpInvalidError
+from source.services.sms import SmsService
+from source.services.user import UserService
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    monkeypatch.setattr(settings.sms, "enabled", True)
+    monkeypatch.setattr(settings.sms, "api_id", "test-only")
+    monkeypatch.setattr(settings.app, "phone_otp_test_mode", False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,recipient_status", [(100,100),(100,207),(201,100)])
+async def test_sms_checks_both_provider_and_recipient_status(monkeypatch, configured, status, recipient_status):
+    def send(request, timeout):
+        assert b"api_id=test-only" in request.data
+        assert b"to=79990000003" in request.data
+        return BytesIO(json.dumps({"status_code":status,"sms":{"79990000003":{"status_code":recipient_status,"sms_id":"test-1"}}}).encode())
+    monkeypatch.setattr("source.services.sms.urlopen", send)
+    if (status,recipient_status)==(100,100):
+        await SmsService().send_code(phone="+79990000003",code="8542")
+    else:
+        with pytest.raises(PhoneVerificationUnavailableError): await SmsService().send_code(phone="+79990000003",code="8542")
+
+
+@pytest.mark.asyncio
+async def test_failed_delivery_never_stores_otp(monkeypatch, configured):
+    monkeypatch.setattr(SmsService, "send_code", AsyncMock(side_effect=PhoneVerificationUnavailableError))
+    redis=AsyncMock(); redis.exists.return_value=False
+    user=SimpleNamespace(phone="+79990000003",is_active=True,is_deleted=False)
+    with pytest.raises(PhoneVerificationUnavailableError): await UserService().send_phone_verification_otp(redis_service=redis,user=user,ip_address="127.0.0.1")
+    assert all("phone_otp:code:" not in call.args[0] for call in redis.set.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_real_sms_otp_is_random_and_matches_stored_code(monkeypatch, configured):
+    send=AsyncMock(); monkeypatch.setattr(SmsService,"send_code",send)
+    monkeypatch.setattr("source.services.user.secrets.randbelow",lambda n:9876)
+    redis=AsyncMock();redis.exists.return_value=False
+    user=SimpleNamespace(phone="+79990000003",is_active=True,is_deleted=False)
+    await UserService().send_phone_verification_otp(redis_service=redis,user=user,ip_address="127.0.0.1")
+    send.assert_awaited_once_with(phone=user.phone,code="9876")
+    redis.set.assert_any_await("phone_otp:code:"+user.phone,"9876",ttl_seconds=300)
+
+
+@pytest.mark.asyncio
+async def test_five_wrong_codes_invalidate_otp(configured):
+    redis=AsyncMock();redis.get.return_value="9876";redis.incr.return_value=5
+    user=SimpleNamespace(phone="+79990000003",is_active=True,is_deleted=False)
+    with pytest.raises(PhoneOtpInvalidError): await UserService().verify_phone_otp(session=AsyncMock(),redis_service=redis,user_cache_service=AsyncMock(),auth_cache_service=AsyncMock(),profile_cache_service=AsyncMock(),user=user,otp_code="0000")
+    redis.delete.assert_awaited_with("phone_otp:code:"+user.phone)

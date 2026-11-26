@@ -3,6 +3,9 @@ from datetime import datetime
 
 from source.config.settings import settings
 from source.db.models.product import Product
+from source.db.models.product_stock import ProductStock
+from source.db.models.order_item import OrderItem
+from sqlalchemy import func, select, update
 from source.errors.auth import (
     CartInsufficientStockError,
     CartPieceQuantityMustBeIntegerError,
@@ -89,6 +92,21 @@ class StockService:
                     },
                 )
         return unavailable_items
+
+    async def complete_order_reservation(self, *, session, order) -> None:
+        if order.fulfilling_store_id is None:
+            return
+        result = await session.execute(
+            select(OrderItem.product_id, func.sum(OrderItem.quantity))
+            .where(OrderItem.order_id == order.id).group_by(OrderItem.product_id)
+        )
+        for product_id, quantity in result.all():
+            await session.execute(
+                update(ProductStock).where(
+                    ProductStock.product_id == product_id,
+                    ProductStock.pickup_point_id == order.fulfilling_store_id,
+                ).values(reserved_quantity=func.greatest(0, ProductStock.reserved_quantity - quantity))
+            )
 
     async def reserve_items(self, *, products_by_id: dict[int, Product], cart_items: list, session=None, store_id=None) -> None:
         if store_id is not None:

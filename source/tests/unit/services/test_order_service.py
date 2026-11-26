@@ -34,6 +34,8 @@ from source.utils.query_hash import build_query_hash
 from source.services.payment import PaymentService
 from source.services.promo_code import PromoCodeService
 from source.services.stock import StockService
+from source.db.models.product import Product
+from source.tests.fixtures.product_session import product_session
 
 
 class FakeCommiter:
@@ -51,13 +53,15 @@ class FakeCommiter:
 class FakeCartRepository:
     def __init__(self, cart) -> None:
         self.cart = cart
+        if cart is not None and not hasattr(cart, "store_id"):
+            cart.store_id = None
 
     async def get_by_user_id(self, *, session, user_id: int):
         return self.cart if self.cart and self.cart.user_id == user_id else None
 
     async def get_or_create_by_user_id(self, *, session, user_id: int):
         if self.cart is None:
-            self.cart = SimpleNamespace(id=10, user_id=user_id, promo_code_id=None)
+            self.cart = SimpleNamespace(id=10, user_id=user_id, promo_code_id=None, store_id=None)
         return self.cart
 
     async def clear_promo_code(self, *, session, cart):
@@ -72,6 +76,10 @@ class FakeCartItemRepository:
 
     async def get_by_cart_id(self, *, session, cart_id: int):
         return self.items
+
+    async def delete(self, *, session, cart_item) -> None:
+        self.items.remove(cart_item)
+        self.cleared = not self.items
 
     async def delete_by_cart_id(self, *, session, cart_id: int) -> None:
         self.items = []
@@ -127,6 +135,8 @@ class FakeAddressRepository:
 class FakePickupPointRepository:
     def __init__(self, pickup_point) -> None:
         self.pickup_point = pickup_point
+        if pickup_point is not None and not hasattr(pickup_point, "is_deleted"):
+            pickup_point.is_deleted = False
 
     async def get_by_id(self, *, session, pickup_point_id: int):
         return self.pickup_point if self.pickup_point and self.pickup_point.id == pickup_point_id else None
@@ -176,7 +186,7 @@ class FakeOrderDetailRepository:
         self.order = order
         self.requested_order_id = None
 
-    async def get_by_id(self, *, session, order_id: int):
+    async def get_by_id(self, *, session, order_id: int, for_update=False):
         self.requested_order_id = order_id
         return self.order if self.order is not None and self.order.id == order_id else None
 
@@ -379,7 +389,7 @@ def build_product(
     product_type="weight",
     quantity_step=Decimal("0.5"),
 ):
-    return SimpleNamespace(
+    return Product(
         id=product_id,
         name="Яблоки красные",
         slug=f"product-{product_id}",
@@ -390,6 +400,8 @@ def build_product(
         old_price=Decimal("180.00"),
         stock_quantity=stock_quantity,
         quantity_step=quantity_step,
+        min_quantity=quantity_step,
+        reserved_quantity=Decimal("0"),
         is_active=is_active,
         is_deleted=is_deleted,
         is_available=is_available,
@@ -522,8 +534,9 @@ async def execute_create_order(
     items = [build_cart_item()] if items is None else items
     product = build_product() if product is None else product
     cart = SimpleNamespace(id=10, user_id=1, promo_code_id=None if promo_code is None else promo_code.id) if cart is None else cart
+    cart.store_id = 1
     address = SimpleNamespace(id=5, user_id=1, is_deleted=False) if address is None else address
-    pickup_point = SimpleNamespace(id=1, is_active=True) if pickup_point is None else pickup_point
+    pickup_point = SimpleNamespace(id=1, is_active=True, is_deleted=False) if pickup_point is None else pickup_point
     commiter = FakeCommiter()
     cart_item_repository = FakeCartItemRepository(items)
     order_repository = FakeOrderRepository(fail_create=fail_create)
@@ -537,7 +550,7 @@ async def execute_create_order(
     promo_code_usage_repository = FakePromoCodeUsageRepository()
     redis_service = FakeRedisService()
     response = await OrderService().create_order(
-        session=None,
+        session=product_session([product], store_id=1),
         commiter=commiter,
         redis_service=redis_service,
         user=user,
@@ -601,7 +614,7 @@ async def execute_create_order(
 
 async def execute_get_my_orders(*, order_repository=None, order_cache_service=None, query=None):
     return await OrderService().get_my_orders(
-        session=None,
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
         query=query or OrderMyListQueryParams(),
@@ -618,7 +631,7 @@ async def execute_get_order_detail(
     product_repository=None,
 ):
     return await OrderService().get_order_detail(
-        session=None,
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
         order_id=101,
@@ -645,7 +658,7 @@ async def execute_get_order_detail(
 
 async def execute_get_order_status(*, order=None, order_cache_service=None, order_repository=None):
     return await OrderService().get_order_status(
-        session=None,
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
         order_id=101,
@@ -667,7 +680,7 @@ async def execute_repeat_order(
     cart_item_repository = FakeCartItemRepository(cart_items or [])
     cart_cache_service = FakeCartCacheService()
     response = await OrderService().repeat_order(
-        session=None,
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
         order_id=101,
@@ -713,7 +726,7 @@ async def execute_cancel_order(
     cart_cache_service = FakeCartCacheService()
     notification_service = FakeNotificationService()
     response = await OrderService().cancel_order(
-        session=None,
+        session=SimpleNamespace(info={}),
         commiter=commiter,
         redis_service=FakeRedisService(),
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
@@ -785,7 +798,7 @@ async def test_create_order_pickup_success() -> None:
 async def test_create_order_online_payment_success() -> None:
     result = await execute_create_order(payment_method="online")
     assert result.response.status == "pending_payment"
-    assert result.response.payment_url == "https://payment.example.com/pay/101"
+    assert result.response.payment_url is None
     assert result.payment_repository.created is True
 
 
@@ -804,7 +817,7 @@ async def test_create_order_empty_cart_error() -> None:
 
 @pytest.mark.asyncio
 async def test_create_order_unavailable_product_error() -> None:
-    with pytest.raises(OrderUnavailableItemsError):
+    with pytest.raises(CartEmptyError):
         await execute_create_order(product=build_product(is_available=False))
 
 
@@ -870,7 +883,7 @@ async def test_create_order_rolls_back_on_error() -> None:
     commiter = FakeCommiter()
     with pytest.raises(RuntimeError):
         await OrderService().create_order(
-            session=None,
+            session=product_session([build_product()], store_id=1),
             commiter=commiter,
             redis_service=FakeRedisService(),
             user=SimpleNamespace(id=1, is_active=True, is_deleted=False, is_phone_verified=True, role=UserRole.CUSTOMER),
@@ -881,11 +894,11 @@ async def test_create_order_rolls_back_on_error() -> None:
                 customer_name="Иван Иванов",
                 customer_phone="+79990000000",
             ),
-            cart_repository=FakeCartRepository(SimpleNamespace(id=10, user_id=1, promo_code_id=None)),
+            cart_repository=FakeCartRepository(SimpleNamespace(id=10, user_id=1, promo_code_id=None, store_id=1)),
             cart_item_repository=FakeCartItemRepository([build_cart_item()]),
             product_repository=FakeProductRepository([build_product()]),
             address_repository=FakeAddressRepository(SimpleNamespace(id=5, user_id=1, is_deleted=False)),
-            pickup_point_repository=FakePickupPointRepository(None),
+            pickup_point_repository=FakePickupPointRepository(SimpleNamespace(id=1, is_active=True, is_deleted=False)),
             promo_code_repository=FakePromoCodeRepository(),
             promo_code_usage_repository=FakePromoCodeUsageRepository(),
             order_repository=FakeOrderRepository(fail_create=True),
@@ -1317,7 +1330,8 @@ async def test_create_order_on_delivery_requires_phone_verification() -> None:
 async def test_create_order_online_payment_allows_unverified_phone() -> None:
     unverified_user = SimpleNamespace(id=1, is_active=True, is_deleted=False, is_phone_verified=False, role=UserRole.CUSTOMER)
     result = await execute_create_order(payment_method="online", user=unverified_user)
-    assert result.response.payment_url is not None
+    assert result.response.payment_url is None
+    assert result.response.status == "pending_payment"
 
 
 @pytest.mark.asyncio

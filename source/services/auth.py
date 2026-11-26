@@ -115,7 +115,12 @@ class AuthService:
         await redis_service.set(code_key, code, ttl_seconds=ttl)
         await redis_service.set(attempts_key, "0", ttl_seconds=ttl)
 
-        await email_service.send_register_otp_email(email=email, code=code)
+        try:
+            await email_service.send_register_otp_email(email=email, code=code)
+        except Exception:
+            await redis_service.delete(code_key)
+            await redis_service.delete(attempts_key)
+            raise
 
         return SendRegisterOtpResponse(
             message="Код подтверждения отправлен на вашу электронную почту",

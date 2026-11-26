@@ -155,10 +155,11 @@ async def test_get_product_facets_view_success() -> None:
     product_service_mock = AsyncMock()
     product_service_mock.get_facets.return_value = expected_facets
 
+    from types import SimpleNamespace
     response = await unwrap(get_product_facets)(
         category_id=67,
         store_id=None,
-        session=AsyncMock(),
+        session=SimpleNamespace(info={}),
         redis_service=AsyncMock(),
         product_service=product_service_mock,
         product_cache_service=AsyncMock(),

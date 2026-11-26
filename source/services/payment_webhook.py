@@ -118,7 +118,6 @@ class PaymentWebhookService:
             # The provider may notify before the payment transaction commits.
             raise RuntimeError("Payment not committed yet; retry webhook")
 
-        await session.refresh(payment, with_for_update=True)
         is_robokassa = "OutSum" in event.payload
         if payment.provider != ("robokassa" if is_robokassa else "yookassa"):
             raise InvalidPaymentWebhookPayloadError
@@ -171,6 +170,7 @@ class PaymentWebhookService:
             return PaymentWebhookResponse(message="Webhook processed")
 
         await session.refresh(order, with_for_update=True)
+        await session.refresh(payment, with_for_update=True)
         if is_robokassa and event.payload.get("Shp_order_number", order.order_number) != order.order_number:
             raise InvalidPaymentWebhookPayloadError
 
@@ -223,7 +223,7 @@ class PaymentWebhookService:
                     session=session, payment=payment, status="cancelled"
                 )
                 await order_repository.update_payment_status(
-                    session=session, order=order, payment_status="cancelled"
+                    session=session, order=order, payment_status="unpaid"
                 )
             elif event.event_type == "payment.waiting_for_capture":
                 await payment_repository.update_status(

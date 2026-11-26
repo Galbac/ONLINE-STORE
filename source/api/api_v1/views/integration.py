@@ -170,7 +170,7 @@ async def admin_sync_one_c_products(
     except OneCSyncAlreadyRunningError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Синхронизация товаров уже выполняется") from error
     except OneCSyncError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка подключения к 1С") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка подключения к 1С") from error
 
 
 @router.post(
@@ -235,7 +235,7 @@ async def admin_sync_one_c_prices(
     except OneCSyncAlreadyRunningError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Синхронизация цен уже выполняется") from error
     except OneCSyncError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка подключения к 1С") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка подключения к 1С") from error
 
 
 @router.post(
@@ -306,7 +306,7 @@ async def admin_sync_one_c_stocks(
     except OneCSyncAlreadyRunningError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Синхронизация остатков уже выполняется") from error
     except OneCSyncError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка подключения к 1С") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка подключения к 1С") from error
 
 
 @router.post(

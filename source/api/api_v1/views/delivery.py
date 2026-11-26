@@ -212,7 +212,7 @@ async def get_delivery_time_slots(
 )
 @inject
 async def calculate_delivery(
-    body: dict = Body(...),
+    body: DeliveryCalculateRequest = Body(...),
     authorization: str | None = Header(default=None),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -222,6 +222,7 @@ async def calculate_delivery(
     delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
     delivery_zone_repository: FromDishka[DeliveryZoneRepository] = None,
     address_repository: FromDishka[AddressRepository] = None,
+    pickup_point_repository: FromDishka[PickupPointRepository] = None,
 ) -> DeliveryCalculateResponse:
     try:
         data = DeliveryCalculateRequest.model_validate(body)
@@ -240,6 +241,7 @@ async def calculate_delivery(
             delivery_zone_service=delivery_zone_service,
             delivery_zone_repository=delivery_zone_repository,
             address_repository=address_repository,
+            pickup_point_repository=pickup_point_repository,
             user_id=current_user.id if current_user is not None else None,
             data=data,
         )
@@ -257,6 +259,10 @@ async def calculate_delivery(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Адрес принадлежит другому пользователю") from error
     except DeliveryAddressNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Адрес не найден") from error
+    except PickupPointNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Пункт самовывоза не найден") from error
+    except PickupPointInactiveError as error:
+        raise HTTPException(status_code=409, detail="Пункт самовывоза недоступен") from error
     except DeliveryDisabledError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Доставка отключена") from error
     except HTTPException:

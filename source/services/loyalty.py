@@ -1,3 +1,4 @@
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.common.commiter import Commiter
@@ -7,6 +8,22 @@ from source.schemas.pydantic.loyalty import LoyaltyResponse, LoyaltyTransactionR
 
 
 class LoyaltyService:
+    @staticmethod
+    def cashback_percent(balance: int) -> int:
+        return 7 if balance >= 1000 else 5 if balance >= 300 else 3
+
+    async def accrue_order_cashback(self, *, session, loyalty_repository, commiter, order) -> int:
+        account = await loyalty_repository.get_or_create_account(
+            session=session, user_id=order.user_id, for_update=True,
+        )
+        percent = self.cashback_percent(account.balance)
+        amount = int(order.final_price * Decimal(percent) / Decimal("100"))
+        await self.accrue_points(session=session, loyalty_repository=loyalty_repository,
+                                 commiter=commiter, user_id=order.user_id, amount=amount,
+                                 description=f"Кэшбэк {percent}% за заказ #{order.order_number}",
+                                 order_id=order.id, commit=False)
+        return amount
+
     async def get_loyalty_info(
         self,
         *,
@@ -18,7 +35,7 @@ class LoyaltyService:
         transactions = await loyalty_repository.get_transactions(session=session, user_id=user.id)
 
         level = "Золотой" if account.balance >= 1000 else "Серебряный" if account.balance >= 300 else "Базовый"
-        cashback_percent = 7 if account.balance >= 1000 else 5 if account.balance >= 300 else 3
+        cashback_percent = self.cashback_percent(account.balance)
 
         return LoyaltyResponse(
             balance=account.balance,
@@ -37,6 +54,7 @@ class LoyaltyService:
         amount: int,
         description: str,
         order_id: int | None = None,
+        commit: bool = True,
     ) -> None:
         if amount <= 0:
             return
@@ -48,7 +66,8 @@ class LoyaltyService:
             description=description,
             order_id=order_id,
         )
-        await commiter.commit()
+        if commit:
+            await commiter.commit()
 
     async def write_off_points(
         self,

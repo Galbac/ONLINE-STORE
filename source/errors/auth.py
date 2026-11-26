@@ -393,6 +393,10 @@ class PaymentConfirmationStatusNotAllowedError(Exception):
     pass
 
 
+class PaymentConfirmationAmountMismatchError(Exception):
+    pass
+
+
 class PaymentAlreadyConfirmedError(Exception):
     pass
 
@@ -474,4 +478,8 @@ class PhoneOtpInvalidError(Exception):
 
 
 class PhoneOtpExpiredError(Exception):
+    pass
+
+
+class PhoneVerificationUnavailableError(Exception):
     pass

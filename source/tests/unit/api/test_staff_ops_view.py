@@ -1,5 +1,6 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
+from sqlalchemy.ext.asyncio import AsyncSession
 from decimal import Decimal
 from datetime import datetime, UTC
 from fastapi import HTTPException, status
@@ -38,7 +39,8 @@ def unwrap(fn):
 
 @pytest.mark.asyncio
 async def test_assembly_workflow():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
     order_repo = AsyncMock()
     history_repo = AsyncMock()
     commiter = AsyncMock()
@@ -84,7 +86,8 @@ async def test_assembly_workflow():
 
 @pytest.mark.asyncio
 async def test_courier_workflow_with_notifications_and_cashback():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
     order_repo = AsyncMock()
     history_repo = AsyncMock()
     loyalty_repo = AsyncMock()
@@ -98,6 +101,7 @@ async def test_courier_workflow_with_notifications_and_cashback():
         id=2,
         order_number="ORD-002",
         user_id=30,
+        payment_method="on_delivery",
         status="assembled",
         customer_name="Покупатель",
         customer_phone="+79990000000",
@@ -119,7 +123,7 @@ async def test_courier_workflow_with_notifications_and_cashback():
         telegram_service=telegram_service,
         commiter=commiter,
     )
-    assert res_take.status == "in_delivery"
+    assert res_take.status == "delivering"
     assert telegram_service.send_message.called
 
     # Mark delivered
@@ -135,13 +139,14 @@ async def test_courier_workflow_with_notifications_and_cashback():
         commiter=commiter,
     )
     assert res_deliv.status == "delivered"
-    assert loyalty_service.accrue_points.called
+    assert loyalty_service.accrue_order_cashback.called
     assert telegram_service.send_message.called
 
 
 @pytest.mark.asyncio
 async def test_feedback_and_reply():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
     feedback_repo = AsyncMock()
     feedback_service = AsyncMock()
     email_service = AsyncMock()
@@ -177,7 +182,8 @@ async def test_feedback_and_reply():
 
 @pytest.mark.asyncio
 async def test_reviews_moderation():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
     review_repo = AsyncMock()
     review_service = AsyncMock()
     commiter = AsyncMock()
@@ -198,7 +204,8 @@ async def test_reviews_moderation():
 
 @pytest.mark.asyncio
 async def test_csv_exports():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
     admin = User(id=1, name="Админ", role=UserRole.ADMIN, is_active=True)
 
     # Mock empty query results

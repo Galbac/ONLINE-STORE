@@ -221,6 +221,13 @@ class AdminPromoCodeUpdateRequest(BaseModel):
             raise ValueError("Дата начала должна быть строго раньше даты окончания")
         return self
 
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminPromoCodeUpdateRequest":
+        for field in ('code', 'discount_type', 'discount_value', 'is_active'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
+
 
 class AdminPromoCodeProductResponse(BaseModel):
     id: int

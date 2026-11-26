@@ -25,8 +25,44 @@ from source.schemas.pydantic.order import (
 from source.services.loyalty import LoyaltyService
 from source.services.notifications import TelegramNotificationService
 from source.services.web_push import WebPushService
+from source.services.order_cache import OrderCacheService
+from source.services.admin_order_cache import AdminOrderCacheService
+from source.services.profile_cache import ProfileCacheService
+from source.services.redis import RedisService
+from source.services.stock import StockService
 
 router = APIRouter(prefix="/admin", tags=["admin-operations"])
+
+
+def _validate_operation(order, user, *, target: str, allowed: set[str]) -> bool:
+    assigned_store = getattr(user, "assigned_pickup_point_id", None)
+    if assigned_store is not None and order.fulfilling_store_id != assigned_store:
+        raise HTTPException(status_code=403, detail="Заказ другого магазина")
+    current = "delivering" if order.status == "in_delivery" else order.status
+    if target in {"delivering", "delivered"} and order.delivery_type != "delivery":
+        raise HTTPException(status_code=409, detail="Заказ предназначен для самовывоза")
+    if current == target:
+        return False
+    if current not in allowed:
+        raise HTTPException(status_code=409, detail="Недопустимый переход статуса заказа")
+    if target == "delivered" and order.payment_method != "on_delivery" and order.payment_status != "paid":
+        raise HTTPException(status_code=409, detail="Онлайн-оплата ещё не подтверждена")
+    return True
+
+
+def _status_response(order) -> AdminOrderStatusResponse:
+    return AdminOrderStatusResponse(id=order.id, order_number=order.order_number,
+                                    status=order.status, updated_at=order.updated_date)
+
+
+async def _invalidate_operation_caches(order, redis_service, order_cache_service,
+                                       admin_order_cache_service, profile_cache_service) -> None:
+    if redis_service is None:
+        return
+    await order_cache_service.invalidate_order(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
+    await admin_order_cache_service.invalidate_order(redis_service=redis_service, order_id=order.id)
+    await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=order.user_id)
+    await profile_cache_service.delete_summary(redis_service=redis_service, user_id=order.user_id)
 
 
 @router.get("/orders/assembly", response_model=AdminOrderListResponse, status_code=status.HTTP_200_OK)
@@ -64,10 +100,17 @@ async def start_order_assembly(
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
     web_push_service: FromDishka[WebPushService] = None,
     commiter: FromDishka[Commiter] = None,
+    redis_service: FromDishka[RedisService] = None,
+    order_cache_service: FromDishka[OrderCacheService] = None,
+    admin_order_cache_service: FromDishka[AdminOrderCacheService] = None,
+    profile_cache_service: FromDishka[ProfileCacheService] = None,
 ) -> AdminOrderStatusResponse:
-    order = await order_repository.get_by_id(session=session, order_id=order_id)
+    order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
+
+    if not _validate_operation(order, current_user, target="assembling", allowed={"new", "confirmed", "awaiting_confirmation", "paid"}):
+        return _status_response(order)
 
     old_status = order.status
     order.status = "assembling"
@@ -84,6 +127,7 @@ async def start_order_assembly(
     if notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=f"Заказ {order.order_number}: сборка началась", message="Собираем ваш заказ.")
     await commiter.commit()
+    await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number}: сборка началась", body="Собираем ваш заказ.", url=f"/profile/orders/{order.id}")
     return AdminOrderStatusResponse(
@@ -106,10 +150,17 @@ async def complete_order_assembly(
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
     web_push_service: FromDishka[WebPushService] = None,
     commiter: FromDishka[Commiter] = None,
+    redis_service: FromDishka[RedisService] = None,
+    order_cache_service: FromDishka[OrderCacheService] = None,
+    admin_order_cache_service: FromDishka[AdminOrderCacheService] = None,
+    profile_cache_service: FromDishka[ProfileCacheService] = None,
 ) -> AdminOrderStatusResponse:
-    order = await order_repository.get_by_id(session=session, order_id=order_id)
+    order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
+
+    if not _validate_operation(order, current_user, target="assembled", allowed={"assembling"}):
+        return _status_response(order)
 
     old_status = order.status
     order.status = "assembled"
@@ -128,6 +179,7 @@ async def complete_order_assembly(
     if notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=title, message=message)
     await commiter.commit()
+    await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=title, body=message, url=f"/profile/orders/{order.id}")
     return AdminOrderStatusResponse(
@@ -147,7 +199,7 @@ async def get_courier_orders_queue(
 ) -> AdminOrderListResponse:
     conditions = [
         Order.delivery_type == "delivery",
-        Order.status.in_(["assembled", "in_delivery"]),
+        Order.status.in_(["assembled", "delivering", "in_delivery"]),
     ]
     if getattr(current_user, "assigned_pickup_point_id", None) is not None:
         conditions.append(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
@@ -177,26 +229,34 @@ async def take_order_delivery(
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
     web_push_service: FromDishka[WebPushService] = None,
     commiter: FromDishka[Commiter] = None,
+    redis_service: FromDishka[RedisService] = None,
+    order_cache_service: FromDishka[OrderCacheService] = None,
+    admin_order_cache_service: FromDishka[AdminOrderCacheService] = None,
+    profile_cache_service: FromDishka[ProfileCacheService] = None,
 ) -> AdminOrderStatusResponse:
-    order = await order_repository.get_by_id(session=session, order_id=order_id)
+    order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
 
+    if not _validate_operation(order, current_user, target="delivering", allowed={"assembled"}):
+        return _status_response(order)
+
     old_status = order.status
-    order.status = "in_delivery"
+    order.status = "delivering"
     session.add(order)
 
     await order_status_history_repository.create(
         session=session,
         order_id=order.id,
         old_status=old_status,
-        status="in_delivery",
+        status="delivering",
         comment=f"Курьер {current_user.name} забрал заказ в доставку",
         changed_by=current_user.id,
     )
     if notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Курьер в пути с заказом {order.order_number}", message=f"Курьер {current_user.name} выехал к вам.")
     await commiter.commit()
+    await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Курьер в пути с заказом {order.order_number}", body=f"Курьер {current_user.name} выехал к вам.", url=f"/profile/orders/{order.id}")
 
@@ -234,14 +294,23 @@ async def mark_order_delivered(
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
     web_push_service: FromDishka[WebPushService] = None,
     commiter: FromDishka[Commiter] = None,
+    redis_service: FromDishka[RedisService] = None,
+    order_cache_service: FromDishka[OrderCacheService] = None,
+    admin_order_cache_service: FromDishka[AdminOrderCacheService] = None,
+    profile_cache_service: FromDishka[ProfileCacheService] = None,
+    stock_service: FromDishka[StockService] = None,
 ) -> AdminOrderStatusResponse:
-    order = await order_repository.get_by_id(session=session, order_id=order_id)
+    order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
 
+    if not _validate_operation(order, current_user, target="delivered", allowed={"delivering"}):
+        return _status_response(order)
+
     old_status = order.status
     order.status = "delivered"
-    order.payment_status = "paid"
+    if order.payment_method == "on_delivery":
+        order.payment_status = "paid"
     session.add(order)
 
     await order_status_history_repository.create(
@@ -253,21 +322,17 @@ async def mark_order_delivered(
         changed_by=current_user.id,
     )
 
-    cashback_amount = int(float(order.final_price) * 0.05)
-    if cashback_amount > 0:
-        await loyalty_service.accrue_points(
-            session=session,
-            loyalty_repository=loyalty_repository,
-            commiter=commiter,
-            user_id=order.user_id,
-            amount=cashback_amount,
-            description=f"Кэшбэк 5% за выполненный заказ #{order.order_number}",
-            order_id=order.id,
-        )
+    if stock_service is not None:
+        await stock_service.complete_order_reservation(session=session, order=order)
+
+    cashback_amount = await loyalty_service.accrue_order_cashback(
+        session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
+    )
     if notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Заказ {order.order_number} доставлен", message=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.")
 
     await commiter.commit()
+    await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number} доставлен", body=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.", url=f"/profile/orders/{order.id}")
 
@@ -351,7 +416,7 @@ async def export_products_csv(
             p.slug,
             str(p.price),
             str(p.old_price) if p.old_price else "",
-            str(p.stock),
+            str(p.stock_quantity),
             p.unit,
             "Да" if p.is_active else "Нет",
             p.external_1c_id or "",

@@ -1,6 +1,8 @@
+from decimal import Decimal
 from datetime import date, datetime, time
 import base64
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -571,7 +573,7 @@ def build_stock_item(**kwargs) -> OneCStockImportItem:
         "product_external_1c_id": "prod-001",
         "stock_quantity": "30.5",
         "reserved_quantity": "2.0",
-        "warehouse_external_1c_id": "wh-001",
+        "warehouse_external_1c_id": None,
     }
     data.update(kwargs)
     return OneCStockImportItem(**data)
@@ -669,8 +671,13 @@ async def import_stocks(
     integration_log_repository=None,
     commiter=None,
 ):
+    product_repository = product_repository or FakeProductRepository([build_product(stock_quantity="10.0")])
+    pickup_repository = AsyncMock()
+    pickup_repository.get_by_external_1c_id.return_value = SimpleNamespace(id=1, is_active=True, is_deleted=False)
+    stock_repository = AsyncMock()
+    stock_repository.get_by_product_and_point.return_value = SimpleNamespace(stock_quantity=Decimal("10.0"))
     return await OneCImportService().import_stocks(
-        session=object(),
+        session=SimpleNamespace(flush=AsyncMock(), scalar=AsyncMock(side_effect=[Decimal("30.5"), Decimal("2.0")])),
         redis_service=redis_service or FakeRedisService(),
         data=data,
         commiter=commiter or FakeCommiter(),
@@ -678,6 +685,8 @@ async def import_stocks(
         stock_movement_repository=stock_movement_repository or FakeStockMovementRepository(),
         integration_log_repository=integration_log_repository or FakeIntegrationLogRepository(),
         product_stock_sync_service=ProductStockSyncService(),
+        product_stock_repository=stock_repository,
+        pickup_point_repository=pickup_repository,
         stock_movement_service=StockMovementService(),
         integration_log_service=IntegrationLogService(),
         product_cache_service=ProductCacheService(),
@@ -1320,7 +1329,7 @@ async def test_one_c_import_stocks_creates_stock_movement() -> None:
 
     movement = stock_movement_repository.items[0]
     assert movement["product_id"] == 10
-    assert movement["old_quantity"] == "10.0"
+    assert movement["old_quantity"] == Decimal("10.0")
     assert movement["new_quantity"] == build_stock_item(stock_quantity="30.5").stock_quantity
     assert movement["source"] == "1c"
     assert movement["warehouse_external_1c_id"] == "wh-001"

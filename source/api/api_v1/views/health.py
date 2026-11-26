@@ -157,7 +157,7 @@ async def get_redis_health(
         await redis_service.set("healthcheck_ping", "ok", ttl_seconds=5)
         val = await redis_service.get("healthcheck_ping")
         latency = round((time.perf_counter() - start) * 1000, 2)
-        if val == "ok":
+        if val in ("ok", b"ok"):
             return {"status": "ok", "service": "redis", "latency_ms": latency}
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis invalid response"})
     except Exception as e:

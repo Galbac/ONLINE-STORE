@@ -72,7 +72,25 @@ class DeliveryService:
         address_repository: AddressRepository,
         user_id: int | None,
         data: DeliveryCalculateRequest,
+        pickup_point_repository=None,
     ) -> DeliveryCalculateResponse:
+        if data.delivery_type == "pickup":
+            delivery_settings = await delivery_settings_repository.get_settings(session=session) or self._default_settings()
+            if not delivery_settings.pickup_enabled:
+                raise DeliveryDisabledError
+            point = await (pickup_point_repository or PickupPointRepository()).get_by_id(
+                session=session, pickup_point_id=data.pickup_point_id,
+            )
+            if point is None or point.is_deleted:
+                raise PickupPointNotFoundError
+            if not point.is_active:
+                raise PickupPointInactiveError
+            if Decimal("0") < data.order_amount < delivery_settings.min_order_amount:
+                raise DeliveryMinOrderAmountError
+            return DeliveryCalculateResponse(available=True, delivery_price=Decimal("0"),
+                                             min_order_amount=delivery_settings.min_order_amount,
+                                             message="Самовывоз из выбранного магазина")
+
         address = await self._resolve_address(
             session=session,
             address_repository=address_repository,

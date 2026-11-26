@@ -110,7 +110,7 @@ async def get_admin_notification_settings(
 @inject
 async def update_admin_notification_settings(
     request: Request,
-    body: dict = Body(default_factory=dict),
+    body: AdminNotificationSettingsUpdateRequest = Body(default_factory=dict),
     current_user: User = Depends(require_permission("admin:notifications:update")),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -155,7 +155,7 @@ async def update_admin_notification_settings(
 )
 @inject
 async def send_admin_test_email(
-    body: dict = Body(...),
+    body: AdminTestEmailRequest = Body(...),
     current_user: User = Depends(require_permission("admin:notifications:test")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -196,7 +196,7 @@ async def send_admin_test_email(
 )
 @inject
 async def send_admin_test_telegram(
-    body: dict = Body(default_factory=dict),
+    body: AdminTestTelegramRequest = Body(default_factory=dict),
     current_user: User = Depends(require_permission("admin:notifications:test")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -227,7 +227,7 @@ async def send_admin_test_telegram(
     except NotificationTelegramDisabledError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Telegram-уведомления отключены") from error
     except NotificationSendError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка отправки Telegram") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка отправки Telegram") from error
     except (AdminAuthAccessDeniedError, InactiveUserError) as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
 
@@ -365,10 +365,10 @@ async def send_test_telegram(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="chat_id не передан и не задан в ENV") from error
     except NotificationTelegramDisabledError as error:
         await commiter.commit()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Telegram-уведомления выключены") from error
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Telegram-уведомления выключены") from error
     except NotificationSendError as error:
         await commiter.commit()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка отправки Telegram") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка отправки Telegram") from error
     except Exception:
         await commiter.rollback()
         raise

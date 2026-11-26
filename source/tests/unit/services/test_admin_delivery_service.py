@@ -373,6 +373,7 @@ def build_pickup_point(
 ):
     return SimpleNamespace(
         id=point_id,
+        external_1c_id=None,
         name=name,
         city=city,
         address=address,

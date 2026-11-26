@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
@@ -127,6 +128,13 @@ class AdminStaffUpdateRequest(BaseModel):
         if value is None:
             return value
         return normalize_email(value)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminStaffUpdateRequest":
+        for field in ('name', 'phone', 'is_active'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
 
 
 class AdminStaffRoleUpdateRequest(BaseModel):

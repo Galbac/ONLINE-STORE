@@ -15,6 +15,7 @@ from source.errors.auth import (
     OrderFieldNotEditableError,
     OrderItemsNotFoundError,
     OrderNotFoundError,
+    OrderStatusTransitionError,
     OrderUpdateNotAllowedError,
 )
 from source.schemas.pydantic.order import (
@@ -123,7 +124,9 @@ class AdminOrderService:
         if "admin:orders:sync_1c" not in permission_service.get_user_permissions(role=user.role):
             raise AdminAuthAccessDeniedError
 
-    def validate_update_payload_fields(self, *, payload: dict) -> None:
+    def validate_update_payload_fields(self, *, payload: dict | AdminOrderUpdateRequest) -> None:
+        if isinstance(payload, AdminOrderUpdateRequest):
+            payload = payload.model_dump(exclude_unset=True)
         if not payload:
             raise EmptyOrderUpdateError
         fields = set(payload)
@@ -272,12 +275,18 @@ class AdminOrderService:
         telegram_service,
         order_cache_service,
         profile_cache_service,
+        stock_service=None,
+        loyalty_service=None,
+        loyalty_repository=None,
     ) -> AdminOrderStatusResponse:
         self._check_update_status_permission(user=user, permission_service=permission_service)
 
-        order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
+        order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
+
+        if data.status in {"completed", "delivered"} and order.payment_method != "on_delivery" and order.payment_status != "paid":
+            raise OrderStatusTransitionError
 
         old_status = order.status
         order_status_service.validate_transition(current_status=old_status, new_status=data.status)
@@ -311,6 +320,15 @@ class AdminOrderService:
                     telegram_service=telegram_service,
                     **push_kwargs,
                 )
+            if order.status in {"completed", "delivered"} and old_status not in {"completed", "delivered"}:
+                if order.payment_method == "on_delivery":
+                    order.payment_status = "paid"
+                if stock_service is not None:
+                    await stock_service.complete_order_reservation(session=session, order=order)
+                if loyalty_service is not None and loyalty_repository is not None:
+                    await loyalty_service.accrue_order_cashback(
+                        session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
+                    )
             await commiter.commit()
         except Exception:
             await commiter.rollback()
@@ -350,7 +368,7 @@ class AdminOrderService:
         if not update_data:
             raise EmptyOrderUpdateError
 
-        order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
+        order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
         if order.status not in self._editable_statuses:
@@ -427,7 +445,7 @@ class AdminOrderService:
     ) -> AdminOrderActionResponse:
         self._check_confirm_permission(user=user, permission_service=permission_service)
 
-        order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
+        order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
         can_confirm_unpaid_on_delivery = (
@@ -527,7 +545,7 @@ class AdminOrderService:
     ) -> AdminOrderActionResponse:
         self._check_cancel_permission(user=user, permission_service=permission_service)
 
-        order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
+        order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
         if order.status == "cancelled":
@@ -663,7 +681,7 @@ class AdminOrderService:
         profile_cache_service,
     ) -> AdminOrderSync1CResponse:
         self._check_sync_1c_permission(user=user, permission_service=permission_service)
-        if not settings.one_c.sync_enabled:
+        if not settings.one_c.sync_enabled or not settings.one_c.api_url:
             raise OneCIntegrationDisabledError
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)

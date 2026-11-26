@@ -201,3 +201,13 @@ DEPLOY_ONE_SERVER.md
 # Local backups
 backups/data/
 !backups/data/.gitkeep
+
+# Local audit output and browser sessions
+/artifacts/
+/AUDIT_*.md
+/screenshots/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.auth/
+*.har

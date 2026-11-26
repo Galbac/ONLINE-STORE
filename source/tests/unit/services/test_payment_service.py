@@ -301,7 +301,7 @@ async def execute_create_payment(*, order=None, active_payment=None, provider_fa
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().create_payment(
-        session=None,
+        session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
@@ -354,7 +354,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
     )
 
 
-async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True):
+async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None):
     order = build_order() if order is None else order
     payment = build_payment(status="waiting_for_capture") if payment is None else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -364,12 +364,12 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().confirm_payment(
-        session=None,
+        session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
         payment_id=500,
-        amount=None,
+        amount=amount,
         payment_repository=payment_repository,
         order_repository=order_repository,
         payment_provider_service=provider_service,
@@ -397,7 +397,7 @@ async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=F
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().cancel_payment(
-        session=None,
+        session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
@@ -452,7 +452,7 @@ async def execute_refund_payment(*, amount=None, refunded=Decimal("0"), payment=
     order_repository = FakeOrderRepository(build_order(payment_status="paid"))
     notification_service = FakeNotificationService()
     response = await PaymentService().refund_payment(
-        session=None,
+        session=AsyncMock(),
         commiter=FakeCommiter(),
         redis_service=None,
         user=SimpleNamespace(id=7, role=UserRole.ADMIN),
@@ -727,7 +727,7 @@ async def test_webhook_processes_payment_canceled(monkeypatch):
     result = await execute_webhook(body=build_webhook_body(event="payment.canceled", event_id="evt-2"))
 
     assert result.payment_repository.updated_status == "cancelled"
-    assert result.order_repository.updated_payment_status == "cancelled"
+    assert result.order_repository.updated_payment_status == "unpaid"
     assert result.product_cache_service.invalidated_popular == 0
 
 

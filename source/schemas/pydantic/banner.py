@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,6 +38,13 @@ class BannerUpdateRequest(BaseModel):
     bg_color: str | None = Field(default=None, max_length=50)
     sort_order: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "BannerUpdateRequest":
+        for field in ('title', 'bg_color', 'sort_order', 'is_active'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
 
 
 class BannerListResponse(BaseModel):

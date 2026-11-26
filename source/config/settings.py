@@ -33,6 +33,7 @@ class AppSettings(BaseSettings):
     health_storage_check_write: bool = Field(default=False, alias="HEALTH_STORAGE_CHECK_WRITE")
     health_1c_cache_ttl_seconds: int = Field(default=30, alias="HEALTH_1C_CACHE_TTL_SECONDS")
     sentry_dsn: str = Field(default="", alias="SENTRY_DSN")
+    phone_otp_test_mode: bool = Field(default=False, alias="PHONE_OTP_TEST_MODE")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -180,9 +181,17 @@ class EmailNotificationSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
+class SmsSettings(BaseSettings):
+    enabled: bool = Field(default=False, alias="SMS_ENABLED")
+    api_id: str = Field(default="", alias="SMS_RU_API_ID")
+    api_url: str = Field(default="https://sms.ru/sms/send", alias="SMS_RU_API_URL")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
 class TelegramSettings(BaseSettings):
     enabled: bool = Field(default=False, alias="TELEGRAM_ENABLED")
     bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
+    bot_username: str = Field(default="", alias="TELEGRAM_BOT_USERNAME")
     admin_chat_id: str = Field(default="", alias="TELEGRAM_ADMIN_CHAT_ID")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -570,11 +579,11 @@ class MediaSettings(BaseSettings):
 class WebPushSettings(BaseSettings):
     enabled: bool = Field(default=True, alias="WEB_PUSH_ENABLED")
     vapid_public_key: str = Field(
-        default="BBwoTYeIudpeQuTLs1zYafblCN6uEnpT0J_l5dlld-pxCx4STX8wrhBecl7jTapCS6PWNcrl-y62P4dN5aMRHhs",
+        default="",
         alias="VAPID_PUBLIC_KEY",
     )
     vapid_private_key: str = Field(
-        default="flOdlQVHInAGnm0cHNYYacuL2HmSiPRTjirHfSQgN_c",
+        default="",
         alias="VAPID_PRIVATE_KEY",
     )
     vapid_claims_email: str = Field(
@@ -603,6 +612,7 @@ class Settings(BaseSettings):
     smtp: SmtpSettings = SmtpSettings()
     email_notifications: EmailNotificationSettings = EmailNotificationSettings()
     telegram: TelegramSettings = TelegramSettings()
+    sms: SmsSettings = SmsSettings()
     web_push: WebPushSettings = WebPushSettings()
     web: WebSettings = WebSettings()
     redis: RedisSettings = RedisSettings()

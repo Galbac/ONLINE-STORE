@@ -1,3 +1,4 @@
+from source.errors.notification import NotificationSendError
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -144,6 +145,8 @@ async def send_register_otp(
             data=body,
             ip_address=client_ip,
         )
+    except NotificationSendError as error:
+        raise HTTPException(status_code=503, detail="Не удалось отправить код подтверждения. Попробуйте позже") from error
     except UserEmailAlreadyExistsError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

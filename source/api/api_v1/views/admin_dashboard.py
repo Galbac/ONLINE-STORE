@@ -1,3 +1,5 @@
+from source.services.loyalty import LoyaltyService
+from source.repositories.loyalty import LoyaltyRepository
 from source.schemas.pydantic.admin_product import AdminProductStoreResponse, AdminProductStoreUpdateRequest
 from dishka.integrations.fastapi import FromDishka, inject
 from datetime import date
@@ -323,7 +325,7 @@ async def get_admin_settings(
 @inject
 async def update_admin_settings(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminSettingsUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:settings:update")),
     session: FromDishka[AsyncSession] = None,
@@ -383,13 +385,12 @@ async def update_admin_settings(
 @router.post(
     "/delivery/zones",
     response_model=AdminDeliveryZoneResponse,
-    response_model_exclude={"is_deleted", "updated_at"},
     status_code=status.HTTP_201_CREATED,
 )
 @inject
 async def create_admin_delivery_zone(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminDeliveryZoneCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:create")),
     session: FromDishka[AsyncSession] = None,
@@ -448,14 +449,13 @@ async def create_admin_delivery_zone(
 @router.patch(
     "/delivery/zones/{zone_id}",
     response_model=AdminDeliveryZoneResponse,
-    response_model_exclude={"is_deleted", "created_at"},
     status_code=status.HTTP_200_OK,
 )
 @inject
 async def update_admin_delivery_zone(
     request: Request,
     zone_id: int = Path(...),
-    payload: dict = Body(...),
+    payload: AdminDeliveryZoneUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:update")),
     session: FromDishka[AsyncSession] = None,
@@ -586,13 +586,12 @@ async def delete_admin_delivery_zone(
 @router.post(
     "/delivery/pickup-points",
     response_model=AdminPickupPointResponse,
-    response_model_exclude={"is_deleted", "updated_at"},
     status_code=status.HTTP_201_CREATED,
 )
 @inject
 async def create_admin_delivery_pickup_point(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminPickupPointCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:create")),
     session: FromDishka[AsyncSession] = None,
@@ -648,14 +647,13 @@ async def create_admin_delivery_pickup_point(
 @router.patch(
     "/delivery/pickup-points/{point_id}",
     response_model=AdminPickupPointResponse,
-    response_model_exclude={"is_deleted", "created_at"},
     status_code=status.HTTP_200_OK,
 )
 @inject
 async def update_admin_delivery_pickup_point(
     request: Request,
     point_id: int = Path(...),
-    payload: dict = Body(...),
+    payload: AdminPickupPointUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:update")),
     session: FromDishka[AsyncSession] = None,
@@ -924,7 +922,7 @@ async def get_admin_delivery_settings(
 @inject
 async def update_admin_delivery_settings(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminDeliverySettingsUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:update")),
     session: FromDishka[AsyncSession] = None,
@@ -1066,7 +1064,7 @@ async def get_admin_promo_codes(
 @inject
 async def create_admin_promo_code(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminPromoCodeCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1175,7 +1173,7 @@ async def get_admin_promo_code_detail(
 @inject
 async def update_admin_promo_code(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminPromoCodeUpdateRequest = Body(...),
     promo_code_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -1357,7 +1355,7 @@ async def get_admin_discounts(
 @inject
 async def create_admin_discount(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminDiscountCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1417,6 +1415,9 @@ async def create_admin_discount(
     except CategoryNotFoundError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Категория не найдена") from error
+    except DiscountConflictError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=409, detail="Конфликт скидок") from error
     except Exception:
         await commiter.rollback()
         raise
@@ -1465,7 +1466,7 @@ async def get_admin_discount_detail(
 @inject
 async def update_admin_discount(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminDiscountUpdateRequest = Body(...),
     discount_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -1757,7 +1758,7 @@ async def get_admin_staff(
 @router.post("/staff", response_model=AdminStaffDetailResponse, status_code=status.HTTP_201_CREATED)
 @inject
 async def create_admin_staff(
-    payload: dict = Body(...),
+    payload: AdminStaffCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1848,13 +1849,12 @@ async def get_admin_staff_detail(
 @router.patch(
     "/staff/{staff_id}",
     response_model=AdminStaffDetailResponse,
-    response_model_exclude={"permissions", "is_blocked", "last_login_at", "created_at"},
     status_code=status.HTTP_200_OK,
 )
 @inject
 async def update_admin_staff(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminStaffUpdateRequest = Body(...),
     staff_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -1925,13 +1925,12 @@ async def update_admin_staff(
 @router.patch(
     "/staff/{staff_id}/role",
     response_model=AdminStaffDetailResponse,
-    response_model_exclude={"email", "phone", "is_active", "is_blocked", "last_login_at", "created_at"},
     status_code=status.HTTP_200_OK,
 )
 @inject
 async def change_admin_staff_role(
     request: Request,
-    payload: dict = Body(...),
+    payload: AdminStaffRoleUpdateRequest = Body(...),
     staff_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -2126,7 +2125,7 @@ async def get_admin_categories(
 @router.post("/categories", response_model=AdminCategoryDetailResponse, status_code=status.HTTP_201_CREATED)
 @inject
 async def create_admin_category(
-    payload: dict = Body(...),
+    payload: AdminCategoryCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2183,7 +2182,7 @@ async def create_admin_category(
 )
 @inject
 async def sort_admin_categories(
-    payload: dict = Body(...),
+    payload: AdminCategorySortRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2281,7 +2280,7 @@ async def get_admin_category_detail(
 )
 @inject
 async def update_admin_category(
-    payload: dict = Body(...),
+    payload: AdminCategoryUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     category_id: int = Path(ge=1),
@@ -2657,7 +2656,7 @@ async def get_admin_user_orders(
 @router.patch("/users/{user_id}", response_model=AdminUserUpdateResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_user(
-    payload: dict = Body(...),
+    payload: AdminUserUpdateRequest = Body(...),
     user_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -2722,7 +2721,7 @@ async def update_admin_user(
 @router.patch("/users/{user_id}/block", response_model=AdminUserBlockResponse, status_code=status.HTTP_200_OK)
 @inject
 async def block_admin_user(
-    payload: dict = Body(...),
+    payload: AdminUserBlockRequest = Body(...),
     user_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -2785,7 +2784,7 @@ async def block_admin_user(
 @router.patch("/users/{user_id}/unblock", response_model=AdminUserBlockResponse, status_code=status.HTTP_200_OK)
 @inject
 async def unblock_admin_user(
-    payload: dict = Body(...),
+    payload: AdminUserUnblockRequest = Body(...),
     user_id: int = Path(..., gt=0),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
@@ -2933,7 +2932,7 @@ async def get_admin_order_print(
 @router.post("/orders/{order_id}/confirm", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK)
 @inject
 async def confirm_admin_order(
-    payload: dict = Body(default_factory=dict),
+    payload: AdminOrderConfirmRequest = Body(default_factory=dict),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     order_id: int = Path(ge=1),
@@ -3009,7 +3008,7 @@ async def confirm_admin_order(
 @router.post("/orders/{order_id}/cancel", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK)
 @inject
 async def cancel_admin_order(
-    payload: dict = Body(...),
+    payload: AdminOrderCancelRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     order_id: int = Path(ge=1),
@@ -3090,7 +3089,7 @@ async def cancel_admin_order(
 @router.post("/orders/{order_id}/sync-1c", response_model=AdminOrderSync1CResponse, status_code=status.HTTP_200_OK)
 @inject
 async def sync_admin_order_1c(
-    payload: dict = Body(default_factory=dict),
+    payload: AdminOrderSync1CRequest = Body(default_factory=dict),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     order_id: int = Path(ge=1),
@@ -3147,7 +3146,7 @@ async def sync_admin_order_1c(
 @router.patch("/orders/{order_id}/status", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_order_status(
-    payload: dict = Body(...),
+    payload: AdminOrderStatusUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     order_id: int = Path(ge=1),
@@ -3167,6 +3166,9 @@ async def update_admin_order_status(
     telegram_service: FromDishka[TelegramNotificationService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
+    stock_service: FromDishka[StockService] = None,
+    loyalty_service: FromDishka[LoyaltyService] = None,
+    loyalty_repository: FromDishka[LoyaltyRepository] = None,
 ) -> AdminOrderStatusResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
@@ -3190,6 +3192,9 @@ async def update_admin_order_status(
             telegram_service=telegram_service,
             order_cache_service=order_cache_service,
             profile_cache_service=profile_cache_service,
+            stock_service=stock_service,
+            loyalty_service=loyalty_service,
+            loyalty_repository=loyalty_repository,
         )
     except ValidationError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Недопустимый статус") from error
@@ -3210,7 +3215,7 @@ async def update_admin_order_status(
 @router.patch("/orders/{order_id}", response_model=AdminOrderUpdateResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_order(
-    payload: dict = Body(...),
+    payload: AdminOrderUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     order_id: int = Path(ge=1),
@@ -3429,7 +3434,7 @@ async def delete_admin_product_image(
 @router.patch("/products/{product_id}/images/sort", response_model=AdminProductImagesSortResponse, status_code=status.HTTP_200_OK)
 @inject
 async def sort_admin_product_images(
-    payload: dict = Body(...),
+    payload: ProductImagesSortRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     product_id: int = Path(ge=1),
@@ -3487,7 +3492,7 @@ async def sort_admin_product_images(
 @router.patch("/products/{product_id}/stock", response_model=ProductStockResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_product_stock(
-    payload: dict = Body(...),
+    payload: ProductStockUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     product_id: int = Path(ge=1),
@@ -3541,7 +3546,7 @@ async def update_admin_product_stock(
 @router.post("/products", response_model=AdminProductDetailResponse, status_code=status.HTTP_201_CREATED)
 @inject
 async def create_admin_product(
-    payload: dict = Body(...),
+    payload: AdminProductCreateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -3645,7 +3650,7 @@ async def delete_admin_product(
 @router.patch("/products/{product_id}/availability", response_model=ProductAvailabilityResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_product_availability(
-    payload: dict = Body(...),
+    payload: ProductAvailabilityUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     product_id: int = Path(ge=1),
@@ -3692,7 +3697,7 @@ async def update_admin_product_availability(
 @router.patch("/products/{product_id}", response_model=AdminProductUpdateResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_product(
-    payload: dict = Body(...),
+    payload: AdminProductUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     product_id: int = Path(ge=1),
@@ -3883,6 +3888,12 @@ async def get_admin_dashboard_analytics(
 ) -> AdminAnalyticsResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
+    if period == "custom":
+        from datetime import datetime, timedelta
+        from source.config.settings import settings
+        today = datetime.now(settings.tz).date()
+        if (date_from or today - timedelta(days=29)) > (date_to or today):
+            raise HTTPException(status_code=400, detail="Дата начала не может быть позже даты окончания")
     try:
         return await admin_dashboard_service.get_full_analytics(
             session=session,

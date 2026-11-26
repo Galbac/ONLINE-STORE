@@ -34,7 +34,7 @@ class StoreCatalogService:
             stock = stocks.get(product.id)
             values = {column.key: getattr(product, column.key) for column in product.__mapper__.columns}
             values["stock_quantity"] = stock.stock_quantity if stock else Decimal("0")
-            values["is_available"] = bool(stock and stock.stock_quantity > 0)
+            values["is_available"] = bool(product.is_available and stock and stock.stock_quantity > 0)
             if stock is not None and stock.price is not None:
                 values["price"] = stock.price
                 values["old_price"] = stock.old_price
@@ -49,7 +49,7 @@ class StoreCatalogService:
         )
         active_ids = set((await session.scalars(select(Product.id).where(
             Product.id.in_([item.id for item in items]),
-            Product.is_active.is_(True), Product.is_deleted.is_(False),
+            Product.is_active.is_(True), Product.is_deleted.is_(False), Product.is_available.is_(True),
         ))).all())
         scoped = []
         for item in items:

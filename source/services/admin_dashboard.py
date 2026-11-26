@@ -9,6 +9,7 @@ from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
+from source.db.models.order_status_history import OrderStatusHistory
 from source.db.models.product import Product
 from source.db.models.product_review import ProductReview
 from source.db.models.promo_code import PromoCode, PromoCodeUsage
@@ -41,8 +42,8 @@ from source.schemas.pydantic.admin_dashboard import (
     OperationsAnalytics,
     PaymentSplitItem,
     PromoCodeAnalyticsItem,
-    RetentionCohortItem,
     RfmSegmentationSummary,
+    RetentionCohortItem,
     StatusFunnelItem,
     StockAlertProductItem,
     SubstitutionSplitItem,
@@ -231,8 +232,8 @@ class AdminDashboardService:
             actual_from = today - timedelta(days=6)
             actual_to = today
 
-        datetime_from = datetime.combine(actual_from, time.min)
-        datetime_to = datetime.combine(actual_to, time.max)
+        datetime_from = datetime.combine(actual_from, time.min, tzinfo=settings.tz)
+        datetime_to = datetime.combine(actual_to, time.max, tzinfo=settings.tz)
 
         # 1. Orders within period
         orders_stmt = select(Order).where(Order.created_date.between(datetime_from, datetime_to))
@@ -310,8 +311,7 @@ class AdminDashboardService:
             pm_counts[m] = pm_counts.get(m, 0) + 1
             pm_amounts[m] = pm_amounts.get(m, Decimal("0.00")) + o.final_price
 
-        sbp_revenue = pm_amounts.get("sbp", Decimal("0.00"))
-        acquiring_saved_amount = (sbp_revenue * Decimal("0.016")).quantize(Decimal("0.01"))
+        acquiring_saved_amount = None
 
         financial = FinancialSummary(
             total_revenue=total_revenue,
@@ -393,7 +393,7 @@ class AdminDashboardService:
         hour_counts = {h: 0 for h in range(24)}
         hour_amounts = {h: Decimal("0.00") for h in range(24)}
         for o in orders:
-            h = o.created_date.hour
+            h = o.created_date.astimezone(settings.tz).hour
             hour_counts[h] += 1
             if o.payment_status == "paid":
                 hour_amounts[h] += o.final_price
@@ -409,16 +409,24 @@ class AdminDashboardService:
 
         # Sales timeline (by day)
         days_diff = (actual_to - actual_from).days
-        timeline_days = min(days_diff + 1, 90)
-        daily_amounts = {}
-        daily_counts = {}
-        for d in range(timeline_days):
-            day_key = actual_from + timedelta(days=d)
-            daily_amounts[day_key] = Decimal("0.00")
-            daily_counts[day_key] = 0
+        timeline_group_by = "month" if days_diff > 90 else "day"
+        if timeline_group_by == "month":
+            keys = []
+            cursor = actual_from.replace(day=1)
+            while cursor <= actual_to:
+                keys.append(cursor)
+                if cursor.year == actual_to.year and cursor.month == actual_to.month:
+                    break
+                cursor = (cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
+        else:
+            keys = [actual_from + timedelta(days=day) for day in range(days_diff + 1)]
+        daily_amounts = {key: Decimal("0.00") for key in keys}
+        daily_counts = {key: 0 for key in keys}
 
         for o in orders:
-            d = o.created_date.date()
+            d = o.created_date.astimezone(settings.tz).date()
+            if timeline_group_by == "month":
+                d = d.replace(day=1)
             if d in daily_amounts:
                 daily_counts[d] += 1
                 if o.payment_status == "paid":
@@ -434,7 +442,7 @@ class AdminDashboardService:
         ]
 
         # Top products & Category sales
-        order_ids = [o.id for o in orders]
+        order_ids = [o.id for o in paid_orders if o.status != "cancelled"]
         top_products = []
         category_sales = []
         if order_ids:
@@ -481,7 +489,7 @@ class AdminDashboardService:
                 select(
                     Category.id,
                     Category.name,
-                    func.count(OrderItem.id).label("items_cnt"),
+                    func.count(func.distinct(OrderItem.order_id)).label("items_cnt"),
                     func.sum(OrderItem.final_price).label("cat_sales"),
                 )
                 .select_from(OrderItem)
@@ -545,9 +553,9 @@ class AdminDashboardService:
         )
         active_stock_alerts = alerts_res.scalar() or 0
 
-        daily_sales = (total_revenue / Decimal(str(max(days_diff, 1)))) if days_diff > 0 else total_revenue
-        turnover_days = int(total_stock_value / daily_sales) if daily_sales > 0 else 14
-        estimated_lost_revenue = Decimal(str(out_of_stock_count * 450)).quantize(Decimal("0.01"))
+        daily_sales = total_revenue / Decimal(str(max(days_diff + 1, 1)))
+        turnover_days = int(total_stock_value / daily_sales) if daily_sales > 0 else None
+        estimated_lost_revenue = None
 
         top_stock_alerts = []
         try:
@@ -578,38 +586,47 @@ class AdminDashboardService:
             total_stock_value=total_stock_value,
             active_stock_alerts=active_stock_alerts,
             estimated_lost_revenue=estimated_lost_revenue,
-            turnover_days=max(turnover_days, 1),
+            turnover_days=max(turnover_days, 1) if turnover_days is not None else None,
             top_stock_alerts=top_stock_alerts,
         )
 
         # Customer metrics
-        customers_res = await session.execute(select(func.count(User.id)))
+        customers_res = await session.execute(select(func.count(User.id)).where(User.role == "customer", User.is_deleted.is_(False)))
         total_customers = customers_res.scalar() or 0
 
         repeat_res = await session.execute(
             select(Order.user_id, func.count(Order.id).label("user_orders"))
+            .where(Order.payment_status == "paid", Order.status != "cancelled")
             .group_by(Order.user_id)
             .having(func.count(Order.id) >= 2)
         )
         repeat_customers = len(repeat_res.all())
 
-        users_ordered_res = await session.execute(select(func.count(func.distinct(Order.user_id))))
+        users_ordered_res = await session.execute(select(func.count(func.distinct(Order.user_id))).where(Order.payment_status == "paid", Order.status != "cancelled"))
         users_with_orders = users_ordered_res.scalar() or 0
         repeat_rate = (
             round((repeat_customers / users_with_orders * 100), 1) if users_with_orders else 0.0
         )
 
+        lifetime_res = await session.execute(select(func.coalesce(func.sum(Order.final_price), 0)).where(
+            Order.payment_status == "paid", Order.status != "cancelled",
+        ))
+        lifetime_revenue = Decimal(str(lifetime_res.scalar() or 0))
         average_ltv = (
-            (total_revenue / Decimal(str(total_customers))).quantize(Decimal("0.01"))
+            (lifetime_revenue / Decimal(str(total_customers))).quantize(Decimal("0.01"))
             if total_customers
             else Decimal("0.00")
         )
+        new_customers_res = await session.execute(select(func.count(User.id)).where(
+            User.role == "customer", User.is_deleted.is_(False),
+            User.created_date.between(datetime_from, datetime_to),
+        ))
         customers = CustomerAnalytics(
             total_customers=total_customers,
-            new_customers=0,
+            new_customers=int(new_customers_res.scalar() or 0),
             repeat_customers=repeat_customers,
             repeat_purchase_rate=repeat_rate,
-            avg_items_per_order=round(len(order_ids) / orders_count, 1) if orders_count else 0.0,
+            avg_items_per_order=round(sum(o.items_count or 0 for o in orders) / orders_count, 1) if orders_count else 0.0,
             average_ltv=average_ltv,
         )
 
@@ -617,60 +634,64 @@ class AdminDashboardService:
         cancelled_orders = sum(1 for o in orders if o.status == "cancelled")
         cancel_rate = round((cancelled_orders / orders_count * 100), 1) if orders_count else 0.0
 
-        try:
-            reviews_stmt = select(
-                func.coalesce(func.avg(ProductReview.rating), 4.8),
-                func.count(ProductReview.id),
-            ).where(ProductReview.is_approved.is_(True))
-            reviews_res = await session.execute(reviews_stmt)
-            csat_avg, total_revs = reviews_res.one()
-        except Exception:
-            csat_avg, total_revs = 4.8, 0
+        reviews_res = await session.execute(select(
+            func.avg(ProductReview.rating), func.count(ProductReview.id),
+        ).where(
+            ProductReview.is_approved.is_(True),
+            ProductReview.created_date.between(datetime_from, datetime_to),
+        ))
+        csat_avg, total_revs = reviews_res.one()
 
-        top_couriers = (
-            [
-                CourierRatingItem(
-                    id=1,
-                    name="Алексей Смирнов",
-                    delivered_orders_count=max(int(paid_orders_count * 0.4), 1),
-                    tips_amount=Decimal("850.00"),
-                    rating=4.95,
-                ),
-                CourierRatingItem(
-                    id=2,
-                    name="Дмитрий Иванов",
-                    delivered_orders_count=max(int(paid_orders_count * 0.35), 1),
-                    tips_amount=Decimal("600.00"),
-                    rating=4.9,
-                ),
-                CourierRatingItem(
-                    id=3,
-                    name="Иван Васильев",
-                    delivered_orders_count=max(int(paid_orders_count * 0.25), 1),
-                    tips_amount=Decimal("450.00"),
-                    rating=4.85,
-                ),
-            ]
-            if paid_orders_count > 0
-            else []
-        )
-        total_tips = sum((c.tips_amount for c in top_couriers), Decimal("0.00"))
+        history_by_order = {}
+        if order_ids:
+            history_res = await session.execute(select(OrderStatusHistory).where(
+                OrderStatusHistory.order_id.in_(order_ids),
+            ).order_by(OrderStatusHistory.created_date))
+            for history in history_res.scalars().all():
+                history_by_order.setdefault(history.order_id, {}).setdefault(history.status, history.created_date)
+        durations = {"picking": [], "transit": [], "lifecycle": []}
+        for order in paid_orders:
+            if order.status not in {"completed", "delivered"}:
+                continue
+            events = history_by_order.get(order.id, {})
+            finished = events.get("delivered") or events.get("completed")
+            for key, start, end in [
+                ("picking", events.get("assembling"), events.get("assembled") or events.get("ready_for_pickup")),
+                ("transit", events.get("delivering") or events.get("in_delivery"), finished),
+                ("lifecycle", order.created_date, finished),
+            ]:
+                if start is not None and end is not None and end >= start:
+                    durations[key].append((end - start).total_seconds() / 60)
+        def average_minutes(key):
+            values = durations[key]
+            return round(sum(values) / len(values)) if values else None
 
+        courier_res = await session.execute(select(
+            User.id, User.name, func.count(func.distinct(OrderStatusHistory.order_id)).label("delivered_count"),
+        ).select_from(OrderStatusHistory).join(User, User.id == OrderStatusHistory.changed_by).join(
+            Order, Order.id == OrderStatusHistory.order_id,
+        ).where(
+            User.role == "courier", Order.status.in_(["delivered", "completed"]),
+            OrderStatusHistory.status == "delivered",
+            OrderStatusHistory.created_date.between(datetime_from, datetime_to),
+        ).group_by(User.id, User.name).order_by(desc("delivered_count")).limit(5))
+        top_couriers = [CourierRatingItem(
+            id=row.id, name=row.name, delivered_orders_count=row.delivered_count,
+        ) for row in courier_res.all()]
         operations = OperationsAnalytics(
-            picking_minutes=12,
-            transit_minutes=18,
-            total_lifecycle_minutes=30,
+            picking_minutes=average_minutes("picking"),
+            transit_minutes=average_minutes("transit"),
+            total_lifecycle_minutes=average_minutes("lifecycle"),
             cancel_rate_percent=cancel_rate,
-            csat_score=round(float(csat_avg or 4.8), 1),
+            csat_score=round(float(csat_avg), 1) if csat_avg is not None else None,
             total_reviews_count=int(total_revs or 0),
-            total_tips_amount=total_tips,
             top_couriers=top_couriers,
         )
 
         # ABC and XYZ Analysis on Top Products
         total_top_sales = sum((p.total_sales for p in top_products), Decimal("0.00"))
         cum_sales = Decimal("0.00")
-        for idx, p in enumerate(top_products):
+        for p in top_products:
             cum_sales += p.total_sales
             pct = (cum_sales / total_top_sales * 100) if total_top_sales > 0 else 100
             if pct <= 80:
@@ -680,12 +701,6 @@ class AdminDashboardService:
             else:
                 p.abc_group = "C"
 
-            if idx < 4:
-                p.xyz_group = "X"
-            elif idx < 8:
-                p.xyz_group = "Y"
-            else:
-                p.xyz_group = "Z"
 
         # Zone sales
         zone_sales = []
@@ -698,7 +713,7 @@ class AdminDashboardService:
                     func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
                 )
                 .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
-                .where(Order.created_date.between(datetime_from, datetime_to))
+                .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status == "paid", Order.status != "cancelled")
                 .group_by(DeliveryZone.id, DeliveryZone.name)
                 .order_by(desc("zone_amount"))
             )
@@ -735,7 +750,10 @@ class AdminDashboardService:
                 )
                 .join(PromoCode, PromoCode.id == PromoCodeUsage.promo_code_id)
                 .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
-                .where(PromoCodeUsage.created_date.between(datetime_from, datetime_to))
+                .where(
+                    PromoCodeUsage.created_date.between(datetime_from, datetime_to),
+                    PromoCodeUsage.status != "cancelled", Order.payment_status == "paid", Order.status != "cancelled",
+                )
                 .group_by(PromoCode.code, PromoCode.name)
                 .order_by(desc("uses_cnt"))
                 .limit(10)
@@ -798,14 +816,13 @@ class AdminDashboardService:
         # Dead stock (unsold available products)
         dead_stock = []
         try:
-            sold_ids = [p.id for p in top_products]
             dead_stmt = (
                 select(Product.id, Product.name, Product.stock_quantity, Product.price, Product.unit)
                 .where(
                     Product.is_deleted.is_(False),
                     Product.is_available.is_(True),
                     Product.stock_quantity > 0,
-                    Product.id.not_in(sold_ids) if sold_ids else True,
+                    Product.id.not_in(select(OrderItem.product_id).where(OrderItem.order_id.in_(order_ids))) if order_ids else True,
                 )
                 .order_by(desc(Product.stock_quantity * Product.price))
                 .limit(5)
@@ -887,7 +904,7 @@ class AdminDashboardService:
                 func.count(Order.id).label("cnt"),
                 func.sum(Order.final_price).label("spent"),
                 func.max(Order.created_date).label("last_order"),
-            ).group_by(Order.user_id)
+            ).where(Order.payment_status == "paid", Order.status != "cancelled").group_by(Order.user_id)
             user_orders_res = await session.execute(user_orders_stmt)
             twenty_one_days_ago = datetime.now(settings.tz) - timedelta(days=21)
 
@@ -911,12 +928,33 @@ class AdminDashboardService:
         except Exception:
             pass
 
-        retention_cohorts = [
-            RetentionCohortItem(cohort_name="Май 2026", users_count=45, m0=100.0, m1=58.2, m2=46.5, m3=42.0),
-            RetentionCohortItem(cohort_name="Июнь 2026", users_count=62, m0=100.0, m1=61.0, m2=51.2, m3=0.0),
-            RetentionCohortItem(cohort_name="Июль 2026", users_count=78, m0=100.0, m1=64.5, m2=0.0, m3=0.0),
-            RetentionCohortItem(cohort_name="Август 2026", users_count=94, m0=100.0, m1=0.0, m2=0.0, m3=0.0),
-        ]
+        purchase_months_res = await session.execute(select(
+            Order.user_id,
+            func.date_trunc("month", func.timezone("Europe/Moscow", Order.created_date)).label("purchase_month"),
+        ).where(
+            Order.payment_status == "paid", Order.status != "cancelled", Order.created_date <= datetime_to,
+        ).distinct())
+        user_months = {}
+        for user_id, purchase_month in purchase_months_res.all():
+            user_months.setdefault(user_id, set()).add(purchase_month.date())
+        cohorts = {}
+        for user_id, months in user_months.items():
+            cohorts.setdefault(min(months), []).append(user_id)
+        retention_cohorts = []
+        report_month = actual_to.replace(day=1)
+        for month in sorted(cohorts)[-4:]:
+            users = cohorts[month]
+            rates = {}
+            for offset in range(1, 4):
+                absolute_month = month.year * 12 + month.month - 1 + offset
+                target_month = date(absolute_month // 12, absolute_month % 12 + 1, 1)
+                rates[f"m{offset}"] = (
+                    round(sum(target_month in user_months[user_id] for user_id in users) / len(users) * 100, 1)
+                    if target_month <= report_month else None
+                )
+            retention_cohorts.append(RetentionCohortItem(
+                cohort_name=month.strftime("%m.%Y"), users_count=len(users), m0=100, **rates,
+            ))
 
         return AdminAnalyticsResponse(
             date_from=actual_from,
@@ -941,4 +979,5 @@ class AdminDashboardService:
             customers=customers,
             inventory=inventory,
             sales_timeline=sales_timeline,
+            sales_timeline_group_by=timeline_group_by,
         )

@@ -19,6 +19,7 @@ from source.errors.auth import (
     PaymentCancellationStatusNotAllowedError,
     PaymentConfirmationNotSupportedError,
     PaymentConfirmationStatusNotAllowedError,
+    PaymentConfirmationAmountMismatchError,
     PaymentNotFoundError,
     PaymentProviderConfirmError,
     PaymentProviderCancelError,
@@ -113,7 +114,7 @@ async def create_payment(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка создания платежа у провайдера") from error
 
 
-@router.get("/payments/{payment_id}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK)
+@router.get("/payments/{payment_id:int}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_payment_detail(
     payment_id: int,
@@ -195,6 +196,8 @@ async def confirm_payment(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Платёж уже подтверждён") from error
     except PaymentConfirmationStatusNotAllowedError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Платёж не в статусе ожидания подтверждения") from error
+    except PaymentConfirmationAmountMismatchError as error:
+        raise HTTPException(status_code=400, detail="Сумма подтверждения должна совпадать с суммой платежа") from error
     except PaymentProviderConfirmError as error:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка провайдера") from error
 
@@ -305,7 +308,8 @@ async def refund_payment(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка провайдера") from error
 
 
-@router.api_route("/payments/webhook", methods=["GET", "POST"], response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK)
+@router.api_route("/payments/webhook", methods=["GET", "POST"], response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
+                  responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
 @inject
 async def process_payment_webhook(
     request: Request,
@@ -378,3 +382,6 @@ async def process_payment_webhook(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверная подпись webhook") from error
     except InvalidPaymentWebhookPayloadError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный формат webhook") from error
+    except PaymentProviderCreateError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=503, detail="Не удалось проверить платёж у провайдера") from error

@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 from decimal import Decimal
 from datetime import datetime, UTC
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Response, status
 
 from source.db.models.choises.enum import UserRole
 from source.db.models.order import Order
@@ -29,7 +29,7 @@ def unwrap(fn):
 
 @pytest.mark.asyncio
 async def test_promo_codes_admin_kill_switch():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     settings_repo = AsyncMock()
 
     # When promo codes are disabled by admin
@@ -58,7 +58,7 @@ async def test_promo_codes_admin_kill_switch():
 
 @pytest.mark.asyncio
 async def test_referral_program_admin_kill_switch():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     settings_repo = AsyncMock()
     user = User(id=42, name="Елена", role=UserRole.CUSTOMER, is_active=True)
 
@@ -82,17 +82,19 @@ async def test_referral_program_admin_kill_switch():
         settings_repository=settings_repo,
     )
     assert ref_response.code.startswith("REF-")
-    assert ref_response.reward_amount == 500
+    assert ref_response.reward_amount == 0
 
 
 @pytest.mark.asyncio
 async def test_search_popular_and_suggestions():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     cat_repo = AsyncMock()
     prod_repo = AsyncMock()
 
     # Test popular searches
-    popular = await unwrap(get_popular_searches)()
+    popular_repo = AsyncMock()
+    popular_repo.get_popular.return_value = ["Фрукты и ягоды"]
+    popular = await unwrap(get_popular_searches)(response=Response(), session=session, search_query_stat_repository=popular_repo, limit=8)
     assert len(popular) > 0
     assert "Фрукты и ягоды" in popular
 
@@ -121,7 +123,7 @@ async def test_search_popular_and_suggestions():
 
 @pytest.mark.asyncio
 async def test_stock_alert_subscription():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     prod_repo = AsyncMock()
     alert_repo = AsyncMock()
     commiter = AsyncMock()
@@ -157,7 +159,7 @@ async def test_stock_alert_subscription():
 
 @pytest.mark.asyncio
 async def test_product_recommendations():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     prod_repo = AsyncMock()
 
     prod_repo.get_by_id.return_value = None
@@ -171,19 +173,19 @@ async def test_product_recommendations():
 
     product = Product(id=5, name="Чай", category_id=2, is_active=True)
     prod_repo.get_by_id.return_value = product
-    prod_repo.get_similar_active.return_value = []
+    prod_repo.get_similar_by_category.return_value = []
     rec = await unwrap(get_product_recommendations)(
         product_id=5,
         session=session,
         product_repository=prod_repo,
     )
     assert rec.product_id == 5
-    assert prod_repo.get_similar_active.called
+    assert prod_repo.get_similar_by_category.called
 
 
 @pytest.mark.asyncio
 async def test_order_receipt_permissions():
-    session = AsyncMock()
+    session = AsyncMock(info={})
     order_repo = AsyncMock()
 
     owner = User(id=1, name="Иван", role=UserRole.CUSTOMER, is_active=True)

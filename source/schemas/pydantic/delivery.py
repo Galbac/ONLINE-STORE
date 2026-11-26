@@ -1,3 +1,4 @@
+from typing import Literal
 from datetime import date, datetime
 from decimal import Decimal
 from math import ceil
@@ -376,8 +377,8 @@ class DeliveryCalculateRequest(BaseModel):
         validation_alias=AliasChoices("order_amount", "cart_total"),
     )
     address_id: int | None = Field(default=None, gt=0)
-    delivery_type: str | None = Field(default="delivery")
-    pickup_point_id: int | None = Field(default=None)
+    delivery_type: Literal["delivery", "pickup"] = "delivery"
+    pickup_point_id: int | None = Field(default=None, gt=0)
 
     @field_validator("city", "street", "house", "apartment", mode="before")
     @classmethod
@@ -386,6 +387,10 @@ class DeliveryCalculateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_address_fields(self) -> "DeliveryCalculateRequest":
+        if self.delivery_type == "pickup":
+            if self.pickup_point_id is None:
+                raise ValueError("Укажите пункт самовывоза")
+            return self
         if self.address_id is None and (self.city is None or self.street is None or self.house is None):
             raise ValueError("city, street и house обязательны, если address_id не передан")
         return self

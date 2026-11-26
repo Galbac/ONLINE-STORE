@@ -1,6 +1,17 @@
+import base64
+import binascii
+import io
+import warnings
+from pathlib import Path
+from PIL import Image, UnidentifiedImageError
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.common.commiter import Commiter
+from source.errors.auth import OrderNotFoundError
+from source.db.models.feedback import FeedbackAttachment
+from source.errors.upload import UploadInvalidImageError
+from source.utils.upload import convert_image_to_webp, detect_mime_type, validate_file_extension, validate_file_size
 from source.repositories.feedback import FeedbackRepository
 from source.schemas.pydantic.feedback import (
     FeedbackCreateRequest,
@@ -10,6 +21,31 @@ from source.schemas.pydantic.feedback import (
 
 
 class FeedbackService:
+    def prepare_attachments(self, data: FeedbackCreateRequest) -> list[FeedbackAttachment]:
+        attachments = []
+        for item in data.attachments:
+            validate_file_extension(filename=item.filename, content_type=item.mime_type, allowed_extensions={".jpg", ".jpeg", ".png", ".webp"})
+            try:
+                content = base64.b64decode(item.content_base64, validate=True)
+            except (ValueError, binascii.Error) as error:
+                raise UploadInvalidImageError from error
+            validate_file_size(content=content, max_size_bytes=5 * 1024 * 1024)
+            if detect_mime_type(content) != item.mime_type:
+                raise UploadInvalidImageError
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", Image.DecompressionBombWarning)
+                    with Image.open(io.BytesIO(content)) as image:
+                        image.verify()
+            except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+                raise UploadInvalidImageError from error
+            content, mime_type, extension = convert_image_to_webp(content, original_content_type=item.mime_type)
+            if mime_type != "image/webp" or detect_mime_type(content) != "image/webp":
+                raise UploadInvalidImageError
+            validate_file_size(content=content, max_size_bytes=5 * 1024 * 1024)
+            attachments.append(FeedbackAttachment(filename=Path(item.filename).stem + extension, mime_type=mime_type, size=len(content), content=content))
+        return attachments
+
     async def create_feedback(
         self,
         *,
@@ -18,9 +54,13 @@ class FeedbackService:
         commiter: Commiter,
         data: FeedbackCreateRequest,
     ) -> FeedbackResponse:
+        if data.order_id is not None and not await feedback_repository.order_exists(session=session, order_id=data.order_id):
+            raise OrderNotFoundError
+        attachments = self.prepare_attachments(data)
         feedback = await feedback_repository.create(
             session=session,
-            **data.model_dump(),
+            **data.model_dump(exclude={"attachments"}),
+            attachments=attachments,
         )
         await commiter.commit()
         return FeedbackResponse.model_validate(feedback)

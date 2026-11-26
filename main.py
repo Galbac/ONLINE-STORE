@@ -116,6 +116,7 @@ async def validation_exception_handler(
     first_readable_message = None
     for err in exc.errors():
         err_copy = dict(err)
+        err_copy.pop("input", None)
         cleaned_msg = format_pydantic_error_msg(err_copy)
         err_copy["msg"] = cleaned_msg
         if "ctx" in err_copy and isinstance(err_copy["ctx"], dict):
@@ -148,7 +149,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     print(error_msg, flush=True)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content={"detail": "Внутренняя ошибка сервера", "error_type": type(exc).__name__, "message": str(exc), "traceback": tb},
+        content={"detail": "Внутренняя ошибка сервера"},
     )
 
 

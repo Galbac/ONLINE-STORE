@@ -33,8 +33,12 @@ class OrderRepository:
         *,
         session: AsyncSession,
         order_id: int,
+        for_update: bool = False,
     ) -> Order | None:
-        result = await session.execute(select(Order).where(Order.id == order_id))
+        statement = select(Order).where(Order.id == order_id)
+        if for_update:
+            statement = statement.with_for_update()
+        result = await session.execute(statement)
         return result.scalar_one_or_none()
 
     async def get_pending_sync(
@@ -101,13 +105,14 @@ class OrderRepository:
         *,
         session: AsyncSession,
         order_id: int,
+        for_update: bool = False,
     ) -> Order | None:
-        return await self.get_by_id(session=session, order_id=order_id)
+        return await self.get_by_id(session=session, order_id=order_id, for_update=for_update)
 
     async def get_dashboard_stats(self, *, session: AsyncSession):
         today = datetime.now(settings.tz).date()
-        today_from = datetime.combine(today, time.min)
-        today_to = datetime.combine(today, time.max)
+        today_from = datetime.combine(today, time.min, tzinfo=settings.tz)
+        today_to = datetime.combine(today, time.max, tzinfo=settings.tz)
         result = await session.execute(
             select(
                 func.count(Order.id).filter(Order.created_date.between(today_from, today_to)),
@@ -161,7 +166,7 @@ class OrderRepository:
         session: AsyncSession,
         query: AdminSalesQueryParams,
     ) -> AdminSalesResponse:
-        period_expression = cast(func.date_trunc(query.group_by, Order.created_date), Date)
+        period_expression = cast(func.date_trunc(query.group_by, func.timezone("Europe/Moscow", Order.created_date)), Date)
         statement = (
             select(
                 period_expression.label("period"),
@@ -169,8 +174,8 @@ class OrderRepository:
                 func.count(Order.id),
             )
             .where(
-                Order.created_date >= datetime.combine(query.date_from, time.min),
-                Order.created_date <= datetime.combine(query.date_to, time.max),
+                Order.created_date >= datetime.combine(query.date_from, time.min, tzinfo=settings.tz),
+                Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz),
                 Order.status != "cancelled",
                 or_(
                     Order.payment_status == "paid",
@@ -473,9 +478,9 @@ class OrderRepository:
         if delivery_type is not None:
             statement = statement.where(Order.delivery_type == delivery_type)
         if query.date_from is not None:
-            statement = statement.where(Order.created_date >= datetime.combine(query.date_from, time.min))
+            statement = statement.where(Order.created_date >= datetime.combine(query.date_from, time.min, tzinfo=settings.tz))
         if query.date_to is not None:
-            statement = statement.where(Order.created_date <= datetime.combine(query.date_to, time.max))
+            statement = statement.where(Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz))
         return statement
 
     def _apply_admin_filters(self, statement, *, query: AdminOrderListQueryParams):
@@ -500,9 +505,9 @@ class OrderRepository:
         if query.sync_status is not None:
             statement = statement.where(Order.sync_status == query.sync_status)
         if query.date_from is not None:
-            statement = statement.where(Order.created_date >= datetime.combine(query.date_from, time.min))
+            statement = statement.where(Order.created_date >= datetime.combine(query.date_from, time.min, tzinfo=settings.tz))
         if query.date_to is not None:
-            statement = statement.where(Order.created_date <= datetime.combine(query.date_to, time.max))
+            statement = statement.where(Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz))
         if query.min_amount is not None:
             statement = statement.where(Order.final_price >= query.min_amount)
         if query.max_amount is not None:

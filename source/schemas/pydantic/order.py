@@ -334,6 +334,8 @@ class AdminOrderStatusResponse(BaseModel):
 
 
 class AdminOrderUpdateRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     customer_name: str | None = Field(default=None, min_length=1, max_length=100)
     customer_phone: str | None = Field(default=None, min_length=5, max_length=32)
     customer_email: EmailStr | None = None
@@ -363,6 +365,13 @@ class AdminOrderUpdateRequest(BaseModel):
         if value is None:
             return value
         return normalize_phone(value)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminOrderUpdateRequest":
+        for field in ('customer_name', 'customer_phone'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
 
 
 class AdminOrderUpdateResponse(BaseModel):

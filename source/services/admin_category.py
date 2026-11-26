@@ -298,7 +298,7 @@ class AdminCategoryService:
     ) -> AdminCategoryDetailResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
 
-        update_fields = data.model_dump(exclude_unset=True)
+        update_fields = data.model_dump(exclude_unset=True, exclude={"seo"})
         if not update_fields:
             raise ValueError("Не передано ни одного поля для обновления")
 

@@ -9,6 +9,12 @@ from source.db.models.push_subscription import PushSubscription
 from source.services.web_push import WebPushService
 
 
+@pytest.fixture(autouse=True)
+def configured_vapid_keys(monkeypatch):
+    monkeypatch.setattr(settings.web_push, "vapid_public_key", "test-public-key-for-unit-tests-only")
+    monkeypatch.setattr(settings.web_push, "vapid_private_key", "test-private-key")
+
+
 class FakePushSubscriptionRepository:
     def __init__(self, subscriptions=None):
         self.subscriptions = subscriptions or []

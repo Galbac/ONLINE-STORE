@@ -1,3 +1,4 @@
+from pydantic import model_validator
 import re
 from datetime import datetime
 from typing import ClassVar
@@ -104,6 +105,13 @@ class AdminNotificationSettingsUpdateRequest(BaseModel):
             return str(_EMAIL_ADDRESS_ADAPTER.validate_python(normalized_value))
         except ValidationError as error:
             raise ValueError("Email отправителя должен быть корректным адресом") from error
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminNotificationSettingsUpdateRequest":
+        for field in ('email_enabled', 'email_sender_name', 'telegram_enabled', 'notify_admin_new_order', 'notify_admin_payment_error', 'notify_admin_1c_error', 'notify_customer_order_created', 'notify_customer_order_status', 'notify_customer_payment', 'notify_customer_delivery', 'admin_order_sound_enabled', 'admin_order_sound_volume'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
 
 
 class TestEmailRequest(BaseModel):

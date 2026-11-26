@@ -10,7 +10,7 @@ from source.db.models.delivery_time_slot import DeliveryTimeSlot
 from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.discount import Discount
 from source.db.models.favorite import Favorite
-from source.db.models.feedback import Feedback
+from source.db.models.feedback import Feedback, FeedbackAttachment
 from source.db.models.integration_log import IntegrationLog
 from source.db.models.integration_job import IntegrationJob
 from source.db.models.legal_document import LegalDocument
@@ -53,6 +53,7 @@ __all__ = (
     "Discount",
     "Favorite",
     "Feedback",
+    "FeedbackAttachment",
     "IntegrationLog",
     "IntegrationJob",
     "LegalDocument",

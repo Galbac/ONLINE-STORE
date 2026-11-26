@@ -1,8 +1,10 @@
 import asyncio
+import json
 import smtplib
 from email.message import EmailMessage
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from urllib.error import URLError
 
 from source.config.logging import logger
 from source.config.settings import settings
@@ -166,14 +168,14 @@ class EmailService:
         message.add_alternative(html_content, subtype="html")
 
         if not host:
-            logger.info("✉️ [DEV OTP] Регистрация для %s: код %s", email, code)
-            return
+            raise NotificationSendError("Отправка кодов подтверждения не настроена")
 
         try:
             await asyncio.to_thread(self._send_message, message)
             logger.info("✉️ [SMTP] Код подтверждения отправлен на %s", email)
         except Exception as err:
-            logger.warning("✉️ [SMTP Error] Не удалось отправить письмо через SMTP (%s). DEV OTP для %s: %s", err, email, code)
+            logger.warning("Не удалось отправить код подтверждения через SMTP: %s", type(err).__name__)
+            raise NotificationSendError("Не удалось отправить код подтверждения") from err
 
     def _send_message(self, message: EmailMessage) -> None:
         host = settings.smtp.host or settings.email_notifications.host
@@ -266,9 +268,13 @@ class TelegramNotificationService:
             data=payload,
             method="POST",
         )
-        with urlopen(request, timeout=10) as response:
-            if response.status >= 400:
-                raise NotificationSendError("Ошибка отправки сообщения в Telegram")
+        try:
+            with urlopen(request, timeout=10) as response:
+                result = json.load(response)
+                if response.status >= 400 or not isinstance(result, dict) or result.get("ok") is not True:
+                    raise NotificationSendError("Ошибка отправки сообщения в Telegram")
+        except (URLError, OSError, ValueError) as error:
+            raise NotificationSendError("Ошибка отправки сообщения в Telegram") from error
 
     async def notify_admin_password_reset_issue(
         self,

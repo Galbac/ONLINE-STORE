@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -297,7 +298,7 @@ class FakeProductRepository:
 
 class FakeCartRepository:
     def __init__(self) -> None:
-        self.cart = SimpleNamespace(id=10, user_id=1)
+        self.cart = SimpleNamespace(id=10, user_id=1, store_id=None)
 
     async def get_or_create_by_user_id(self, *, session, user_id: int):
         self.cart.user_id = user_id
@@ -441,10 +442,16 @@ def build_product(
     return SimpleNamespace(
         id=product_id,
         name=f"Product {product_id}",
+        slug=f"product-{product_id}",
+        preview_image_url=None,
+        product_type="weight",
+        old_price=None,
+        min_quantity=quantity_step,
         unit="kg",
         price=price,
         stock_quantity=stock_quantity,
         is_active=is_active,
+        is_deleted=False,
         is_available=is_available,
         quantity_step=quantity_step,
     )
@@ -459,7 +466,7 @@ async def execute_get_profile_summary(
     user_id: int = 1,
 ) -> ProfileSummaryResponse:
     return await ProfileService().get_profile_summary(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -478,7 +485,7 @@ async def execute_get_user_orders(
     query: ProfileOrderListQueryParams | None = None,
 ) -> ProfileOrderListResponse:
     return await ProfileService().get_user_orders(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -501,8 +508,12 @@ async def execute_repeat_order(
     order_id: int = 101,
     data: RepeatOrderRequest | None = None,
 ):
+    product_repository = product_repository or FakeProductRepository()
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = list(product_repository.products.values())
+    session = SimpleNamespace(info={}, execute=AsyncMock(return_value=result))
     return await ProfileService().repeat_order(
-        session=object(),
+        session=session,
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         cart_cache_service=CartCacheService(),
@@ -510,7 +521,7 @@ async def execute_repeat_order(
         user_repository=user_repository,
         order_repository=order_repository or FakeOrderRepository(),
         order_item_repository=order_item_repository or FakeOrderItemRepository(),
-        product_repository=product_repository or FakeProductRepository(),
+        product_repository=product_repository,
         cart_repository=cart_repository or FakeCartRepository(),
         cart_item_repository=cart_item_repository or FakeCartItemRepository(),
         user_id=user_id,
@@ -528,7 +539,7 @@ async def execute_get_user_addresses(
     query: AddressListQueryParams | None = None,
 ) -> AddressListResponse:
     return await ProfileService().get_user_addresses(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -547,7 +558,7 @@ async def execute_create_address(
     data: AddressCreateRequest | None = None,
 ) -> AddressResponse:
     return await ProfileService().create_address(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -579,7 +590,7 @@ async def execute_update_address(
     data: AddressUpdateRequest | None = None,
 ) -> AddressResponse:
     return await ProfileService().update_address(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -600,7 +611,7 @@ async def execute_delete_address(
     address_id: int = 1,
 ) -> None:
     await ProfileService().delete_address(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,

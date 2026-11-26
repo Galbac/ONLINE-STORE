@@ -117,8 +117,8 @@ async def test_get_my_referral_success(active_user):
     )
 
     assert response.code.startswith("REF-")
-    assert "/register?ref=" in response.link
-    assert response.reward_amount == 500
+    assert response.link.endswith("/register")
+    assert response.reward_amount == 0
 
 
 @pytest.mark.asyncio

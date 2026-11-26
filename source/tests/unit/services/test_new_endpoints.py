@@ -171,7 +171,7 @@ async def test_order_tracking_service():
     assert tracking is not None
     assert tracking.order_number == "ORD-100"
     assert tracking.current_status == "assembling"
-    assert len(tracking.steps) == 5
+    assert len(tracking.steps) == 6
     # Steps: created (completed), confirmed (completed), assembling (current & completed)
     assert tracking.steps[0].is_completed is True
     assert tracking.steps[2].is_current is True
@@ -211,7 +211,10 @@ async def test_loyalty_service():
 
 
 @pytest.mark.asyncio
-async def test_telegram_connect_service():
+async def test_telegram_connect_service(monkeypatch):
+    from source.config.settings import settings
+    monkeypatch.setattr(settings.telegram, "enabled", True)
+    monkeypatch.setattr(settings.telegram, "bot_username", "AuditShopBot")
     redis_service = AsyncMock()
     user = User(id=1, name="Иван", role=UserRole.CUSTOMER, is_active=True, telegram_chat_id=None)
 

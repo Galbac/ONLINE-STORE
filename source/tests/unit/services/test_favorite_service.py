@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from decimal import Decimal
 
 import pytest
@@ -48,18 +49,18 @@ class FakeFavoriteRepository:
         items = [item for item in self.items if item.user_id == user_id and item.is_active]
         return [item.response for item in items[query.offset : query.offset + query.limit]]
 
-    async def count_by_user_id(self, *, session, user_id: int):
+    async def count_by_user_id(self, *, session, user_id: int, store_id: int | None = None):
         return len([item for item in self.items if item.user_id == user_id and item.is_active])
 
     async def exists(self, *, session, user_id: int, product_id: int) -> bool:
         return (user_id, product_id) in self.favorites
 
-    async def get_by_user_and_product(self, *, session, user_id: int, product_id: int):
+    async def get_by_user_and_product(self, *, session, user_id: int, product_id: int, store_id: int | None = None):
         if (user_id, product_id) not in self.favorites:
             return None
         return type("Favorite", (), {"user_id": user_id, "product_id": product_id})()
 
-    async def create(self, *, session, user_id: int, product_id: int):
+    async def create(self, *, session, user_id: int, product_id: int, store_id: int | None = None):
         self.create_calls += 1
         self.favorites.add((user_id, product_id))
         return type("Favorite", (), {"user_id": user_id, "product_id": product_id})()
@@ -75,7 +76,7 @@ class FakeProductRepository:
             55: build_product_model(product_id=55),
         }
 
-    async def get_by_id(self, *, session, product_id: int):
+    async def get_by_id(self, *, session, product_id: int, store_id: int | None = None):
         return self.products.get(product_id)
 
 
@@ -115,7 +116,7 @@ def build_product_model(
 @pytest.mark.asyncio
 async def test_get_favorites_success_filters_user_and_inactive() -> None:
     response = await FavoriteService().get_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=FakeFavoriteRepository(),
@@ -130,7 +131,7 @@ async def test_get_favorites_success_filters_user_and_inactive() -> None:
 @pytest.mark.asyncio
 async def test_get_favorites_empty() -> None:
     response = await FavoriteService().get_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=FakeFavoriteRepository([]),
@@ -147,7 +148,7 @@ async def test_get_favorites_pagination_and_cache_set() -> None:
     redis_service = FakeRedisService()
     query = FavoritesQueryParams(page=2, limit=1)
     response = await FavoriteService().get_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service,
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=FakeFavoriteRepository([build_product(1), build_product(2)]),
@@ -168,7 +169,7 @@ async def test_get_favorites_from_cache() -> None:
     repository = FakeFavoriteRepository()
 
     response = await FavoriteService().get_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service,
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -185,7 +186,7 @@ async def test_add_to_favorites_success() -> None:
     repository = FakeFavoriteRepository()
 
     response = await FavoriteService().add_to_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -205,7 +206,7 @@ async def test_add_to_favorites_duplicate_does_not_create_second_record() -> Non
     repository.favorites.add((1, 55))
 
     response = await FavoriteService().add_to_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -222,7 +223,7 @@ async def test_add_to_favorites_duplicate_does_not_create_second_record() -> Non
 async def test_add_to_favorites_product_not_found() -> None:
     with pytest.raises(FavoriteProductNotFoundError):
         await FavoriteService().add_to_favorites(
-            session=object(),
+            session=SimpleNamespace(info={}),
             redis_service=FakeRedisService(),
             favorite_cache_service=FavoriteCacheService(),
             favorite_repository=FakeFavoriteRepository(),
@@ -236,7 +237,7 @@ async def test_add_to_favorites_product_not_found() -> None:
 async def test_add_to_favorites_inactive_product() -> None:
     with pytest.raises(FavoriteProductUnavailableError):
         await FavoriteService().add_to_favorites(
-            session=object(),
+            session=SimpleNamespace(info={}),
             redis_service=FakeRedisService(),
             favorite_cache_service=FavoriteCacheService(),
             favorite_repository=FakeFavoriteRepository(),
@@ -253,7 +254,7 @@ async def test_add_to_favorites_invalidates_cache() -> None:
     redis_service = FakeRedisService()
 
     await FavoriteService().add_to_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service,
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=FakeFavoriteRepository(),
@@ -279,7 +280,7 @@ async def test_remove_from_favorites_success() -> None:
     repository.favorites.add((1, 55))
 
     response = await FavoriteService().remove_from_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -298,7 +299,7 @@ async def test_remove_from_favorites_missing_item_is_success() -> None:
     repository = FakeFavoriteRepository()
 
     response = await FavoriteService().remove_from_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -316,7 +317,7 @@ async def test_remove_from_favorites_does_not_touch_other_user_item() -> None:
     repository.favorites.add((2, 55))
 
     response = await FavoriteService().remove_from_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=FakeRedisService(),
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,
@@ -336,7 +337,7 @@ async def test_remove_from_favorites_invalidates_cache() -> None:
     repository.favorites.add((1, 55))
 
     await FavoriteService().remove_from_favorites(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service,
         favorite_cache_service=FavoriteCacheService(),
         favorite_repository=repository,

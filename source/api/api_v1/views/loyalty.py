@@ -1,3 +1,4 @@
+from source.errors.notification import NotificationTelegramDisabledError
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,10 +40,13 @@ async def connect_telegram(
     redis_service: FromDishka[RedisService] = None,
     telegram_connect_service: FromDishka[TelegramConnectService] = None,
 ) -> TelegramConnectResponse:
-    return await telegram_connect_service.create_connect_token(
-        redis_service=redis_service,
-        user=current_user,
-    )
+    try:
+        return await telegram_connect_service.create_connect_token(
+            redis_service=redis_service,
+            user=current_user,
+        )
+    except NotificationTelegramDisabledError as error:
+        raise HTTPException(status_code=503, detail="Подключение Telegram временно недоступно") from error
 
 
 @router.get("/profile/telegram/status", response_model=TelegramStatusResponse, status_code=status.HTTP_200_OK)
@@ -73,8 +77,8 @@ async def get_my_referral(
     base_url = settings.password_reset.frontend_url.replace("/reset-password", "").rstrip("/") if settings.password_reset.frontend_url else ""
     return ReferralResponse(
         code=ref_code,
-        link=f"{base_url}/register?ref={ref_code}" if base_url else f"/register?ref={ref_code}",
-        reward_amount=500,
+        link=f"{base_url}/register" if base_url else "/register",
+        reward_amount=0,
         invited_count=0,
         earned_points=0,
     )

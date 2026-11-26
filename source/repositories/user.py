@@ -209,7 +209,7 @@ class UserRepository:
         return statement
 
     def _apply_admin_staff_filters(self, statement, *, query: AdminStaffListQueryParams):
-        statement = statement.where(User.role.in_(STAFF_ROLES))
+        statement = statement.where(User.role.in_(STAFF_ROLES), User.is_deleted.is_(False))
         if query.q is not None:
             search = f"%{query.q}%"
             statement = statement.where(

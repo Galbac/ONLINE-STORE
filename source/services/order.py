@@ -74,7 +74,7 @@ class OrderService:
             raise OrderAccessDeniedError
         if order.payment_method not in {"online", "sbp"}:
             raise OrderPaymentMethodNotOnlineError
-        if order.payment_status == "paid":
+        if order.payment_status in {"paid", "refunded", "partial_refunded"}:
             raise OrderAlreadyPaidError
         if order.status not in {"pending_payment", "new"}:
             raise OrderPaymentStatusNotAllowedError
@@ -306,7 +306,7 @@ class OrderService:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
-        order = await order_repository.get_by_id(session=session, order_id=order_id)
+        order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
         if order.user_id != user.id:

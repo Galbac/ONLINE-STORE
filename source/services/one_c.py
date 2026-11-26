@@ -448,7 +448,7 @@ class OneCOrderService:
                 "external_1c_id": data.external_1c_id,
                 "message": data.message,
             },
-            response_payload=response.model_dump(),
+            response_payload=response.model_dump(mode="json"),
             error_message=None,
         )
         await commiter.commit()
@@ -507,7 +507,7 @@ class OneCOrderService:
                 "error": data.error,
                 "error_code": data.error_code,
             },
-            response_payload=response.model_dump(),
+            response_payload=response.model_dump(mode="json"),
             error_message=data.error,
         )
         await commiter.commit()
@@ -1507,7 +1507,7 @@ class OneCImportService:
             session=session,
             integration_log_repository=integration_log_repository,
             status=status,
-            request_payload=data.model_dump(),
+            request_payload=data.model_dump(mode="json"),
             response_payload=result.model_dump(),
         )
         await commiter.commit()
@@ -1546,7 +1546,7 @@ class OneCImportService:
             session=session,
             integration_log_repository=integration_log_repository,
             status=status,
-            request_payload=data.model_dump(),
+            request_payload=data.model_dump(mode="json"),
             response_payload=result.model_dump(),
             entity_type="products",
         )
@@ -1584,7 +1584,7 @@ class OneCImportService:
             session=session,
             integration_log_repository=integration_log_repository,
             status=status,
-            request_payload=data.model_dump(),
+            request_payload=data.model_dump(mode="json"),
             response_payload=result.model_dump(),
             entity_type="product_prices",
         )
@@ -1629,7 +1629,7 @@ class OneCImportService:
             session=session,
             integration_log_repository=integration_log_repository,
             status=status,
-            request_payload=data.model_dump(),
+            request_payload=data.model_dump(mode="json"),
             response_payload=result.model_dump(),
             entity_type="product_stocks",
         )
@@ -1673,7 +1673,7 @@ class OneCImportService:
             session=session,
             integration_log_repository=integration_log_repository,
             status=status,
-            request_payload=data.model_dump(exclude={"items": {"__all__": {"content_base64"}}}),
+            request_payload=data.model_dump(mode="json", exclude={"items": {"__all__": {"content_base64"}}}),
             response_payload=result.model_dump(),
             entity_type="product_images",
         )
@@ -1840,17 +1840,18 @@ class AdminOneCIntegrationService:
         return response
 
     def _build_log_response(self, *, log, can_read_raw: bool) -> AdminOneCLogItemResponse:
+        status = "error" if log.status == "failed" else log.status
         request_payload = self._sanitize_payload(getattr(log, "request_payload", None))
         response_payload = self._sanitize_payload(getattr(log, "response_payload", None))
         response_payload_dict = response_payload if isinstance(response_payload, dict) else {}
         errors_value = response_payload_dict.get("errors")
-        error_count = len(errors_value) if isinstance(errors_value, list) else (1 if getattr(log, "status", None) == "error" else 0)
+        error_count = len(errors_value) if isinstance(errors_value, list) else (1 if status == "error" else 0)
 
         return AdminOneCLogItemResponse(
             id=log.id,
             direction=self._normalize_log_direction(log=log),
             entity_type=self._normalize_log_entity_type(entity_type=log.entity_type),
-            status=log.status,
+            status=status,
             message=self._build_log_message(log=log),
             created_count=int(response_payload_dict.get("created") or 0),
             updated_count=int(response_payload_dict.get("updated") or response_payload_dict.get("synced") or 0),
@@ -2376,7 +2377,7 @@ class AdminOneCIntegrationService:
                 entity_id=job.id,
                 action="manual_sync_started",
                 status="started",
-                request_payload=data.model_dump(),
+                request_payload=data.model_dump(mode="json"),
                 response_payload=None,
                 error_message=None,
             )
@@ -2487,7 +2488,7 @@ class AdminOneCIntegrationService:
                 entity_id=job.id,
                 action="manual_sync_finished",
                 status="success",
-                request_payload=data.model_dump(),
+                request_payload=data.model_dump(mode="json"),
                 response_payload=result_payload,
                 error_message=None,
             )
@@ -2522,7 +2523,7 @@ class AdminOneCIntegrationService:
                     entity_id=job.id,
                     action="manual_sync_finished",
                     status="error",
-                    request_payload=data.model_dump(),
+                    request_payload=data.model_dump(mode="json"),
                     response_payload={"processed": processed, "synced": synced, "errors": errors},
                     error_message=error_message,
                 )

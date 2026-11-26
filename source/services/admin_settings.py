@@ -125,8 +125,7 @@ class AdminSettingsService:
             ]
             normalized = normalize_schedule(raw_sched)
             update_fields["schedule"] = normalized
-            if "working_hours" not in update_fields or not update_fields["working_hours"]:
-                update_fields["working_hours"] = format_schedule_summary(normalized)
+            update_fields["working_hours"] = format_schedule_summary(normalized)
 
         store_update = {field: value for field, value in update_fields.items() if field in store_fields}
         delivery_update = {field: value for field, value in update_fields.items() if field in delivery_fields}
@@ -215,7 +214,7 @@ class AdminSettingsService:
             )
             for item in normalized_sched
         ]
-        working_hours = getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched)
+        working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
         return AdminSettingsResponse(
             shop_name=store_settings.shop_name,

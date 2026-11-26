@@ -135,7 +135,7 @@ class AdminStaffService:
             return cached_staff
 
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
-        if staff is None or staff.role not in STAFF_ROLES:
+        if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
 
         response = self._build_staff_detail_response(
@@ -244,7 +244,7 @@ class AdminStaffService:
             raise EmptyAdminStaffUpdateError
 
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
-        if staff is None or staff.role not in STAFF_ROLES:
+        if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
 
         if "phone" in update_fields and update_fields["phone"] != staff.phone:

@@ -30,7 +30,10 @@ router = APIRouter(prefix="/notifications/push", tags=["push-notifications"])
 async def get_vapid_public_key(
     web_push_service: FromDishka[WebPushService] = None,
 ) -> VapidPublicKeyResponse:
-    return VapidPublicKeyResponse(public_key=web_push_service.get_public_key())
+    key = web_push_service.get_public_key()
+    if not key:
+        raise HTTPException(status_code=503, detail="Web Push не настроен")
+    return VapidPublicKeyResponse(public_key=key)
 
 
 @router.post(

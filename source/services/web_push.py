@@ -43,7 +43,7 @@ class WebPushService:
         badge: str | None = None,
         tag: str | None = None,
     ) -> bool:
-        if not settings.web_push.enabled:
+        if not settings.web_push.enabled or not settings.web_push.vapid_public_key or not settings.web_push.vapid_private_key:
             logger.info("Web Push notifications are disabled in settings")
             return False
 
@@ -107,7 +107,7 @@ class WebPushService:
         badge: str | None = None,
         tag: str | None = None,
     ) -> int:
-        if not settings.web_push.enabled:
+        if not settings.web_push.enabled or not settings.web_push.vapid_public_key or not settings.web_push.vapid_private_key:
             return 0
 
         try:

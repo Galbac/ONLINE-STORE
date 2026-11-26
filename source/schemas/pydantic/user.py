@@ -37,6 +37,13 @@ class UserMeUpdateRequest(BaseModel):
             return value
         return normalize_email(value)
 
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "UserMeUpdateRequest":
+        for field in ('name', 'phone', 'marketing_consent'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
+
 
 class PhoneVerifyOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -221,6 +228,13 @@ class AdminUserUpdateRequest(BaseModel):
         if value is None:
             return value
         return normalize_email(value)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminUserUpdateRequest":
+        for field in ('name', 'phone', 'is_active'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
+        return self
 
 
 class AdminUserUpdateResponse(BaseModel):

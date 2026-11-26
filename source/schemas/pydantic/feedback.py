@@ -1,14 +1,35 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+
+class FeedbackAttachmentRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: str = Field(pattern="^image/(jpeg|png|webp)$")
+    content_base64: str = Field(min_length=1, max_length=6990508)
+
+
+class FeedbackAttachmentResponse(BaseModel):
+    id: int
+    filename: str
+    mime_type: str
+    size: int
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class FeedbackCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=255)
-    email: str | None = Field(default=None, max_length=255)
+    email: EmailStr | None = Field(default=None, max_length=255)
     phone: str | None = Field(default=None, max_length=50)
     subject: str = Field(min_length=2, max_length=255)
     message: str = Field(min_length=5, max_length=3000)
     order_id: int | None = Field(default=None, ge=1)
+    attachments: list[FeedbackAttachmentRequest] = Field(default_factory=list, max_length=3)
+
+    @field_validator("name", "subject", "message", mode="before")
+    @classmethod
+    def trim_required_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class FeedbackResponse(BaseModel):
@@ -21,6 +42,7 @@ class FeedbackResponse(BaseModel):
     order_id: int | None = None
     status: str = "new"
     created_date: datetime
+    attachments: list[FeedbackAttachmentResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

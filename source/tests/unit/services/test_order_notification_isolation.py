@@ -10,6 +10,8 @@ from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.schemas.pydantic.order import OrderCreateRequest
 from source.services.order import OrderService
+from source.db.models.product import Product
+from source.tests.fixtures.product_session import product_session
 
 
 class FakeCommiter:
@@ -70,7 +72,7 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         telegram_chat_id="123456789",
     )
 
-    cart = SimpleNamespace(id=1, user_id=1, promo_code_id=None)
+    cart = SimpleNamespace(id=1, user_id=1, promo_code_id=None, store_id=1)
     cart_repo.get_by_user_id.return_value = cart
 
     cart_item = SimpleNamespace(
@@ -94,6 +96,8 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         unit="шт",
         product_type="piece",
     )
+    product = Product(**vars(product))
+    session = product_session([product], store_id=1)
     product_repo.get_by_ids.return_value = [product]
     stock_service.validate_order_items.return_value = []
 
@@ -130,7 +134,7 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         updated_date=datetime.now(UTC),
     )
     order_repo.create.return_value = created_order
-    pickup_repo.get_by_id.return_value = SimpleNamespace(id=1, is_active=True)
+    pickup_repo.get_by_id.return_value = SimpleNamespace(id=1, is_active=True, is_deleted=False)
 
     service = OrderService()
     request_data = OrderCreateRequest(

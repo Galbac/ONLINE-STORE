@@ -151,6 +151,7 @@ async def test_repeat_order_empty_items_error(base_user, base_order):
 @pytest.mark.asyncio
 async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
     session = AsyncMock()
+    session.info = {}
     redis_service = AsyncMock()
 
     order_repo = AsyncMock()
@@ -181,7 +182,7 @@ async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
     product_repo = AsyncMock()
     product_repo.get_by_ids.return_value = [product]
 
-    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None)
+    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None, store_id=None)
     cart_repo = AsyncMock()
     cart_item_repo = AsyncMock()
     cart_item_repo.get_by_cart_id.return_value = []
@@ -228,6 +229,7 @@ async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
 @pytest.mark.asyncio
 async def test_repeat_order_with_unavailable_product_warning(base_user, base_order):
     session = AsyncMock()
+    session.info = {}
     redis_service = AsyncMock()
 
     order_repo = AsyncMock()
@@ -279,7 +281,7 @@ async def test_repeat_order_with_unavailable_product_warning(base_user, base_ord
     product_repo = AsyncMock()
     product_repo.get_by_ids.return_value = [inactive_product, active_product]
 
-    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None)
+    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None, store_id=None)
     cart_repo = AsyncMock()
     cart_item_repo = AsyncMock()
     cart_item_repo.get_by_cart_id.return_value = []
@@ -327,6 +329,7 @@ async def test_repeat_order_all_unavailable_raises_error(base_user, base_order):
     from source.errors.auth import RepeatOrderUnavailableError
 
     session = AsyncMock()
+    session.info = {}
     order_repo = AsyncMock()
     order_repo.get_by_id.return_value = base_order
 
@@ -355,7 +358,7 @@ async def test_repeat_order_all_unavailable_raises_error(base_user, base_order):
     product_repo = AsyncMock()
     product_repo.get_by_ids.return_value = [out_of_stock_product]
 
-    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None)
+    cart = SimpleNamespace(id=5, user_id=1, promo_code_id=None, store_id=None)
     cart_service = AsyncMock()
     cart_service.get_or_create_cart.return_value = cart
     cart_service.recalculate_current_cart.return_value = make_fake_cart_response()

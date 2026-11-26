@@ -1,5 +1,7 @@
+from types import SimpleNamespace
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
+from sqlalchemy.ext.asyncio import AsyncSession
 import pytest
 
 from source.db.models.order import Order
@@ -13,7 +15,8 @@ from source.schemas.pydantic.product import StoreStockResponse, ProductDetailRes
 
 @pytest.mark.asyncio
 async def test_product_stock_repository_operations():
-    session = AsyncMock()
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
 
     # Mock product stocks
     stock_point_1 = ProductStock(
@@ -153,6 +156,8 @@ async def test_one_c_import_multi_warehouse_same_product():
     )
 
     class FakeProdRepo:
+        async def get_by_ids(self, *, session, product_ids, for_update=False):
+            return [product] if product.id in product_ids else []
         async def get_by_external_1c_ids(self, session, external_1c_ids):
             return [product]
         async def bulk_update_stocks(self, session, products):
@@ -165,6 +170,12 @@ async def test_one_c_import_multi_warehouse_same_product():
         async def create_bulk(self, session, stock_movement_repository, items):
             pass
 
+    pickup_repository = AsyncMock()
+    pickup_repository.get_by_external_1c_id.side_effect = lambda **kw: SimpleNamespace(
+        id=1 if kw["external_1c_id"] == "WH-1" else 2, is_active=True, is_deleted=False,
+    )
+    stock_repository = AsyncMock()
+    stock_repository.get_by_product_and_point.return_value = None
     sync_service = ProductStockSyncService()
     req = OneCStockImportRequest(
         items=[
@@ -181,14 +192,21 @@ async def test_one_c_import_multi_warehouse_same_product():
         ]
     )
 
+    session = AsyncMock(spec=AsyncSession)
+    session.info = {}
+    session.scalar.side_effect = [Decimal("20"), Decimal("0"), Decimal("55"), Decimal("0")]
     res = await sync_service.update_stocks_from_1c(
-        session=AsyncMock(),
+        session=session,
         data=req,
         product_repository=FakeProdRepo(),
         stock_movement_service=FakeMoveService(),
         stock_movement_repository=FakeMoveRepo(),
+        pickup_point_repository=pickup_repository,
+        product_stock_repository=stock_repository,
     )
 
     assert res.skipped == 0
     assert len(res.errors) == 0
     assert res.updated == 1
+    assert stock_repository.upsert_stock.call_count == 2
+    assert [call.kwargs["stock_quantity"] for call in stock_repository.upsert_stock.call_args_list] == [Decimal("20"), Decimal("35")]

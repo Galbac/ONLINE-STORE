@@ -1231,7 +1231,7 @@ async def seed_bulk_customers_and_orders(
             entity_id=order.id,
             action="export",
             defaults={
-                "status": "success" if index % 5 else "failed",
+                "status": "success" if index % 5 else "error",
                 "request_payload": {"order_number": order.order_number},
                 "response_payload": {"external_id": order.external_1c_id} if order.external_1c_id else None,
                 "error_message": "Демо-ошибка синхронизации" if index % 5 == 0 else None,

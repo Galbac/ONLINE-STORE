@@ -1,4 +1,5 @@
 from datetime import datetime
+import secrets
 
 from jose import JWTError, jwt
 from sqlalchemy import select, update
@@ -17,6 +18,7 @@ from source.errors.auth import (
     PhoneOtpExpiredError,
     PhoneOtpInvalidError,
     PhoneOtpRateLimitError,
+    PhoneVerificationUnavailableError,
     UserDeleteConfirmationRequiredError,
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
@@ -29,6 +31,7 @@ from source.services.auth_cache import AuthCacheService
 from source.services.profile_cache import ProfileCacheService
 from source.services.redis import RedisService
 from source.services.user_cache import UserCacheService
+from source.services.sms import SmsService
 
 
 class UserService:
@@ -180,6 +183,28 @@ class UserService:
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user.id)
         await self._blacklist_access_token_if_enabled(redis_service=redis_service, access_token=access_token)
 
+    @staticmethod
+    def _require_phone_test_mode() -> None:
+        if (
+            not settings.app.phone_otp_test_mode
+            or settings.run.production
+            or settings.app.environment.lower() not in {"development", "test", "testing", "local"}
+        ):
+            raise PhoneVerificationUnavailableError
+
+    @classmethod
+    def _phone_test_mode_enabled(cls) -> bool:
+        try:
+            cls._require_phone_test_mode()
+            return True
+        except PhoneVerificationUnavailableError:
+            return False
+
+    @classmethod
+    def _require_phone_delivery(cls) -> None:
+        if not cls._phone_test_mode_enabled():
+            SmsService().require_configured()
+
     async def send_phone_verification_otp(
         self,
         *,
@@ -190,6 +215,7 @@ class UserService:
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
+        self._require_phone_delivery()
         rate_key = f"phone_otp:rate:{user.phone}"
         if await redis_service.exists(rate_key):
             count = await redis_service.get(rate_key)
@@ -199,8 +225,11 @@ class UserService:
         else:
             await redis_service.set(rate_key, "1", ttl_seconds=60)
 
-        code = "1234"
+        code = "1234" if self._phone_test_mode_enabled() else f"{secrets.randbelow(10000):04d}"
         code_key = f"phone_otp:code:{user.phone}"
+        if not self._phone_test_mode_enabled():
+            await SmsService().send_code(phone=user.phone, code=code)
+        await redis_service.delete(f"phone_otp:attempts:{user.phone}")
         await redis_service.set(code_key, code, ttl_seconds=300)
         return MessageResponse(message=f"Код подтверждения отправлен на номер {user.phone}")
 
@@ -218,13 +247,19 @@ class UserService:
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
+        self._require_phone_delivery()
         code_key = f"phone_otp:code:{user.phone}"
         stored_code = await redis_service.get(code_key)
         if stored_code is None:
             raise PhoneOtpExpiredError
 
         stored_str = stored_code.decode("utf-8") if isinstance(stored_code, bytes) else str(stored_code)
-        if stored_str != otp_code.strip():
+        if not secrets.compare_digest(stored_str, otp_code.strip()):
+            attempts_key = f"phone_otp:attempts:{user.phone}"
+            attempts = await redis_service.incr(attempts_key)
+            await redis_service.expire(attempts_key, 300)
+            if int(attempts) >= 5:
+                await redis_service.delete(code_key)
             raise PhoneOtpInvalidError
 
         now = datetime.now(settings.tz)

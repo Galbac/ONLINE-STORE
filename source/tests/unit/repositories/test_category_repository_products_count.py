@@ -21,7 +21,7 @@ def test_category_repository_base_statement_filters_available_in_stock() -> None
 
 @pytest.mark.asyncio
 async def test_product_repository_count_active_by_category_id_filters() -> None:
-    session = AsyncMock()
+    session = AsyncMock(info={})
     mock_result = MagicMock()
     mock_result.scalar_one.return_value = 7
     session.execute.return_value = mock_result
@@ -42,7 +42,7 @@ async def test_product_repository_count_active_by_category_id_filters() -> None:
 
 @pytest.mark.asyncio
 async def test_product_repository_count_active_grouped_by_category_filters() -> None:
-    session = AsyncMock()
+    session = AsyncMock(info={})
     mock_result = MagicMock()
     mock_result.all.return_value = [(102, 7)]
     session.execute.return_value = mock_result

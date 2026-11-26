@@ -92,7 +92,7 @@ class AdminProductCreateRequest(BaseModel):
     quantity_step: Decimal = Field(gt=0)
     min_quantity: Decimal = Field(gt=0)
     stock_quantity: Decimal = Field(default=Decimal("0"), ge=0)
-    low_stock_threshold: Decimal = Field(gt=0)
+    low_stock_threshold: Decimal = Field(ge=0)
     is_halal: bool = False
     is_active: bool = True
     is_available: bool = True
@@ -152,7 +152,7 @@ class AdminProductUpdateRequest(BaseModel):
     product_type: ProductType | None = None
     quantity_step: Decimal | None = Field(default=None, gt=0)
     min_quantity: Decimal | None = Field(default=None, gt=0)
-    low_stock_threshold: Decimal | None = Field(default=None, gt=0)
+    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
     is_halal: bool | None = None
     is_active: bool | None = None
     is_available: bool | None = None
@@ -191,6 +191,13 @@ class AdminProductUpdateRequest(BaseModel):
             text_to_check = f"{self.name or ''} {self.description or ''}".lower()
             if any(kw in text_to_check for kw in PORK_FORBIDDEN_KEYWORDS):
                 raise ValueError("Свинина и продукция свиного происхождения категорически не могут быть маркированы Халяль!")
+        return self
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "AdminProductUpdateRequest":
+        for field in ('name', 'slug', 'price', 'unit', 'product_type', 'quantity_step', 'min_quantity', 'low_stock_threshold', 'is_halal', 'is_active', 'is_available', 'stock_quantity'):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} не может быть null")
         return self
 
 

@@ -1,10 +1,17 @@
+from smtplib import SMTPException
+
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
+from urllib.parse import quote
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.api.dependencies import require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
+from source.errors.auth import OrderNotFoundError
+from source.errors.notification import NotificationEmailDisabledError, NotificationSendError
+from source.errors.upload import UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError
 from source.repositories.feedback import FeedbackRepository
 from source.schemas.pydantic.feedback import (
     FeedbackCreateRequest,
@@ -28,18 +35,41 @@ async def submit_feedback(
     feedback_service: FromDishka[FeedbackService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> FeedbackResponse:
-    return await feedback_service.create_feedback(
-        session=session,
-        feedback_repository=feedback_repository,
-        commiter=commiter,
-        data=body,
-    )
+    try:
+        return await feedback_service.create_feedback(
+            session=session,
+            feedback_repository=feedback_repository,
+            commiter=commiter,
+            data=body,
+        )
+    except OrderNotFoundError as error:
+        raise HTTPException(status_code=400, detail="Заказ с указанным номером не найден") from error
+    except (UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError) as error:
+        raise HTTPException(status_code=400, detail="Некорректное вложение: допустимы JPG, PNG и WebP до 5 МБ") from error
+
+
+@router.get("/admin/feedback/{feedback_id}/attachments/{attachment_id}", response_class=Response)
+@inject
+async def get_feedback_attachment(
+    feedback_id: int,
+    attachment_id: int,
+    current_user: User = Depends(require_admin_or_manager),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+) -> Response:
+    attachment = await feedback_repository.get_attachment(session=session, feedback_id=feedback_id, attachment_id=attachment_id)
+    if attachment is None:
+        raise HTTPException(status_code=404, detail="Вложение не найдено")
+    return Response(content=attachment.content, media_type=attachment.mime_type, headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(attachment.filename)}",
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/admin/feedback", response_model=FeedbackListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_feedbacks(
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(new|in_progress|resolved)$"),
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
@@ -91,15 +121,16 @@ async def reply_to_feedback(
     if feedback is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Обращение не найдено")
 
-    if feedback.email:
-        try:
-            await email_service.send_email(
-                to_email=feedback.email,
-                subject=f"Ответ на ваше обращение: {feedback.subject}",
-                text=body.message,
-            )
-        except Exception:
-            pass
+    if not feedback.email:
+        raise HTTPException(status_code=400, detail="У обращения не указан email для ответа")
+    try:
+        await email_service.send_email(
+            email=feedback.email,
+            subject=f"Ответ на ваше обращение: {feedback.subject}",
+            message=body.message,
+        )
+    except (NotificationEmailDisabledError, NotificationSendError, SMTPException, OSError) as error:
+        raise HTTPException(status_code=503, detail="Не удалось отправить ответ по email. Попробуйте позже") from error
 
     updated = await feedback_service.update_status(
         session=session,

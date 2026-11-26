@@ -48,11 +48,18 @@ class FakeRedisService:
         self.values.pop(key, None)
 
 
+    async def delete_by_pattern(self, pattern: str) -> None:
+        from fnmatch import fnmatch
+        for key in list(self.values):
+            if fnmatch(key, pattern):
+                await self.delete(key)
+
+
 class FakeCartRepository:
     def __init__(self) -> None:
         self.carts_by_user_id = {
-            1: SimpleNamespace(id=10, user_id=1, promo_code_id=None),
-            2: SimpleNamespace(id=20, user_id=2, promo_code_id=None),
+            1: SimpleNamespace(id=10, user_id=1, promo_code_id=None, store_id=None),
+            2: SimpleNamespace(id=20, user_id=2, promo_code_id=None, store_id=None),
         }
         self.requested_user_id: int | None = None
 
@@ -60,7 +67,7 @@ class FakeCartRepository:
         self.requested_user_id = user_id
         cart = self.carts_by_user_id.get(user_id)
         if cart is None:
-            cart = SimpleNamespace(id=100 + user_id, user_id=user_id, promo_code_id=None)
+            cart = SimpleNamespace(id=100 + user_id, user_id=user_id, promo_code_id=None, store_id=None)
             self.carts_by_user_id[user_id] = cart
         return cart
 
@@ -141,7 +148,7 @@ class FakeProductRepository:
         self.products = products if products is not None else []
         self.requested_product_ids: list[int] | None = None
 
-    async def get_by_ids(self, *, session, product_ids: list[int]):
+    async def get_by_ids(self, *, session, product_ids: list[int], for_update: bool = False):
         self.requested_product_ids = product_ids
         product_ids_set = set(product_ids)
         return [product for product in self.products if product.id in product_ids_set]
@@ -278,7 +285,7 @@ async def execute_get_current_cart(
     user=None,
 ) -> CartResponse:
     return await CartService().get_current_cart(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -301,7 +308,7 @@ async def execute_add_item(
     quantity: Decimal = Decimal("1.5"),
 ) -> CartResponse:
     return await CartService().add_item(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -327,7 +334,7 @@ async def execute_update_item(
     quantity: Decimal = Decimal("2.5"),
 ) -> CartResponse:
     return await CartService().update_item_quantity(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -352,7 +359,7 @@ async def execute_delete_item(
     cart_item_id: int = 1,
 ) -> CartResponse:
     return await CartService().delete_item(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -374,7 +381,7 @@ async def execute_clear_current_cart(
     user=None,
 ) -> CartResponse:
     return await CartService().clear_current_cart(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -398,7 +405,7 @@ async def execute_apply_promo_code(
     code: str = "PROMO10",
 ) -> CartResponse:
     return await CartService().apply_promo_code(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -424,7 +431,7 @@ async def execute_remove_promo_code(
 ) -> CartResponse:
     repository = cart_repository or FakeCartRepository()
     return await CartService().remove_promo_code(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=repository,
@@ -446,7 +453,7 @@ async def execute_get_cart_summary(
     user=None,
 ) -> CartSummaryResponse:
     return await CartService().get_cart_summary(
-        session=object(),
+        session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
         cart_repository=cart_repository or FakeCartRepository(),
@@ -579,8 +586,8 @@ async def test_get_current_cart_unavailable_product_warning() -> None:
     )
 
     assert response.items[0].is_available is False
-    assert response.items[0].stock_warning == "Товар сейчас недоступен"
-    assert response.warnings[0].message == "Товар сейчас недоступен"
+    assert response.items[0].stock_warning == "Нет в наличии в выбранном магазине. Не включён в сумму заказа"
+    assert response.warnings[0].message == "Нет в наличии в выбранном магазине. Не включён в сумму заказа"
 
 
 @pytest.mark.asyncio

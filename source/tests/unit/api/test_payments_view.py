@@ -299,7 +299,10 @@ async def test_process_payment_webhook_invalid_signature():
     service.process_webhook.side_effect = InvalidPaymentWebhookSignatureError
 
     request = MagicMock()
-    request.body = AsyncMock(return_value=b'{"event": "payment.succeeded"}')
+    request.method = "POST"
+    async def stream():
+        yield b'{"event": "payment.succeeded"}'
+    request.stream = MagicMock(side_effect=stream)
 
     with pytest.raises(HTTPException) as exc:
         await unwrap(process_payment_webhook)(
