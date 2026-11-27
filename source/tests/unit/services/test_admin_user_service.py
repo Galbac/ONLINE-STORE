@@ -240,6 +240,8 @@ def build_user(
         phone=phone,
         email=email,
         password_hash="secret-hash",
+        is_phone_verified=True,
+        phone_verified_at=datetime(2026, 5, 12, 10, 0, 0),
         role=role,
         is_active=is_active,
         is_deleted=is_deleted,
@@ -624,7 +626,7 @@ async def test_admin_get_user_detail_returns_cached_response() -> None:
         recent_orders=[],
         created_at=datetime(2026, 5, 12, 10, 0, 0),
     )
-    redis_service.values["admin:users:detail:net-v2:1"] = cached_response.model_dump_json()
+    redis_service.values["admin:users:detail:net-v3:1"] = cached_response.model_dump_json()
 
     response = await get_user_detail(redis_service=redis_service, users=[])
 
@@ -661,8 +663,8 @@ async def test_admin_get_user_detail_response_is_cached() -> None:
 
     await get_user_detail(redis_service=redis_service, users=[build_user(user_id=1)])
 
-    assert "admin:users:detail:net-v2:1" in redis_service.values
-    assert redis_service.ttls["admin:users:detail:net-v2:1"] == settings.admin_users.detail_cache_ttl_seconds
+    assert "admin:users:detail:net-v3:1" in redis_service.values
+    assert redis_service.ttls["admin:users:detail:net-v3:1"] == settings.admin_users.detail_cache_ttl_seconds
 
 
 @pytest.mark.asyncio

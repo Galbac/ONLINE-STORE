@@ -10,6 +10,7 @@ from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
 from source.db.models.order import Order
+from source.db.models.address import Address
 from source.db.models.order_status_history import OrderStatusHistory
 from source.db.models.product import Product
 from source.db.models.user import User
@@ -22,6 +23,9 @@ from source.schemas.pydantic.order import (
     AdminOrderListItemResponse,
     AdminOrderListResponse,
     AdminOrderStatusResponse,
+    CourierOrderAddressResponse,
+    CourierOrderListItemResponse,
+    CourierOrderListResponse,
 )
 from source.services.loyalty import LoyaltyService
 from source.services.notifications import TelegramNotificationService
@@ -191,13 +195,13 @@ async def complete_order_assembly(
     )
 
 
-@router.get("/orders/courier/queue", response_model=AdminOrderListResponse, status_code=status.HTTP_200_OK)
+@router.get("/orders/courier/queue", response_model=CourierOrderListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_courier_orders_queue(
     current_user: User = Depends(require_permission("admin:orders:deliver")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
-) -> AdminOrderListResponse:
+) -> CourierOrderListResponse:
     conditions = [
         Order.delivery_type == "delivery",
         Order.status.in_(["assembled", "delivering", "in_delivery"]),
@@ -213,8 +217,25 @@ async def get_courier_orders_queue(
     )
     result = await session.execute(stmt)
     orders = list(result.scalars().all())
-    items = [order_repository._build_admin_order_response(o) for o in orders]
-    return AdminOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
+    address_ids = {order.address_id for order in orders if order.address_id is not None}
+    addresses = {}
+    if address_ids:
+        address_rows = await session.execute(select(Address).where(Address.id.in_(address_ids)))
+        addresses = {address.id: address for address in address_rows.scalars().all()}
+    items = []
+    for order in orders:
+        address = addresses.get(order.address_id)
+        delivery_address = None
+        if address is not None and address.user_id == order.user_id:
+            delivery_address = CourierOrderAddressResponse(**{
+                field: getattr(address, field) for field in CourierOrderAddressResponse.model_fields
+            })
+        items.append(CourierOrderListItemResponse(
+            **order_repository._build_admin_order_response(order).model_dump(),
+            address=delivery_address, comment=order.comment,
+            leave_at_door=bool(order.leave_at_door), dont_ring_doorbell=bool(order.dont_ring_doorbell),
+        ))
+    return CourierOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
 
 
 @router.post("/orders/{order_id}/take-delivery", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)

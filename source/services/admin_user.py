@@ -2,6 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from source.config.settings import settings
+from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
     AdminAuthAccessDeniedError,
     AdminUserAlreadyBlockedError,
@@ -128,7 +129,7 @@ class AdminUserService:
     ) -> AdminUserDetailResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
-        cache_key = f"admin:users:detail:net-v2:{user_id}"
+        cache_key = f"admin:users:detail:net-v3:{user_id}"
         cached_user = await redis_service.get(cache_key)
         if cached_user is not None:
             if isinstance(cached_user, bytes):
@@ -136,7 +137,7 @@ class AdminUserService:
             return AdminUserDetailResponse.model_validate_json(cached_user)
 
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
-        if customer is None:
+        if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
 
         addresses = await address_repository.get_by_user_id(
@@ -180,7 +181,7 @@ class AdminUserService:
         self._check_user_orders_read_permission(user=user, permission_service=permission_service)
 
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
-        if customer is None:
+        if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
 
         query_hash = build_query_hash(query.model_dump())
@@ -230,13 +231,15 @@ class AdminUserService:
             raise EmptyUserProfileUpdateError
 
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
-        if customer is None:
+        if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
 
         if "phone" in update_fields and update_fields["phone"] != customer.phone:
             existing_user = await user_repository.get_by_phone(session=session, phone=update_fields["phone"])
             if existing_user is not None and existing_user.id != customer.id:
                 raise UserPhoneAlreadyExistsError
+            update_fields["is_phone_verified"] = False
+            update_fields["phone_verified_at"] = None
         if "email" in update_fields and update_fields["email"] != customer.email:
             email = update_fields["email"]
             if email is not None:
@@ -314,7 +317,7 @@ class AdminUserService:
         self._check_block_permission(user=user, permission_service=permission_service)
 
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
-        if customer is None:
+        if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
         if customer.is_blocked:
             raise AdminUserAlreadyBlockedError
@@ -384,7 +387,7 @@ class AdminUserService:
         self._check_block_permission(user=user, permission_service=permission_service)
 
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
-        if customer is None:
+        if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
         if not customer.is_blocked:
             raise AdminUserNotBlockedError

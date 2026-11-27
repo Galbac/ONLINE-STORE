@@ -96,6 +96,8 @@ class UserService:
             if existing_user is not None and existing_user.id != user.id:
                 raise UserPhoneAlreadyExistsError
             user.phone = phone
+            user.is_phone_verified = False
+            user.phone_verified_at = None
 
         email = update_data.get("email")
         if "email" in update_data and email != user.email:

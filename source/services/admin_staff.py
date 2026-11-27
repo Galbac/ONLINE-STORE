@@ -247,10 +247,15 @@ class AdminStaffService:
         if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
 
+        if not permission_service.validate_role_assignable(actor_role=user.role, target_role=staff.role):
+            raise AdminAuthAccessDeniedError
+
         if "phone" in update_fields and update_fields["phone"] != staff.phone:
             existing_user = await user_repository.get_by_phone(session=session, phone=update_fields["phone"])
             if existing_user is not None and existing_user.id != staff.id:
                 raise UserPhoneAlreadyExistsError
+            update_fields["is_phone_verified"] = False
+            update_fields["phone_verified_at"] = None
         if "email" in update_fields and update_fields["email"] != staff.email:
             email = update_fields["email"]
             if email is not None:
@@ -259,8 +264,7 @@ class AdminStaffService:
                     raise UserEmailAlreadyExistsError
 
         if (
-            staff.id == user.id
-            and staff.role == UserRole.ADMIN
+            staff.role == UserRole.ADMIN
             and staff.is_active
             and update_fields.get("is_active") is False
         ):

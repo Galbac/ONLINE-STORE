@@ -161,6 +161,8 @@ def build_user(
         email=email,
         phone=phone,
         password_hash=password_hash,
+        is_phone_verified=True,
+        phone_verified_at=datetime(2026, 5, 12, 10, 0, 0),
         role=role,
         is_active=is_active,
         is_deleted=False,
@@ -748,6 +750,50 @@ async def test_admin_update_staff_last_active_admin_deactivation_error() -> None
             current_user_id=1,
             data=AdminStaffUpdateRequest(is_active=False),
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [
+    AdminStaffUpdateRequest(name="Changed name"),
+    AdminStaffUpdateRequest(email="changed@example.com"),
+    AdminStaffUpdateRequest(phone="+79991112233"),
+    AdminStaffUpdateRequest(is_active=False),
+])
+async def test_manager_cannot_update_admin(data) -> None:
+    staff = build_user(user_id=1, role=UserRole.ADMIN)
+    before = vars(staff).copy()
+    repository = FakeUserRepository([staff])
+    commiter = FakeCommiter()
+    audit = FakeAuditLogRepository()
+
+    with pytest.raises(AdminAuthAccessDeniedError):
+        await update_staff(
+            repository=repository,
+            role=UserRole.MANAGER,
+            data=data,
+            commiter=commiter,
+            audit_log_repository=audit,
+        )
+
+    assert vars(staff) == before
+    assert audit.logs == []
+    assert commiter.committed is False
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_deactivate_another_last_active_admin() -> None:
+    with pytest.raises(LastActiveAdminDeactivationError):
+        await update_staff(
+            users=[build_user(user_id=1, role=UserRole.ADMIN)],
+            current_user_id=100,
+            data=AdminStaffUpdateRequest(is_active=False),
+        )
+
+
+@pytest.mark.asyncio
+async def test_manager_can_update_peer_manager() -> None:
+    result = await update_staff(users=[build_user(user_id=1)], role=UserRole.MANAGER)
+    assert result.response.name == "Менеджер Петр"
 
 
 @pytest.mark.asyncio

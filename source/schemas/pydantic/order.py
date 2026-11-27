@@ -230,6 +230,25 @@ class AdminOrderAddressResponse(BaseModel):
     apartment: str | None = None
 
 
+class CourierOrderAddressResponse(AdminOrderAddressResponse):
+    building: str | None = None
+    entrance: str | None = None
+    floor: str | None = None
+    intercom: str | None = None
+    comment: str | None = None
+
+
+class CourierOrderListItemResponse(AdminOrderListItemResponse):
+    address: CourierOrderAddressResponse | None = None
+    comment: str | None = None
+    leave_at_door: bool = False
+    dont_ring_doorbell: bool = False
+
+
+class CourierOrderListResponse(AdminOrderListResponse):
+    items: list[CourierOrderListItemResponse]
+
+
 class AdminOrderPickupPointResponse(BaseModel):
     id: int
     name: str
