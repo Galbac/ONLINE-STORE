@@ -146,7 +146,7 @@ class FakePromoCodeRepository:
     def __init__(self, promo_code=None) -> None:
         self.promo_code = promo_code
 
-    async def get_by_id(self, *, session, promo_code_id: int):
+    async def get_by_id(self, *, session, promo_code_id: int, for_update: bool = False):
         return self.promo_code if self.promo_code and self.promo_code.id == promo_code_id else None
 
 

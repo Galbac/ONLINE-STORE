@@ -181,6 +181,14 @@ class EmailNotificationSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
+class StockAlertDeliverySettings(BaseSettings):
+    enabled: bool = Field(default=True, alias="STOCK_ALERT_DELIVERY_ENABLED")
+    poll_interval_seconds: int = Field(default=30, ge=1, alias="STOCK_ALERT_POLL_INTERVAL_SECONDS")
+    batch_size: int = Field(default=20, ge=1, le=100, alias="STOCK_ALERT_BATCH_SIZE")
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
 class SmsSettings(BaseSettings):
     enabled: bool = Field(default=False, alias="SMS_ENABLED")
     api_id: str = Field(default="", alias="SMS_RU_API_ID")
@@ -613,6 +621,7 @@ class Settings(BaseSettings):
     email_notifications: EmailNotificationSettings = EmailNotificationSettings()
     telegram: TelegramSettings = TelegramSettings()
     sms: SmsSettings = SmsSettings()
+    stock_alert_delivery: StockAlertDeliverySettings = StockAlertDeliverySettings()
     web_push: WebPushSettings = WebPushSettings()
     web: WebSettings = WebSettings()
     redis: RedisSettings = RedisSettings()

@@ -93,10 +93,11 @@ class FakeEmailService:
         self.fail = fail
         self.sent: list[dict] = []
 
-    async def send_email(self, *, email: str, subject: str, message: str) -> None:
+    async def send_email(self, *, email: str, subject: str, message: str, from_email=None, sender_name=None) -> None:
         if self.fail is not None:
             raise self.fail
         self.sent.append({"email": email, "subject": subject, "message": message})
+        self.sender = (from_email, sender_name)
 
 
 class FakeTelegramService:
@@ -435,6 +436,7 @@ async def test_admin_test_email_success(monkeypatch) -> None:
 
     assert response.message == "Тестовое email-уведомление отправлено"
     assert response.email == "admin@example.com"
+    assert email_service.sender == ("noreply@example.com", "Супермаркет")
     assert email_service.sent[0] == {
         "email": "admin@example.com",
         "subject": "Тестовое письмо",

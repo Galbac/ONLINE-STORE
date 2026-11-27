@@ -185,7 +185,7 @@ async def send_admin_test_email(
     except NotificationEmailDisabledError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email-уведомления отключены") from error
     except NotificationSendError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка отправки email") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка отправки email") from error
     except (AdminAuthAccessDeniedError, InactiveUserError) as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
 
@@ -331,10 +331,10 @@ async def send_test_email(
         return response
     except NotificationEmailDisabledError as error:
         await commiter.commit()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Email-уведомления выключены") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email-уведомления выключены") from error
     except NotificationSendError as error:
         await commiter.commit()
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка отправки email") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Ошибка отправки email") from error
     except Exception:
         await commiter.rollback()
         raise

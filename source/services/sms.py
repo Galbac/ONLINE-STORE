@@ -15,13 +15,16 @@ class SmsService:
             raise PhoneVerificationUnavailableError
 
     async def send_code(self, *, phone: str, code: str) -> None:
+        await self.send_message(phone=phone, message=f"Код подтверждения Grocery Store: {code}")
+
+    async def send_message(self, *, phone: str, message: str) -> None:
         self.require_configured()
         recipient = phone.lstrip("+")
 
         def send() -> None:
             request = Request(settings.sms.api_url, data=urlencode({
                 "api_id": settings.sms.api_id, "to": recipient,
-                "msg": f"Код подтверждения Grocery Store: {code}", "json": "1",
+                "msg": message, "json": "1",
             }).encode(), method="POST")
             with urlopen(request, timeout=10) as response:
                 result = json.load(response)

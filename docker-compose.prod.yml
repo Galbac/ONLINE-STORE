@@ -10,11 +10,14 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/templates:/etc/nginx/templates:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
       - certbot_conf:/etc/letsencrypt
       - certbot_www:/var/www/certbot
       - media_prod_data:/app/media:ro
+      - ./nginx/scripts/40-certificate-reload.sh:/docker-entrypoint.d/40-certificate-reload.sh:ro
     depends_on:
       - api
+      - frontend
     networks:
       - grocery_store_prod
 
@@ -24,7 +27,7 @@ services:
     volumes:
       - certbot_conf:/etc/letsencrypt
       - certbot_www:/var/www/certbot
-    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet && docker kill -s HUP $$(docker ps -q -f name=nginx) 2>/dev/null || true; sleep 12h & wait $${!}; done'"
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet --deploy-hook 'touch /etc/letsencrypt/.reload-required'; sleep 12h & wait $$!; done"]
     networks:
       - grocery_store_prod
 

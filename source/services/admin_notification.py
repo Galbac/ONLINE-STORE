@@ -168,7 +168,8 @@ class AdminNotificationService:
             raise NotificationEmailDisabledError
 
         try:
-            await email_service.send_email(email=str(data.email), subject=subject, message=message)
+            await email_service.send_email(email=str(data.email), subject=subject, message=message,
+                from_email=notification_settings.email_from, sender_name=notification_settings.email_sender_name)
         except NotificationEmailDisabledError:
             await self._log_test_email(
                 session=session,

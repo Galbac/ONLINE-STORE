@@ -8,8 +8,11 @@ from source.utils.delivery import get_weekday
 
 
 class DeliveryTimeSlotRepository:
-    async def get_by_id(self, *, session: AsyncSession, slot_id: int) -> DeliveryTimeSlot | None:
-        result = await session.execute(select(DeliveryTimeSlot).where(DeliveryTimeSlot.id == slot_id))
+    async def get_by_id(self, *, session: AsyncSession, slot_id: int, for_update: bool = False) -> DeliveryTimeSlot | None:
+        statement = select(DeliveryTimeSlot).where(DeliveryTimeSlot.id == slot_id)
+        if for_update:
+            statement = statement.with_for_update()
+        result = await session.execute(statement)
         return result.scalar_one_or_none()
 
     async def get_by_ids(self, *, session: AsyncSession, slot_ids: list[int]) -> list[DeliveryTimeSlot]:

@@ -703,6 +703,7 @@ class OrderService:
             time_slot = await delivery_time_slot_repository.get_by_id(
                 session=session,
                 slot_id=data.delivery_time_slot_id,
+                for_update=True,
             )
             if (
                 time_slot is None
@@ -734,7 +735,7 @@ class OrderService:
             products_by_id=products_by_id,
         )
         if cart.promo_code_id is not None:
-            promo_code = await promo_code_repository.get_by_id(session=session, promo_code_id=cart.promo_code_id)
+            promo_code = await promo_code_repository.get_by_id(session=session, promo_code_id=cart.promo_code_id, for_update=True)
             if promo_code is None:
                 raise OrderPromoCodeInvalidError
             total_usage_count = await promo_code_usage_repository.count_by_code(

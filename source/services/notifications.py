@@ -1,7 +1,9 @@
 import asyncio
 import json
 import smtplib
+import ssl
 from email.message import EmailMessage
+from email.utils import formataddr
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import URLError
@@ -30,23 +32,28 @@ from source.utils.order import get_order_status_label
 
 
 class EmailService:
-    async def send_email(self, *, email: str, subject: str, message: str) -> None:
+    async def send_email(self, *, email: str, subject: str, message: str, from_email: str | None = None, sender_name: str | None = None) -> None:
         if not settings.email_notifications.enabled:
             raise NotificationEmailDisabledError
-        if not settings.email_notifications.host or not settings.email_notifications.from_email:
+        sender_address = from_email or settings.email_notifications.from_email
+        if not settings.email_notifications.host or not sender_address:
             raise NotificationSendError("Настройки Email не заполнены полностью")
 
         email_message = EmailMessage()
         email_message["Subject"] = subject
-        email_message["From"] = settings.email_notifications.from_email
+        email_message["From"] = formataddr((" ".join((sender_name or "").split()), sender_address))
         email_message["To"] = email
         email_message.set_content(message)
-        await asyncio.to_thread(self._send_email_notification, email_message)
+        try:
+            await asyncio.to_thread(self._send_email_notification, email_message)
+        except Exception as error:
+            logger.warning("Email provider failed: %s", type(error).__name__)
+            raise NotificationSendError(type(error).__name__) from error
 
     def _send_email_notification(self, message: EmailMessage) -> None:
         with smtplib.SMTP(settings.email_notifications.host, settings.email_notifications.port, timeout=10) as smtp:
             if settings.email_notifications.use_tls:
-                smtp.starttls()
+                smtp.starttls(context=ssl.create_default_context())
             if settings.email_notifications.username:
                 smtp.login(settings.email_notifications.username, settings.email_notifications.password)
             smtp.send_message(message)
@@ -186,7 +193,7 @@ class EmailService:
 
         with smtplib.SMTP(host, port, timeout=10) as smtp:
             if use_tls:
-                smtp.starttls()
+                smtp.starttls(context=ssl.create_default_context())
             if user:
                 smtp.login(user, password)
             smtp.send_message(message)
@@ -713,6 +720,10 @@ class NotificationService:
         session,
         product,
         stock_alerts,
+        email_service=None,
+        sms_service=None,
+        email_from=None,
+        email_sender_name=None,
         web_push_service=None,
         push_subscription_repository=None,
     ) -> int:
@@ -720,9 +731,24 @@ class NotificationService:
         for alert in stock_alerts:
             if getattr(alert, "is_notified", False):
                 continue
+            delivered = False
+            message = f"«{product.name}» снова доступен для заказа."
+            if email_service is not None and getattr(alert, "email", None):
+                try:
+                    await email_service.send_email(email=alert.email, subject="Товар снова в наличии", message=message,
+                        from_email=email_from, sender_name=email_sender_name)
+                    delivered = True
+                except Exception as error:
+                    logger.warning("Stock email delivery failed: %s", type(error).__name__)
+            if sms_service is not None and getattr(alert, "phone", None):
+                try:
+                    await sms_service.send_message(phone=alert.phone, message=message)
+                    delivered = True
+                except Exception as error:
+                    logger.warning("Stock SMS delivery failed: %s", type(error).__name__)
             if web_push_service is not None and push_subscription_repository is not None and getattr(alert, "user_id", None):
                 target_url = f"/product/{product.slug}" if getattr(product, "slug", None) else "/catalog"
-                await web_push_service.send_to_user(
+                sent = await web_push_service.send_to_user(
                     session=session,
                     push_subscription_repository=push_subscription_repository,
                     user_id=alert.user_id,
@@ -730,8 +756,10 @@ class NotificationService:
                     body=f"«{product.name}» снова доступен для заказа.",
                     url=target_url,
                 )
-            alert.is_notified = True
-            notified += 1
+                delivered = delivered or bool(sent)
+            if delivered:
+                alert.is_notified = True
+                notified += 1
         return notified
 
     async def notify_loyalty_points_credited(

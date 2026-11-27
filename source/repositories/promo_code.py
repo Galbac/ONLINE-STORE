@@ -103,8 +103,11 @@ class PromoCodeRepository:
             statement = statement.where(PromoCode.created_date <= datetime.combine(query.date_to, time.max))
         return statement
 
-    async def get_by_id(self, *, session: AsyncSession, promo_code_id: int) -> PromoCode | None:
-        result = await session.execute(select(PromoCode).where(PromoCode.id == promo_code_id))
+    async def get_by_id(self, *, session: AsyncSession, promo_code_id: int, for_update: bool = False) -> PromoCode | None:
+        statement = select(PromoCode).where(PromoCode.id == promo_code_id)
+        if for_update:
+            statement = statement.with_for_update()
+        result = await session.execute(statement)
         return result.scalar_one_or_none()
 
     async def get_by_code(self, *, session: AsyncSession, code: str) -> PromoCode | None:

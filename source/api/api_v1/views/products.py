@@ -646,7 +646,7 @@ async def subscribe_to_stock_alert(
     commiter: FromDishka[Commiter] = None,
 ) -> StockAlertSubscribeResponse:
     product = await product_repository.get_by_id(session=session, product_id=product_id)
-    if product is None:
+    if product is None or product.is_deleted or not product.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
     await stock_alert_repository.create_alert(

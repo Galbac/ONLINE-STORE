@@ -60,3 +60,7 @@ docker-compose*.yml
 # Documentation & AI prompts
 *.md
 docs/
+
+# Local browser sessions, audit payloads and generated evidence
+artifacts/
+AUDIT_*.md

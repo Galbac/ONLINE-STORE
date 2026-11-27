@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from dishka.integrations import fastapi as fastapi_integration
 from fastapi import FastAPI, Request, status
@@ -22,9 +23,24 @@ async def lifespan(app: FastAPI):
         settings.media.root.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-    yield
-    await db_helper.dispose()
-    await app.state.dishka_container.close()
+    stop_event = asyncio.Event()
+    delivery_task = None
+    if settings.stock_alert_delivery.enabled and (settings.email_notifications.enabled or settings.sms.enabled):
+        from source.services.stock_alert_delivery import run_stock_alert_delivery
+        delivery_task = asyncio.create_task(run_stock_alert_delivery(stop_event=stop_event, session_factory=db_helper.session_factory))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if delivery_task is not None:
+            try:
+                await asyncio.wait_for(delivery_task, timeout=15)
+            except TimeoutError:
+                delivery_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await delivery_task
+        await db_helper.dispose()
+        await app.state.dishka_container.close()
 
 
 class CachedStaticFiles(StaticFiles):
