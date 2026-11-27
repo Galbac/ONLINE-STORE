@@ -10,6 +10,7 @@ from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.order_status_history import OrderStatusHistory
+from source.db.models.payment import Payment
 from source.db.models.product import Product
 from source.db.models.product_review import ProductReview
 from source.db.models.promo_code import PromoCode, PromoCodeUsage
@@ -17,6 +18,7 @@ from source.db.models.refund import Refund
 from source.db.models.stock_alert import StockAlert
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
+from source.repositories.order import CAPTURED_ORDER_PAYMENT_STATUSES
 from source.schemas.pydantic.admin_dashboard import (
     AdminAnalyticsResponse,
     AdminDashboardOrdersStats,
@@ -223,7 +225,11 @@ class AdminDashboardService:
             actual_from = today - timedelta(days=364)
             actual_to = today
         elif period == "all":
-            actual_from = date(2020, 1, 1)
+            first_order_res = await session.execute(select(func.min(Order.created_date)).where(
+                Order.created_date <= datetime.combine(today, time.max, tzinfo=settings.tz),
+            ))
+            first_order_date = first_order_res.scalar()
+            actual_from = first_order_date.astimezone(settings.tz).date() if first_order_date else today
             actual_to = today
         elif period == "custom":
             actual_from = date_from or (today - timedelta(days=29))
@@ -241,21 +247,30 @@ class AdminDashboardService:
         orders = list(orders_res.scalars().all())
 
         # Financial metrics
-        paid_orders = [o for o in orders if o.payment_status == "paid"]
+        captured_statuses = CAPTURED_ORDER_PAYMENT_STATUSES
+        retained_statuses = ("paid", "partial_refunded")
+        paid_orders = [o for o in orders if o.payment_status in captured_statuses]
         total_revenue = sum((o.final_price for o in paid_orders), Decimal("0.00"))
         gmv = sum((o.final_price for o in orders), Decimal("0.00"))
 
-        # Refunds
-        try:
-            refunds_stmt = select(func.coalesce(func.sum(Refund.amount), 0)).where(
-                Refund.created_date.between(datetime_from, datetime_to),
-                Refund.status == "succeeded",
-            )
-            refunds_res = await session.execute(refunds_stmt)
-            refunds_amount = Decimal(str(refunds_res.scalar() or 0)).quantize(Decimal("0.01"))
-        except Exception:
-            refunds_amount = Decimal("0.00")
-        net_revenue = max(total_revenue - refunds_amount, Decimal("0.00"))
+        # All metrics use the cohort of orders created in the selected period.
+        refunds_by_order = select(
+            Payment.order_id.label("order_id"), func.sum(Refund.amount).label("refund_amount"),
+        ).select_from(Refund).join(Payment, Payment.id == Refund.payment_id).where(
+            Refund.status == "succeeded",
+        ).group_by(Payment.order_id).subquery()
+        order_refunds = {}
+        if orders:
+            refunds_res = await session.execute(select(
+                refunds_by_order.c.order_id, refunds_by_order.c.refund_amount,
+            ).where(refunds_by_order.c.order_id.in_([o.id for o in orders])))
+            order_refunds = {order_id: Decimal(str(amount)) for order_id, amount in refunds_res.all()}
+        refunds_amount = sum(order_refunds.values(), Decimal("0.00"))
+        net_revenue = total_revenue - refunds_amount
+        net_by_order = {
+            o.id: (o.final_price if o.payment_status in captured_statuses else Decimal("0.00")) - order_refunds.get(o.id, Decimal("0.00"))
+            for o in orders
+        }
 
         orders_count = len(orders)
         paid_orders_count = len(paid_orders)
@@ -282,19 +297,12 @@ class AdminDashboardService:
             else Decimal("0.00")
         )
 
-        total_discount = sum((o.discount_amount for o in orders), Decimal("0.00"))
-        total_promo_discount = sum((o.promo_discount_amount for o in orders), Decimal("0.00"))
-        discounted_orders_val = sum(
-            (
-                o.final_price
-                for o in orders
-                if o.discount_amount > 0 or o.promo_discount_amount > 0
-            ),
-            Decimal("0.00"),
-        )
+        total_discount = sum((o.discount_amount for o in paid_orders), Decimal("0.00"))
+        total_promo_discount = sum((o.promo_discount_amount for o in paid_orders), Decimal("0.00"))
+        undiscounted_subtotal = sum((o.subtotal for o in paid_orders), Decimal("0.00"))
         promo_depth_percent = (
-            round(float(discounted_orders_val / total_revenue * 100), 1)
-            if total_revenue > 0
+            round(float((total_discount + total_promo_discount) / undiscounted_subtotal * 100), 1)
+            if undiscounted_subtotal > 0
             else 0.0
         )
 
@@ -306,7 +314,7 @@ class AdminDashboardService:
         }
         pm_counts: dict[str, int] = {}
         pm_amounts: dict[str, Decimal] = {}
-        for o in orders:
+        for o in paid_orders:
             m = o.payment_method or "other"
             pm_counts[m] = pm_counts.get(m, 0) + 1
             pm_amounts[m] = pm_amounts.get(m, Decimal("0.00")) + o.final_price
@@ -336,7 +344,7 @@ class AdminDashboardService:
                 label=payment_labels.get(m, m.capitalize()),
                 count=pm_counts[m],
                 amount=pm_amounts[m],
-                share_percent=round((pm_counts[m] / orders_count * 100) if orders_count else 0, 1),
+                share_percent=round(float(pm_amounts[m] / total_revenue * 100) if total_revenue else 0, 1),
             )
             for m in pm_counts
         ]
@@ -395,8 +403,7 @@ class AdminDashboardService:
         for o in orders:
             h = o.created_date.astimezone(settings.tz).hour
             hour_counts[h] += 1
-            if o.payment_status == "paid":
-                hour_amounts[h] += o.final_price
+            hour_amounts[h] += net_by_order[o.id]
 
         hourly_distribution = [
             HourlySalesItem(
@@ -429,8 +436,7 @@ class AdminDashboardService:
                 d = d.replace(day=1)
             if d in daily_amounts:
                 daily_counts[d] += 1
-                if o.payment_status == "paid":
-                    daily_amounts[d] += o.final_price
+                daily_amounts[d] += net_by_order[o.id]
 
         sales_timeline = [
             AdminSalesSeriesItem(
@@ -445,7 +451,12 @@ class AdminDashboardService:
         order_ids = [o.id for o in paid_orders if o.status != "cancelled"]
         top_products = []
         category_sales = []
+        all_product_sales = Decimal("0.00")
         if order_ids:
+            product_sales_res = await session.execute(select(
+                func.coalesce(func.sum(OrderItem.final_price), 0).label("product_sales_total"),
+            ).where(OrderItem.order_id.in_(order_ids)))
+            all_product_sales = Decimal(str(product_sales_res.scalar() or 0))
             # Top products
             top_prod_stmt = (
                 select(
@@ -494,7 +505,7 @@ class AdminDashboardService:
                 )
                 .select_from(OrderItem)
                 .join(Product, Product.id == OrderItem.product_id)
-                .join(Category, Category.id == Product.category_id)
+                .outerjoin(Category, Category.id == Product.category_id)
                 .where(OrderItem.order_id.in_(order_ids))
                 .group_by(Category.id, Category.name)
                 .order_by(desc("cat_sales"))
@@ -512,7 +523,7 @@ class AdminDashboardService:
                 category_sales.append(
                     CategorySalesItem(
                         category_id=r.id,
-                        category_name=r.name,
+                        category_name=r.name or "Без категории",
                         orders_count=r.items_cnt or 0,
                         total_amount=cat_amount,
                         share_percent=share,
@@ -594,23 +605,26 @@ class AdminDashboardService:
         customers_res = await session.execute(select(func.count(User.id)).where(User.role == "customer", User.is_deleted.is_(False)))
         total_customers = customers_res.scalar() or 0
 
+        period_buyers = {o.user_id for o in orders if o.payment_status in retained_statuses and o.status != "cancelled"}
         repeat_res = await session.execute(
             select(Order.user_id, func.count(Order.id).label("user_orders"))
-            .where(Order.payment_status == "paid", Order.status != "cancelled")
+            .where(Order.payment_status.in_(retained_statuses), Order.status != "cancelled",
+                   Order.user_id.in_(period_buyers), Order.created_date <= datetime_to)
             .group_by(Order.user_id)
             .having(func.count(Order.id) >= 2)
         )
         repeat_customers = len(repeat_res.all())
 
-        users_ordered_res = await session.execute(select(func.count(func.distinct(Order.user_id))).where(Order.payment_status == "paid", Order.status != "cancelled"))
-        users_with_orders = users_ordered_res.scalar() or 0
+        users_with_orders = len(period_buyers)
         repeat_rate = (
             round((repeat_customers / users_with_orders * 100), 1) if users_with_orders else 0.0
         )
 
-        lifetime_res = await session.execute(select(func.coalesce(func.sum(Order.final_price), 0)).where(
-            Order.payment_status == "paid", Order.status != "cancelled",
-        ))
+        lifetime_res = await session.execute(select(func.coalesce(func.sum(
+            Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0),
+        ), 0)).select_from(Order).join(User, User.id == Order.user_id).outerjoin(
+            refunds_by_order, refunds_by_order.c.order_id == Order.id,
+        ).where(Order.payment_status.in_(captured_statuses), User.role == "customer", User.is_deleted.is_(False)))
         lifetime_revenue = Decimal(str(lifetime_res.scalar() or 0))
         average_ltv = (
             (lifetime_revenue / Decimal(str(total_customers))).quantize(Decimal("0.01"))
@@ -689,17 +703,16 @@ class AdminDashboardService:
         )
 
         # ABC and XYZ Analysis on Top Products
-        total_top_sales = sum((p.total_sales for p in top_products), Decimal("0.00"))
         cum_sales = Decimal("0.00")
         for p in top_products:
-            cum_sales += p.total_sales
-            pct = (cum_sales / total_top_sales * 100) if total_top_sales > 0 else 100
-            if pct <= 80:
+            pct = (cum_sales / all_product_sales * 100) if all_product_sales > 0 else 100
+            if pct < 80:
                 p.abc_group = "A"
-            elif pct <= 95:
+            elif pct < 95:
                 p.abc_group = "B"
             else:
                 p.abc_group = "C"
+            cum_sales += p.total_sales
 
 
         # Zone sales
@@ -713,7 +726,7 @@ class AdminDashboardService:
                     func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
                 )
                 .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
-                .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status == "paid", Order.status != "cancelled")
+                .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status != "cancelled")
                 .group_by(DeliveryZone.id, DeliveryZone.name)
                 .order_by(desc("zone_amount"))
             )
@@ -752,7 +765,7 @@ class AdminDashboardService:
                 .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
                 .where(
                     PromoCodeUsage.created_date.between(datetime_from, datetime_to),
-                    PromoCodeUsage.status != "cancelled", Order.payment_status == "paid", Order.status != "cancelled",
+                    PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status != "cancelled",
                 )
                 .group_by(PromoCode.code, PromoCode.name)
                 .order_by(desc("uses_cnt"))
@@ -835,6 +848,7 @@ class AdminDashboardService:
                         name=r.name,
                         stock_quantity=r.stock_quantity,
                         price=r.price,
+                        stock_value=(r.stock_quantity * r.price).quantize(Decimal("0.01")),
                         unit=r.unit,
                     )
                 )
@@ -902,11 +916,13 @@ class AdminDashboardService:
             user_orders_stmt = select(
                 Order.user_id,
                 func.count(Order.id).label("cnt"),
-                func.sum(Order.final_price).label("spent"),
+                func.sum(Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0)).label("spent"),
                 func.max(Order.created_date).label("last_order"),
-            ).where(Order.payment_status == "paid", Order.status != "cancelled").group_by(Order.user_id)
+            ).select_from(Order).outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id).where(
+                Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
+            ).group_by(Order.user_id)
             user_orders_res = await session.execute(user_orders_stmt)
-            twenty_one_days_ago = datetime.now(settings.tz) - timedelta(days=21)
+            twenty_one_days_ago = datetime_to - timedelta(days=21)
 
             for _uid, cnt, spent, last_order in user_orders_res.all():
                 spent_dec = Decimal(str(spent or 0))
@@ -932,7 +948,7 @@ class AdminDashboardService:
             Order.user_id,
             func.date_trunc("month", func.timezone("Europe/Moscow", Order.created_date)).label("purchase_month"),
         ).where(
-            Order.payment_status == "paid", Order.status != "cancelled", Order.created_date <= datetime_to,
+            Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
         ).distinct())
         user_months = {}
         for user_id, purchase_month in purchase_months_res.all():

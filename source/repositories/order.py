@@ -14,6 +14,7 @@ from source.schemas.pydantic.user import AdminUserOrdersQueryParams
 
 
 ACTIVE_ORDER_STATUSES = ("new", "paid", "assembling", "delivering", "in_progress")
+CAPTURED_ORDER_PAYMENT_STATUSES = ("paid", "refunded", "partial_refunded")
 DELIVERY_ZONE_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "delivering", "pending_payment")
 PICKUP_POINT_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "ready_for_pickup")
 PENDING_1C_SYNC_STATUSES = ("pending", "pending_update", "pending_cancel")
@@ -119,12 +120,12 @@ class OrderRepository:
                 func.count(Order.id).filter(Order.status == "new"),
                 func.count(Order.id).filter(
                     Order.created_date.between(today_from, today_to),
-                    Order.payment_status == "paid",
+                    Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                 ),
                 func.coalesce(
                     func.sum(Order.final_price).filter(
                         Order.created_date.between(today_from, today_to),
-                        Order.payment_status == "paid",
+                        Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                     ),
                     0,
                 ),
@@ -176,11 +177,7 @@ class OrderRepository:
             .where(
                 Order.created_date >= datetime.combine(query.date_from, time.min, tzinfo=settings.tz),
                 Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz),
-                Order.status != "cancelled",
-                or_(
-                    Order.payment_status == "paid",
-                    Order.status == "completed",
-                ),
+                Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
             )
             .group_by(period_expression)
             .order_by(period_expression.asc())
@@ -196,7 +193,7 @@ class OrderRepository:
         ]
         total_amount = sum((item.amount for item in series), Decimal("0.00"))
         orders_count = sum(item.orders_count for item in series)
-        average_order_value = total_amount / orders_count if orders_count else Decimal("0.00")
+        average_order_value = (total_amount / orders_count).quantize(Decimal("0.01")) if orders_count else Decimal("0.00")
         return AdminSalesResponse(
             date_from=query.date_from,
             date_to=query.date_to,

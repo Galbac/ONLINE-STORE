@@ -1,0 +1,140 @@
+from datetime import date, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from source.config.settings import settings
+from source.services.admin_dashboard import AdminDashboardService
+
+
+def result(rows=(), orders=()):
+    value = MagicMock()
+    value.all.return_value = list(rows)
+    value.scalars.return_value.all.return_value = list(orders)
+    value.scalar.return_value = 0
+    value.one.return_value = (None, 0)
+    return value
+
+
+def order(order_id, amount, payment_status, *, day=10, method="online", discount="0", status="new"):
+    amount = Decimal(amount)
+    discount = Decimal(discount)
+    return SimpleNamespace(
+        id=order_id, final_price=amount, subtotal=amount + discount,
+        payment_status=payment_status, payment_method=method,
+        delivery_type="delivery" if order_id == 1 else "pickup", status=status,
+        created_date=datetime(2026, 11, day, 10, tzinfo=settings.tz),
+        discount_amount=discount, promo_discount_amount=Decimal("0"),
+        user_id=order_id, items_count=1, substitution_policy="call",
+    )
+
+
+async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_total=Decimal("0"), dead=()):
+    session = AsyncMock()
+
+    async def execute(statement):
+        names = [column["name"] for column in statement.column_descriptions]
+        if names == ["Order"]:
+            return result(orders=orders)
+        if names == ["order_id", "refund_amount"]:
+            if isinstance(refunds, Exception):
+                raise refunds
+            return result(rows=refunds)
+        if names == ["user_id", "user_orders"]:
+            return result(rows=repeat)
+        if names == ["product_sales_total"]:
+            value = result()
+            value.scalar.return_value = product_sales_total
+            return value
+        if "sold_qty" in names:
+            return result(rows=products)
+        if names == ["id", "name", "stock_quantity", "price", "unit"]:
+            return result(rows=dead)
+        return result()
+
+    session.execute.side_effect = execute
+    permissions = MagicMock()
+    permissions.get_user_permissions.return_value = ["admin:dashboard:read"]
+    return await AdminDashboardService().get_full_analytics(
+        session=session, redis_service=AsyncMock(), permission_service=permissions,
+        user=SimpleNamespace(is_active=True, is_deleted=False, role="admin"),
+        period="custom", date_from=date(2026, 11, 10), date_to=date(2026, 11, 11),
+    )
+
+
+@pytest.mark.asyncio
+async def test_captured_orders_refunds_timeline_promo_and_payment_shares_agree():
+    response = await analytics([
+        order(1, "1000", "paid", discount="100"),
+        order(2, "1000", "partial_refunded", method="sbp"),
+        order(3, "500", "refunded", day=11),
+        order(4, "2000", "unpaid", discount="400"),
+        order(5, "300", "unpaid", status="cancelled"),
+    ], refunds=[(2, Decimal("200")), (3, Decimal("500"))], repeat=[(1, 2)])
+    financial = response.financial
+    assert financial.orders_count == 5
+    assert financial.paid_orders_count == 3
+    assert financial.total_revenue == Decimal("2500")
+    assert financial.refunds_amount == Decimal("700")
+    assert financial.net_revenue == Decimal("1800")
+    assert financial.gmv == Decimal("4800")
+    assert financial.average_order_value == Decimal("833.33")
+    assert financial.aov_delivery == Decimal("1000")
+    assert financial.aov_pickup == Decimal("750")
+    assert financial.total_discount == Decimal("100")
+    assert financial.promo_depth_percent == 3.8
+    assert [day.amount for day in response.sales_timeline] == [Decimal("1800"), Decimal("0")]
+    assert sum(hour.amount for hour in response.hourly_distribution) == financial.net_revenue
+    methods = {item.method: item for item in response.payment_breakdown}
+    assert methods["online"].amount == Decimal("1500")
+    assert methods["online"].count == 2
+    assert methods["online"].share_percent == 60
+    assert methods["sbp"].share_percent == 40
+    assert response.customers.repeat_customers == 1
+    assert response.customers.repeat_purchase_rate == 50
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["new", "completed"])
+async def test_unpaid_orders_do_not_appear_as_received_payments_or_promo_revenue(status):
+    response = await analytics([order(1, "1000", "unpaid", discount="200", status=status)])
+    assert response.payment_breakdown == []
+    assert response.financial.net_revenue == 0
+    assert response.financial.paid_orders_count == 0
+    assert response.financial.total_discount == 0
+    assert response.financial.promo_depth_percent == 0
+
+
+@pytest.mark.asyncio
+async def test_refund_query_failure_is_not_reported_as_zero_refunds():
+    with pytest.raises(RuntimeError, match="refund query unavailable"):
+        await analytics([order(1, "1000", "paid")], refunds=RuntimeError("refund query unavailable"))
+
+
+@pytest.mark.asyncio
+async def test_legacy_over_refund_is_visible_as_loss_instead_of_clamped_to_zero():
+    response = await analytics([order(1, "100", "refunded")], refunds=[(1, Decimal("150"))])
+    assert response.financial.net_revenue == Decimal("-50")
+    assert response.sales_timeline[0].amount == Decimal("-50")
+
+
+@pytest.mark.asyncio
+async def test_unsold_stock_value_uses_quantity_instead_of_unit_price():
+    response = await analytics([], dead=[SimpleNamespace(id=1, name="Товар", stock_quantity=Decimal("2.5"), price=Decimal("1.23"), unit="кг")])
+    assert response.dead_stock[0].stock_value == Decimal("3.08")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("amounts,total,groups", [
+    (["1000"], "1000", ["A"]),
+    (["800", "150", "50"], "1000", ["A", "B", "C"]),
+    (["500", "400"], "2000", ["A", "A"]),
+])
+async def test_abc_uses_all_sales_and_keeps_dominant_product_in_group_a(amounts, total, groups):
+    products = [SimpleNamespace(product_id=index, product_name=f"Товар {index}", unit="шт", sold_qty=1,
+                                sales_val=Decimal(amount), stock_quantity=1, category_name=None)
+                for index, amount in enumerate(amounts, 1)]
+    response = await analytics([order(1, total, "paid")], products=products, product_sales_total=Decimal(total))
+    assert [product.abc_group for product in response.top_products] == groups

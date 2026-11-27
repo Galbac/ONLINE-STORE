@@ -15,7 +15,7 @@ class AdminDashboardOrdersStats(BaseModel):
 
 
 class AdminDashboardSalesStats(BaseModel):
-    today_amount: Decimal
+    today_amount: Decimal = Field(description="Оплаченная стоимость заказов, созданных сегодня, до возвратов")
     currency: str
 
 
@@ -78,7 +78,7 @@ class AdminSalesResponse(BaseModel):
     date_from: date
     date_to: date
     group_by: Literal["day", "week", "month"]
-    total_amount: Decimal = Field(default=Decimal("0.00"))
+    total_amount: Decimal = Field(default=Decimal("0.00"), description="Оплаченная стоимость до возвратов, включая заказы с частичным и полным возвратом")
     orders_count: int
     average_order_value: Decimal = Field(default=Decimal("0.00"))
     series: list[AdminSalesSeriesItem]
@@ -132,7 +132,7 @@ class StatusFunnelItem(BaseModel):
 
 
 class CategorySalesItem(BaseModel):
-    category_id: int
+    category_id: int | None
     category_name: str
     orders_count: int
     total_amount: Decimal
@@ -212,6 +212,7 @@ class DeadStockItem(BaseModel):
     name: str
     stock_quantity: Decimal
     price: Decimal
+    stock_value: Decimal = Field(description="Оценка всего доступного остатка по цене карточки товара")
     unit: str
 
 
@@ -264,10 +265,10 @@ class OperationsAnalytics(BaseModel):
 
 
 class FinancialSummary(BaseModel):
-    total_revenue: Decimal
-    gmv: Decimal = Field(default=Decimal("0.00"))
-    net_revenue: Decimal = Field(default=Decimal("0.00"))
-    refunds_amount: Decimal = Field(default=Decimal("0.00"))
+    total_revenue: Decimal = Field(description="Оплаченная стоимость заказов периода до возвратов, включая частично и полностью возвращённые заказы")
+    gmv: Decimal = Field(default=Decimal("0.00"), description="Стоимость всех заказов, созданных в периоде, включая неоплаченные и отменённые")
+    net_revenue: Decimal = Field(default=Decimal("0.00"), description="Оплаченная стоимость минус все успешные возвраты по заказам периода; период определяется датой создания заказа")
+    refunds_amount: Decimal = Field(default=Decimal("0.00"), description="Все успешные возвраты по заказам, созданным в периоде, независимо от даты возврата")
     orders_count: int
     paid_orders_count: int
     average_order_value: Decimal
