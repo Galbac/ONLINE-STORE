@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import require_permission, verify_one_c_token
 from source.common.commiter import Commiter
 from source.config.settings import Settings
@@ -85,7 +86,7 @@ async def admin_get_one_c_status(
 )
 @inject
 async def admin_get_one_c_logs(
-    query: AdminOneCLogsQueryParams = Depends(),
+    query: AdminOneCLogsQueryParams = Query(),
     current_user=Depends(require_permission("admin:integration_1c:read")),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -425,7 +426,7 @@ async def get_one_c_pending_orders(
 )
 @inject
 async def mark_one_c_order_synced(
-    order_id: int,
+    order_id: DatabaseId,
     body: OneCMarkOrderSyncedRequest,
     _token: None = Depends(verify_one_c_token),
     session: FromDishka[AsyncSession] = None,
@@ -470,7 +471,7 @@ async def mark_one_c_order_synced(
 )
 @inject
 async def mark_one_c_order_sync_error(
-    order_id: int,
+    order_id: DatabaseId,
     body: OneCOrderSyncErrorRequest,
     _token: None = Depends(verify_one_c_token),
     session: FromDishka[AsyncSession] = None,

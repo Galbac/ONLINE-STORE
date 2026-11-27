@@ -1,13 +1,21 @@
 from decimal import Decimal
+import re
+
+from source.utils.user_profile import validate_phone
+from source.utils.money import validate_calculated_amount
 
 
 def normalize_phone(phone: str) -> str:
+    if not isinstance(phone, str):
+        raise ValueError("Телефон должен быть строкой")
+    if re.fullmatch(r"[+0-9()\s-]+", phone) is None:
+        raise ValueError("Неверный формат телефона")
     normalized = "".join(char for char in phone.strip() if char.isdigit() or char == "+")
     if normalized.startswith("8") and len(normalized) == 11:
-        return f"+7{normalized[1:]}"
-    if normalized.startswith("7") and len(normalized) == 11:
-        return f"+{normalized}"
-    return normalized
+        normalized = f"+7{normalized[1:]}"
+    elif normalized.startswith("7") and len(normalized) == 11:
+        normalized = f"+{normalized}"
+    return validate_phone(normalized)
 
 
 def validate_delivery_type(value: str) -> str:
@@ -37,8 +45,10 @@ def validate_payment_status(value: str | None) -> str | None:
 
 
 def calculate_order_totals(*, subtotal: Decimal, discount_amount: Decimal, promo_discount_amount: Decimal, delivery_price: Decimal) -> Decimal:
+    for amount in (subtotal, discount_amount, promo_discount_amount, delivery_price):
+        validate_calculated_amount(amount)
     final_price = subtotal - discount_amount - promo_discount_amount + delivery_price
-    return max(final_price, Decimal("0"))
+    return validate_calculated_amount(max(final_price, Decimal("0")))
 
 
 def generate_order_number(*, prefix: str, order_id: int) -> str:
@@ -52,6 +62,8 @@ def is_order_cancel_allowed(*, status: str, allowed_statuses: set[str]) -> bool:
 def normalize_cancel_reason(reason: str | None) -> str | None:
     if reason is None:
         return None
+    if not isinstance(reason, str):
+        raise ValueError("Причина отмены должна быть строкой")
     normalized = " ".join(reason.strip().split())
     return normalized or None
 

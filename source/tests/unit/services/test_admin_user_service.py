@@ -551,7 +551,7 @@ async def test_admin_get_users_response_is_cached() -> None:
     await get_users(redis_service=redis_service, users=[build_user(user_id=1)], query=query)
 
     normalized_query = query.model_copy(update={"q": normalize_search_query(query.q)})
-    cache_key = f"admin:users:list:{build_query_hash(normalized_query.model_dump())}"
+    cache_key = f"admin:users:list:net-v2:{build_query_hash(normalized_query.model_dump())}"
     assert cache_key in redis_service.values
     assert redis_service.ttls[cache_key] == settings.admin_users.list_cache_ttl_seconds
 
@@ -566,13 +566,25 @@ async def test_admin_get_users_returns_cached_response() -> None:
         page=query.page,
         limit=query.limit,
     )
-    redis_service.values[f"admin:users:list:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:users:list:net-v2:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
     user_repository = FakeUserRepository([build_user(user_id=1)])
 
     response = await get_users(redis_service=redis_service, user_repository=user_repository, query=query)
 
     assert response == cached_response
     assert user_repository.list_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_admin_users_does_not_reuse_legacy_totals_cache() -> None:
+    redis_service = FakeRedisService()
+    query = AdminUserListQueryParams()
+    old_response = AdminUserListResponse.build(items=[], total=0, page=1, limit=query.limit)
+    redis_service.values[f"admin:users:list:{build_query_hash(query.model_dump())}"] = old_response.model_dump_json()
+    user_repository = FakeUserRepository([build_user(user_id=1)])
+    response = await get_users(redis_service=redis_service, user_repository=user_repository, query=query)
+    assert response.total == 1
+    assert user_repository.list_calls == 1
 
 
 @pytest.mark.asyncio
@@ -612,7 +624,7 @@ async def test_admin_get_user_detail_returns_cached_response() -> None:
         recent_orders=[],
         created_at=datetime(2026, 5, 12, 10, 0, 0),
     )
-    redis_service.values["admin:users:detail:1"] = cached_response.model_dump_json()
+    redis_service.values["admin:users:detail:net-v2:1"] = cached_response.model_dump_json()
 
     response = await get_user_detail(redis_service=redis_service, users=[])
 
@@ -649,8 +661,8 @@ async def test_admin_get_user_detail_response_is_cached() -> None:
 
     await get_user_detail(redis_service=redis_service, users=[build_user(user_id=1)])
 
-    assert "admin:users:detail:1" in redis_service.values
-    assert redis_service.ttls["admin:users:detail:1"] == settings.admin_users.detail_cache_ttl_seconds
+    assert "admin:users:detail:net-v2:1" in redis_service.values
+    assert redis_service.ttls["admin:users:detail:net-v2:1"] == settings.admin_users.detail_cache_ttl_seconds
 
 
 @pytest.mark.asyncio

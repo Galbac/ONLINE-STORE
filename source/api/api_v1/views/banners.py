@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import require_permission
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -65,7 +66,7 @@ async def create_admin_banner(
 @router.patch("/admin/banners/{banner_id}", response_model=BannerResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_admin_banner(
-    banner_id: int,
+    banner_id: DatabaseId,
     body: BannerUpdateRequest,
     current_user: User = Depends(require_permission("admin:settings:update")),
     session: FromDishka[AsyncSession] = None,
@@ -88,7 +89,7 @@ async def update_admin_banner(
 @router.delete("/admin/banners/{banner_id}", status_code=status.HTTP_204_NO_CONTENT)
 @inject
 async def delete_admin_banner(
-    banner_id: int,
+    banner_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:settings:update")),
     session: FromDishka[AsyncSession] = None,
     banner_repository: FromDishka[BannerRepository] = None,

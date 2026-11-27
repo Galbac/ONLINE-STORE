@@ -5,6 +5,7 @@ from math import ceil
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationOffset, PaginationPage
 from source.utils.delivery import normalize_address_part
 
 
@@ -46,9 +47,9 @@ class AdminDeliverySettingsResponse(BaseModel):
 class AdminDeliverySettingsUpdateRequest(BaseModel):
     delivery_enabled: bool | None = None
     pickup_enabled: bool | None = None
-    min_order_amount: Decimal | None = None
-    base_delivery_price: Decimal | None = None
-    free_delivery_from: Decimal | None = None
+    min_order_amount: MoneyAmount | None = None
+    base_delivery_price: MoneyAmount | None = None
+    free_delivery_from: MoneyAmount | None = None
     time_slots_enabled: bool | None = None
     delivery_comment: str | None = Field(default=None, max_length=1000)
     pickup_comment: str | None = Field(default=None, max_length=1000)
@@ -76,7 +77,7 @@ class AdminDeliverySettingsUpdateRequest(BaseModel):
 
 
 class AdminDeliveryZoneListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     city: str | None = Field(default=None, min_length=1, max_length=100)
@@ -101,9 +102,9 @@ class AdminDeliveryZoneCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     city: str = Field(min_length=1, max_length=100)
     description: str | None = None
-    delivery_price: Decimal
-    free_delivery_from: Decimal | None = None
-    min_order_amount: Decimal
+    delivery_price: MoneyAmount
+    free_delivery_from: MoneyAmount | None = None
+    min_order_amount: MoneyAmount
     is_active: bool = True
     sort_order: int = 0
 
@@ -134,9 +135,9 @@ class AdminDeliveryZoneUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     city: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = None
-    delivery_price: Decimal | None = None
-    free_delivery_from: Decimal | None = None
-    min_order_amount: Decimal | None = None
+    delivery_price: MoneyAmount | None = None
+    free_delivery_from: MoneyAmount | None = None
+    min_order_amount: MoneyAmount | None = None
     is_active: bool | None = None
     sort_order: int | None = None
 
@@ -207,7 +208,7 @@ class AdminDeliveryZoneListResponse(BaseModel):
 
 
 class AdminPickupPointListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     city: str | None = Field(default=None, min_length=1, max_length=100)
@@ -371,14 +372,14 @@ class DeliveryCalculateRequest(BaseModel):
     street: str | None = Field(default=None, min_length=1, max_length=150)
     house: str | None = Field(default=None, min_length=1, max_length=50)
     apartment: str | None = Field(default=None, max_length=50)
-    order_amount: Decimal = Field(
+    order_amount: MoneyAmount = Field(
         default=Decimal("0"),
         ge=0,
         validation_alias=AliasChoices("order_amount", "cart_total"),
     )
-    address_id: int | None = Field(default=None, gt=0)
+    address_id: DatabaseId | None = Field(default=None, gt=0)
     delivery_type: Literal["delivery", "pickup"] = "delivery"
-    pickup_point_id: int | None = Field(default=None, gt=0)
+    pickup_point_id: DatabaseId | None = Field(default=None, gt=0)
 
     @field_validator("city", "street", "house", "apartment", mode="before")
     @classmethod
@@ -415,7 +416,7 @@ class PickupPointListQueryParams(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     only_active: bool = True
     limit: int = Field(default=50, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
+    offset: PaginationOffset = Field(default=0, ge=0)
 
     @field_validator("city", mode="before")
     @classmethod
@@ -450,8 +451,8 @@ class PickupPointListResponse(BaseModel):
 class DeliveryTimeSlotsQueryParams(BaseModel):
     date: date
     delivery_type: str = Field(pattern="^(delivery|pickup)$")
-    pickup_point_id: int | None = Field(default=None, gt=0)
-    address_id: int | None = Field(default=None, gt=0)
+    pickup_point_id: DatabaseId | None = Field(default=None, gt=0)
+    address_id: DatabaseId | None = Field(default=None, gt=0)
     city: str | None = Field(default=None, max_length=100)
 
     @field_validator("city", mode="before")

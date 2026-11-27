@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationOffset, PaginationPage
 from source.schemas.pydantic.product import ProductShortResponse
 
 
@@ -31,7 +32,7 @@ class AdminDiscountStatusResponse(BaseModel):
 
 class ActiveDiscountsQueryParams(BaseModel):
     limit: int = Field(default=20, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
+    offset: PaginationOffset = Field(default=0, ge=0)
     type: DiscountType | None = None
     only_with_products: bool = True
 
@@ -55,11 +56,11 @@ class ActiveDiscountsResponse(BaseModel):
 
 
 class DiscountProductsQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     in_stock: bool = True
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     sort: DiscountProductsSort = "discount_desc"
 
     @property
@@ -93,7 +94,7 @@ class DiscountProductsResponse(BaseModel):
 
 
 class AdminDiscountListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     type: DiscountType | None = None
@@ -180,10 +181,10 @@ class AdminDiscountCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=255)
     type: DiscountType
-    product_ids: list[int] | None = None
-    category_ids: list[int] | None = None
+    product_ids: list[DatabaseId] | None = None
+    category_ids: list[DatabaseId] | None = None
     discount_type: DiscountValueType
-    discount_value: Decimal = Field(gt=0)
+    discount_value: MoneyAmount = Field(gt=0)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     is_active: bool = True
@@ -229,10 +230,10 @@ class AdminDiscountUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    product_ids: list[int] | None = None
-    category_ids: list[int] | None = None
+    product_ids: list[DatabaseId] | None = None
+    category_ids: list[DatabaseId] | None = None
     discount_type: DiscountValueType | None = None
-    discount_value: Decimal | None = Field(default=None, gt=0)
+    discount_value: MoneyAmount | None = Field(default=None, gt=0)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     is_active: bool | None = None

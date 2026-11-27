@@ -4,6 +4,7 @@ from typing import Literal
 from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
+from source.schemas.pydantic.constraints import DatabaseId, LookbackDays, PaginationPage, PriceFilter
 
 
 ProductSort = Literal["price_asc", "price_desc", "newest", "popular", "name_asc", "name_desc"]
@@ -13,18 +14,18 @@ ProductType = Literal["piece", "weight"]
 
 
 class ProductListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     category_slug: str | None = Field(default=None, min_length=2, max_length=150)
     in_stock: bool | None = None
-    min_price: Decimal | None = Field(default=None, ge=0)
-    max_price: Decimal | None = Field(default=None, ge=0)
+    min_price: PriceFilter | None = Field(default=None, ge=0)
+    max_price: PriceFilter | None = Field(default=None, ge=0)
     has_discount: bool | None = None
     product_type: ProductType | None = None
     tag: str | None = None
     article: str | None = Field(default=None, max_length=100)
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     sort: ProductSort | None = None
 
     @model_validator(mode="after")
@@ -39,24 +40,24 @@ class ProductListQueryParams(BaseModel):
 
 
 class ProductDetailQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     with_similar: bool = False
     with_breadcrumbs: bool = True
 
 
 class ProductSearchQueryParams(BaseModel):
     q: str = Field(min_length=2, max_length=100)
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     in_stock: bool | None = None
-    min_price: Decimal | None = Field(default=None, ge=0)
-    max_price: Decimal | None = Field(default=None, ge=0)
+    min_price: PriceFilter | None = Field(default=None, ge=0)
+    max_price: PriceFilter | None = Field(default=None, ge=0)
     has_discount: bool | None = None
     product_type: ProductType | None = None
     tag: str | None = None
     article: str | None = Field(default=None, max_length=100)
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     sort: ProductSearchSort = "relevance"
 
     @model_validator(mode="after")
@@ -75,17 +76,17 @@ class ProductSearchQueryParams(BaseModel):
 
 class ProductPopularQueryParams(BaseModel):
     limit: int = Field(default=12, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
-    period_days: int = Field(default=30, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
+    period_days: LookbackDays = Field(default=30, ge=1)
     in_stock: bool = True
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
 
 
 class ProductDiscountedQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
-    page: int = Field(default=1, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     in_stock: bool = True
     sort: ProductDiscountedSort = "discount_desc"
 
@@ -96,14 +97,14 @@ class ProductDiscountedQueryParams(BaseModel):
 
 class ProductNewQueryParams(BaseModel):
     limit: int = Field(default=12, ge=1, le=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     in_stock: bool = True
-    days: int = Field(default=30, ge=1)
-    store_id: int | None = Field(default=None, ge=1)
+    days: LookbackDays = Field(default=30, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
 
 
 class ProductSimilarQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     limit: int = Field(default=8, ge=1, le=50)
     in_stock: bool = True
 

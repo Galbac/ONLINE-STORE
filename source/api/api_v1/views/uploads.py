@@ -4,6 +4,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_admin_or_manager, require_permission, resolve_access_token, resolve_current_user_by_payload
 from source.common.commiter import Commiter
 from source.config.settings import Settings
@@ -144,7 +145,7 @@ async def admin_upload_image(
 @inject
 async def admin_delete_upload(
     request: Request,
-    file_id: int,
+    file_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:uploads:delete")),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -197,7 +198,7 @@ async def admin_delete_upload(
 @router.delete("/uploads/{file_id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
 @inject
 async def delete_upload(
-    file_id: int,
+    file_id: DatabaseId,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -239,7 +240,7 @@ async def delete_upload(
 @router.get("/uploads/{file_id}", response_model=UploadFileResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_upload_detail(
-    file_id: int,
+    file_id: DatabaseId,
     authorization: str | None = Header(default=None),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,

@@ -8,6 +8,18 @@ from source.schemas.pydantic.loyalty import LoyaltyResponse, LoyaltyTransactionR
 
 
 class LoyaltyService:
+    async def restore_cancelled_order_points(self, *, session, loyalty_repository, order) -> int:
+        if order.status != "cancelled":
+            raise ValueError("Бонусы возвращаются только для отменённого заказа")
+        await loyalty_repository.get_or_create_account(session=session, user_id=order.user_id, for_update=True)
+        amount = await loyalty_repository.get_order_points_to_restore(session=session, user_id=order.user_id, order_id=order.id)
+        if amount:
+            await loyalty_repository.add_transaction(
+                session=session, user_id=order.user_id, order_id=order.id, amount=amount,
+                transaction_type="refund", description=f"Возврат бонусов за отменённый заказ #{order.order_number}",
+            )
+        return amount
+
     @staticmethod
     def cashback_percent(balance: int) -> int:
         return 7 if balance >= 1000 else 5 if balance >= 300 else 3

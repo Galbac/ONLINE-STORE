@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage
 from source.schemas.pydantic.cart import CartResponse
 
 
@@ -22,7 +23,7 @@ class MessageResponse(BaseModel):
 
 
 class AdminPromoCodeListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     is_active: bool | None = None
@@ -100,16 +101,16 @@ class AdminPromoCodeCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     discount_type: AdminPromoCodeDiscountType
-    discount_value: Decimal = Field(gt=0)
-    min_order_amount: Decimal | None = Field(default=None, ge=0)
-    max_discount_amount: Decimal | None = Field(default=None, ge=0)
+    discount_value: MoneyAmount = Field(gt=0)
+    min_order_amount: MoneyAmount | None = Field(default=None, ge=0)
+    max_discount_amount: MoneyAmount | None = Field(default=None, ge=0)
     usage_limit: int | None = Field(default=None, ge=1)
     user_usage_limit: int | None = Field(default=None, ge=1)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     is_active: bool = True
-    product_ids: list[int] = Field(default_factory=list)
-    category_ids: list[int] = Field(default_factory=list)
+    product_ids: list[DatabaseId] = Field(default_factory=list)
+    category_ids: list[DatabaseId] = Field(default_factory=list)
 
     @field_validator("discount_type", mode="before")
     @classmethod
@@ -162,16 +163,16 @@ class AdminPromoCodeUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     discount_type: AdminPromoCodeDiscountType | None = None
-    discount_value: Decimal | None = Field(default=None, gt=0)
-    min_order_amount: Decimal | None = Field(default=None, ge=0)
-    max_discount_amount: Decimal | None = Field(default=None, ge=0)
+    discount_value: MoneyAmount | None = Field(default=None, gt=0)
+    min_order_amount: MoneyAmount | None = Field(default=None, ge=0)
+    max_discount_amount: MoneyAmount | None = Field(default=None, ge=0)
     usage_limit: int | None = Field(default=None, ge=1)
     user_usage_limit: int | None = Field(default=None, ge=1)
     starts_at: datetime | None = None
     ends_at: datetime | None = None
     is_active: bool | None = None
-    product_ids: list[int] | None = None
-    category_ids: list[int] | None = None
+    product_ids: list[DatabaseId] | None = None
+    category_ids: list[DatabaseId] | None = None
 
     @field_validator("discount_type", mode="before")
     @classmethod
@@ -262,7 +263,7 @@ class AdminPromoCodeDetailResponse(BaseModel):
 
 class PromoCodeCheckRequest(BaseModel):
     code: str = Field(min_length=2, max_length=50)
-    cart_total: Decimal | None = Field(default=None, ge=0)
+    cart_total: MoneyAmount | None = Field(default=None, ge=0)
 
     @field_validator("code", mode="before")
     @classmethod

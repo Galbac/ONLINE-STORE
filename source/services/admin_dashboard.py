@@ -569,26 +569,23 @@ class AdminDashboardService:
         estimated_lost_revenue = None
 
         top_stock_alerts = []
-        try:
-            alerts_list_stmt = (
-                select(Product.id, Product.name, func.count(StockAlert.id).label("waiting_cnt"))
-                .join(StockAlert, StockAlert.product_id == Product.id)
-                .where(StockAlert.is_notified.is_(False))
-                .group_by(Product.id, Product.name)
-                .order_by(desc("waiting_cnt"))
-                .limit(5)
-            )
-            alerts_list_res = await session.execute(alerts_list_stmt)
-            for r in alerts_list_res.all():
-                top_stock_alerts.append(
-                    StockAlertProductItem(
-                        product_id=r.id,
-                        product_name=r.name,
-                        waiting_users_count=r.waiting_cnt,
-                    )
+        alerts_list_stmt = (
+            select(Product.id, Product.name, func.count(StockAlert.id).label("waiting_cnt"))
+            .join(StockAlert, StockAlert.product_id == Product.id)
+            .where(StockAlert.is_notified.is_(False))
+            .group_by(Product.id, Product.name)
+            .order_by(desc("waiting_cnt"))
+            .limit(5)
+        )
+        alerts_list_res = await session.execute(alerts_list_stmt)
+        for r in alerts_list_res.all():
+            top_stock_alerts.append(
+                StockAlertProductItem(
+                    product_id=r.id,
+                    product_name=r.name,
+                    waiting_users_count=r.waiting_cnt,
                 )
-        except Exception:
-            top_stock_alerts = []
+            )
 
         inventory = InventorySummary(
             total_products=total_products,
@@ -717,143 +714,130 @@ class AdminDashboardService:
 
         # Zone sales
         zone_sales = []
-        try:
-            zone_stmt = (
-                select(
-                    DeliveryZone.id,
-                    DeliveryZone.name,
-                    func.count(Order.id).label("zone_orders"),
-                    func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
-                )
-                .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
-                .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status != "cancelled")
-                .group_by(DeliveryZone.id, DeliveryZone.name)
-                .order_by(desc("zone_amount"))
+        zone_stmt = (
+            select(
+                DeliveryZone.id,
+                DeliveryZone.name,
+                func.count(Order.id).label("zone_orders"),
+                func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
             )
-            zone_res = await session.execute(zone_stmt)
-            zone_rows = zone_res.all()
-            total_zone_amount = sum((r.zone_amount for r in zone_rows), Decimal("0.00"))
-            for r in zone_rows:
-                share = (
-                    round(float(r.zone_amount / total_zone_amount * 100), 1)
-                    if total_zone_amount > 0
-                    else 0.0
+            .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
+            .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status != "cancelled")
+            .group_by(DeliveryZone.id, DeliveryZone.name)
+            .order_by(desc("zone_amount"))
+        )
+        zone_res = await session.execute(zone_stmt)
+        zone_rows = zone_res.all()
+        total_zone_amount = sum((r.zone_amount for r in zone_rows), Decimal("0.00"))
+        for r in zone_rows:
+            share = (
+                round(float(r.zone_amount / total_zone_amount * 100), 1)
+                if total_zone_amount > 0
+                else 0.0
+            )
+            zone_sales.append(
+                ZoneSalesItem(
+                    zone_id=r.id,
+                    zone_name=r.name,
+                    orders_count=r.zone_orders,
+                    total_amount=Decimal(str(r.zone_amount)),
+                    share_percent=share,
                 )
-                zone_sales.append(
-                    ZoneSalesItem(
-                        zone_id=r.id,
-                        zone_name=r.name,
-                        orders_count=r.zone_orders,
-                        total_amount=Decimal(str(r.zone_amount)),
-                        share_percent=share,
-                    )
-                )
-        except Exception:
-            zone_sales = []
+            )
 
         # Promo Codes usage
         promo_codes = []
-        try:
-            promo_stmt = (
-                select(
-                    PromoCode.code,
-                    PromoCode.name,
-                    func.count(PromoCodeUsage.id).label("uses_cnt"),
-                    func.coalesce(func.sum(Order.promo_discount_amount), 0).label("tot_discount"),
-                )
-                .join(PromoCode, PromoCode.id == PromoCodeUsage.promo_code_id)
-                .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
-                .where(
-                    PromoCodeUsage.created_date.between(datetime_from, datetime_to),
-                    PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status != "cancelled",
-                )
-                .group_by(PromoCode.code, PromoCode.name)
-                .order_by(desc("uses_cnt"))
-                .limit(10)
+        promo_stmt = (
+            select(
+                PromoCode.code,
+                PromoCode.name,
+                func.count(PromoCodeUsage.id).label("uses_cnt"),
+                func.coalesce(func.sum(Order.promo_discount_amount), 0).label("tot_discount"),
             )
-            promo_res = await session.execute(promo_stmt)
-            for r in promo_res.all():
-                promo_codes.append(
-                    PromoCodeAnalyticsItem(
-                        code=r.code,
-                        name=r.name,
-                        uses_count=r.uses_cnt,
-                        total_discount=Decimal(str(r.tot_discount)),
-                    )
+            .join(PromoCode, PromoCode.id == PromoCodeUsage.promo_code_id)
+            .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
+            .where(
+                PromoCodeUsage.created_date.between(datetime_from, datetime_to),
+                PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status != "cancelled",
+            )
+            .group_by(PromoCode.code, PromoCode.name)
+            .order_by(desc("uses_cnt"))
+            .limit(10)
+        )
+        promo_res = await session.execute(promo_stmt)
+        for r in promo_res.all():
+            promo_codes.append(
+                PromoCodeAnalyticsItem(
+                    code=r.code,
+                    name=r.name,
+                    uses_count=r.uses_cnt,
+                    total_discount=Decimal(str(r.tot_discount)),
                 )
-        except Exception:
-            promo_codes = []
+            )
 
         # Loyalty summary
-        try:
-            loyalty_stmt = select(
-                func.coalesce(
-                    func.sum(LoyaltyTransaction.amount).filter(
-                        LoyaltyTransaction.transaction_type == "accrual"
-                    ),
-                    0,
+        loyalty_stmt = select(
+            func.coalesce(
+                func.sum(LoyaltyTransaction.amount).filter(
+                    LoyaltyTransaction.transaction_type == "accrual"
                 ),
-                func.coalesce(
-                    func.sum(func.abs(LoyaltyTransaction.amount)).filter(
-                        LoyaltyTransaction.transaction_type == "write_off"
-                    ),
-                    0,
+                0,
+            ),
+            func.coalesce(
+                func.sum(func.abs(LoyaltyTransaction.amount)).filter(
+                    LoyaltyTransaction.transaction_type == "write_off"
                 ),
-            ).where(LoyaltyTransaction.created_date.between(datetime_from, datetime_to))
-            loyalty_res = await session.execute(loyalty_stmt)
-            accrued, spent = loyalty_res.one()
+                0,
+            ),
+        ).where(LoyaltyTransaction.created_date.between(datetime_from, datetime_to))
+        loyalty_res = await session.execute(loyalty_stmt)
+        accrued, spent = loyalty_res.one()
 
-            accounts_cnt_res = await session.execute(select(func.count(LoyaltyAccount.id)))
-            active_accounts = accounts_cnt_res.scalar() or 0
+        accounts_cnt_res = await session.execute(select(func.count(LoyaltyAccount.id)))
+        active_accounts = accounts_cnt_res.scalar() or 0
 
-            points_share = (
-                round((spent / float(total_revenue) * 100), 1)
-                if total_revenue > 0
-                else 0.0
-            )
+        spent_for_orders_res = await session.execute(select(func.coalesce(func.sum(
+            LoyaltyTransaction.amount,
+        ), 0).label("spent_for_orders")).where(
+            LoyaltyTransaction.order_id.in_([order.id for order in paid_orders]),
+            LoyaltyTransaction.transaction_type.in_(("write_off", "refund")),
+        ))
+        retained_points = Decimal(max(-int(spent_for_orders_res.scalar() or 0), 0))
+        net_paid_value = net_revenue + retained_points
+        points_share = round(float(retained_points / net_paid_value * 100), 1) if net_paid_value > 0 else 0.0
 
-            loyalty_summary = LoyaltyAnalyticsSummary(
-                total_points_accrued=int(accrued or 0),
-                total_points_spent=int(spent or 0),
-                active_accounts_count=int(active_accounts or 0),
-                points_payment_share_percent=points_share,
-            )
-        except Exception:
-            loyalty_summary = LoyaltyAnalyticsSummary(
-                total_points_accrued=0,
-                total_points_spent=0,
-                active_accounts_count=0,
-                points_payment_share_percent=0.0,
-            )
+        loyalty_summary = LoyaltyAnalyticsSummary(
+            total_points_accrued=int(accrued or 0),
+            total_points_spent=int(spent or 0),
+            active_accounts_count=int(active_accounts or 0),
+            points_payment_share_percent=points_share,
+        )
 
         # Dead stock (unsold available products)
         dead_stock = []
-        try:
-            dead_stmt = (
-                select(Product.id, Product.name, Product.stock_quantity, Product.price, Product.unit)
-                .where(
-                    Product.is_deleted.is_(False),
-                    Product.is_available.is_(True),
-                    Product.stock_quantity > 0,
-                    Product.id.not_in(select(OrderItem.product_id).where(OrderItem.order_id.in_(order_ids))) if order_ids else True,
-                )
-                .order_by(desc(Product.stock_quantity * Product.price))
-                .limit(5)
+        dead_stmt = (
+            select(Product.id, Product.name, Product.stock_quantity, Product.price, Product.unit)
+            .where(
+                Product.is_deleted.is_(False),
+                Product.is_available.is_(True),
+                Product.stock_quantity > 0,
+                Product.id.not_in(select(OrderItem.product_id).where(OrderItem.order_id.in_(order_ids))) if order_ids else True,
             )
-            dead_res = await session.execute(dead_stmt)
-            for r in dead_res.all():
-                dead_stock.append(
-                    DeadStockItem(
-                        id=r.id,
-                        name=r.name,
-                        stock_quantity=r.stock_quantity,
-                        price=r.price,
-                        stock_value=(r.stock_quantity * r.price).quantize(Decimal("0.01")),
-                        unit=r.unit,
-                    )
+            .order_by(desc(Product.stock_quantity * Product.price))
+            .limit(5)
+        )
+        dead_res = await session.execute(dead_stmt)
+        for r in dead_res.all():
+            dead_stock.append(
+                DeadStockItem(
+                    id=r.id,
+                    name=r.name,
+                    stock_quantity=r.stock_quantity,
+                    price=r.price,
+                    stock_value=(r.stock_quantity * r.price).quantize(Decimal("0.01")),
+                    unit=r.unit,
                 )
-        except Exception:
-            dead_stock = []
+            )
 
         # Substitution policy breakdown
         sub_labels = {
@@ -880,69 +864,63 @@ class AdminDashboardService:
 
         # Market Basket Pairs (Frequent item co-occurrences)
         market_basket = []
-        try:
-            if order_ids:
-                items_stmt = select(OrderItem.order_id, OrderItem.product_name).where(
-                    OrderItem.order_id.in_(order_ids)
-                )
-                items_res = await session.execute(items_stmt)
-                order_items_map: dict[int, list[str]] = {}
-                for oid, pname in items_res.all():
-                    order_items_map.setdefault(oid, []).append(pname)
+        if order_ids:
+            items_stmt = select(OrderItem.order_id, OrderItem.product_name).where(
+                OrderItem.order_id.in_(order_ids)
+            )
+            items_res = await session.execute(items_stmt)
+            order_items_map: dict[int, list[str]] = {}
+            for oid, pname in items_res.all():
+                order_items_map.setdefault(oid, []).append(pname)
 
-                pair_counts: dict[tuple[str, str], int] = {}
-                for plist in order_items_map.values():
-                    unique_prods = sorted(list(set(plist)))
-                    for i in range(len(unique_prods)):
-                        for j in range(i + 1, len(unique_prods)):
-                            pair = (unique_prods[i], unique_prods[j])
-                            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+            pair_counts: dict[tuple[str, str], int] = {}
+            for plist in order_items_map.values():
+                unique_prods = sorted(list(set(plist)))
+                for i in range(len(unique_prods)):
+                    for j in range(i + 1, len(unique_prods)):
+                        pair = (unique_prods[i], unique_prods[j])
+                        pair_counts[pair] = pair_counts.get(pair, 0) + 1
 
-                sorted_pairs = sorted(pair_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-                for (pa, pb), freq in sorted_pairs:
-                    market_basket.append(
-                        MarketBasketPairItem(
-                            product_a=pa,
-                            product_b=pb,
-                            frequency=freq,
-                        )
+            sorted_pairs = sorted(pair_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+            for (pa, pb), freq in sorted_pairs:
+                market_basket.append(
+                    MarketBasketPairItem(
+                        product_a=pa,
+                        product_b=pb,
+                        frequency=freq,
                     )
-        except Exception:
-            market_basket = []
+                )
 
         # RFM Customer Segmentation
         rfm_segments = RfmSegmentationSummary()
-        try:
-            user_orders_stmt = select(
-                Order.user_id,
-                func.count(Order.id).label("cnt"),
-                func.sum(Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0)).label("spent"),
-                func.max(Order.created_date).label("last_order"),
-            ).select_from(Order).outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id).where(
-                Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
-            ).group_by(Order.user_id)
-            user_orders_res = await session.execute(user_orders_stmt)
-            twenty_one_days_ago = datetime_to - timedelta(days=21)
+        user_orders_stmt = select(
+            Order.user_id,
+            func.count(Order.id).label("cnt"),
+            func.sum(Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0)).label("spent"),
+            func.max(Order.created_date).label("last_order"),
+        ).select_from(Order).outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id).where(
+            Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
+        ).group_by(Order.user_id)
+        user_orders_res = await session.execute(user_orders_stmt)
+        twenty_one_days_ago = datetime_to - timedelta(days=21)
 
-            for _uid, cnt, spent, last_order in user_orders_res.all():
-                spent_dec = Decimal(str(spent or 0))
-                if spent_dec >= 10000 or (cnt or 0) >= 5:
-                    rfm_segments.vip_count += 1
-                elif (cnt or 0) >= 2:
-                    rfm_segments.regular_count += 1
-                else:
-                    rfm_segments.newbies_count += 1
+        for _uid, cnt, spent, last_order in user_orders_res.all():
+            spent_dec = Decimal(str(spent or 0))
+            if spent_dec >= 10000 or (cnt or 0) >= 5:
+                rfm_segments.vip_count += 1
+            elif (cnt or 0) >= 2:
+                rfm_segments.regular_count += 1
+            else:
+                rfm_segments.newbies_count += 1
 
-                if last_order:
-                    lo_aware = (
-                        last_order
-                        if last_order.tzinfo is not None
-                        else last_order.replace(tzinfo=settings.tz)
-                    )
-                    if lo_aware < twenty_one_days_ago:
-                        rfm_segments.at_risk_count += 1
-        except Exception:
-            pass
+            if last_order:
+                lo_aware = (
+                    last_order
+                    if last_order.tzinfo is not None
+                    else last_order.replace(tzinfo=settings.tz)
+                )
+                if lo_aware < twenty_one_days_ago:
+                    rfm_segments.at_risk_count += 1
 
         purchase_months_res = await session.execute(select(
             Order.user_id,

@@ -1,3 +1,7 @@
+class CalculatedAmountLimitError(Exception):
+    pass
+
+
 class UserPhoneAlreadyExistsError(Exception):
     pass
 

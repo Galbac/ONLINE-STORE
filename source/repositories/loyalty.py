@@ -1,10 +1,18 @@
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 
 
 class LoyaltyRepository:
+    async def get_order_points_to_restore(self, *, session: AsyncSession, user_id: int, order_id: int) -> int:
+        total = await session.scalar(select(func.coalesce(func.sum(LoyaltyTransaction.amount), 0)).where(
+            LoyaltyTransaction.user_id == user_id,
+            LoyaltyTransaction.order_id == order_id,
+            LoyaltyTransaction.transaction_type.in_(("write_off", "refund")),
+        ))
+        return max(-int(total or 0), 0)
+
     async def get_or_create_account(
         self,
         *,

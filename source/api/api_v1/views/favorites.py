@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import select_store_context
 from source.api.dependencies import get_current_user
 from source.db.models.user import User
@@ -32,7 +33,7 @@ router = APIRouter(tags=["favorites"], dependencies=[Depends(select_store_contex
 )
 @inject
 async def remove_from_favorites(
-    product_id: int,
+    product_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -77,7 +78,7 @@ async def remove_from_favorites(
 )
 @inject
 async def add_to_favorites(
-    product_id: int,
+    product_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -118,7 +119,7 @@ async def add_to_favorites(
 @router.get("/favorites", response_model=FavoritesResponse, response_model_exclude_none=True, status_code=status.HTTP_200_OK)
 @inject
 async def get_favorites(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=24, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,

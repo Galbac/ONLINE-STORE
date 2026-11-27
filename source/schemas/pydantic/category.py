@@ -1,25 +1,26 @@
 from pydantic import BaseModel, Field
+from source.schemas.pydantic.constraints import DatabaseId, PaginationOffset
 
 
 class CategoryListQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
-    parent_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
+    parent_id: DatabaseId | None = Field(default=None, ge=1)
     only_root: bool = False
     include_empty: bool = False
     limit: int = Field(default=100, ge=1, le=200)
-    offset: int = Field(default=0, ge=0)
+    offset: PaginationOffset = Field(default=0, ge=0)
 
 
 class CategoryTreeQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     include_empty: bool = False
     max_depth: int = Field(default=3, ge=1, le=10)
-    root_id: int | None = Field(default=None, ge=1)
+    root_id: DatabaseId | None = Field(default=None, ge=1)
     with_products_count: bool = True
 
 
 class CategoryDetailQueryParams(BaseModel):
-    store_id: int | None = Field(default=None, ge=1)
+    store_id: DatabaseId | None = Field(default=None, ge=1)
     with_children: bool = True
     with_breadcrumbs: bool = True
     with_products_count: bool = True

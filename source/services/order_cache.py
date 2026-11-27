@@ -47,6 +47,8 @@ class OrderCacheService:
 
     async def invalidate_admin_list(self, *, redis_service: RedisService) -> None:
         await redis_service.delete_by_pattern("admin:orders:list:*")
+        await redis_service.delete_by_pattern("admin:users:list:*")
+        await redis_service.delete_by_pattern("admin:users:detail:*")
 
     async def get_admin_detail(
         self,
@@ -90,6 +92,8 @@ class OrderCacheService:
 
     async def invalidate_admin_orders(self, *, redis_service: RedisService) -> None:
         await redis_service.delete_by_pattern("admin:orders:*")
+        await redis_service.delete_by_pattern("admin:users:list:*")
+        await redis_service.delete_by_pattern("admin:users:detail:*")
 
     async def get_my_orders(
         self,

@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, PaginationOffset
 from source.config.settings import settings
 from source.utils.date_range import validate_date_range
 
@@ -86,8 +87,8 @@ class AdminSalesResponse(BaseModel):
 
 class AdminLowStockQueryParams(BaseModel):
     limit: int = Field(default=50, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
-    category_id: int | None = Field(default=None, ge=1)
+    offset: PaginationOffset = Field(default=0, ge=0)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
 
 
 class AdminLowStockProductResponse(BaseModel):
@@ -194,9 +195,9 @@ class CourierRatingItem(BaseModel):
 
 class LoyaltyAnalyticsSummary(BaseModel):
     total_points_accrued: int
-    total_points_spent: int
+    total_points_spent: int = Field(description="Списания по дате операции за период до возвратов бонусов")
     active_accounts_count: int
-    points_payment_share_percent: float = Field(default=0.0)
+    points_payment_share_percent: float = Field(default=0.0, description="Доля невозвращённых бонусов в чистой оплате заказов периода: бонусы / (деньги после возвратов + бонусы)")
 
 
 class ZoneSalesItem(BaseModel):

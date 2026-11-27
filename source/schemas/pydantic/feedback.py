@@ -1,5 +1,6 @@
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from source.schemas.pydantic.constraints import DatabaseId
 
 
 class FeedbackAttachmentRequest(BaseModel):
@@ -23,7 +24,7 @@ class FeedbackCreateRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=50)
     subject: str = Field(min_length=2, max_length=255)
     message: str = Field(min_length=5, max_length=3000)
-    order_id: int | None = Field(default=None, ge=1)
+    order_id: DatabaseId | None = Field(default=None, ge=1)
     attachments: list[FeedbackAttachmentRequest] = Field(default_factory=list, max_length=3)
 
     @field_validator("name", "subject", "message", mode="before")

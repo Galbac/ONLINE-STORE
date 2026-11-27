@@ -2,14 +2,15 @@ from datetime import datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount
 
 
 class PaymentCreateRequest(BaseModel):
-    order_id: int = Field(gt=0)
+    order_id: DatabaseId = Field(gt=0)
 
 
 class PaymentConfirmRequest(BaseModel):
-    amount: Decimal | None = Field(default=None, gt=0)
+    amount: MoneyAmount | None = Field(default=None, gt=0)
 
 
 class PaymentCancelRequest(BaseModel):
@@ -70,7 +71,7 @@ class PaymentCancelResponse(BaseModel):
 
 
 class PaymentRefundRequest(BaseModel):
-    amount: Decimal | None = Field(default=None, gt=0)
+    amount: MoneyAmount | None = Field(default=None, gt=0)
     reason: str | None = Field(default=None, max_length=500)
 
 

@@ -4,20 +4,21 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage
 from source.utils.order import normalize_phone
 
 
 class OrderCreateRequest(BaseModel):
-    expected_cart_total: Decimal | None = Field(default=None, ge=0)
+    expected_cart_total: MoneyAmount | None = Field(default=None, ge=0)
     delivery_type: str = Field(pattern="^(delivery|pickup)$")
     payment_method: str = Field(pattern="^(online|on_delivery|sbp)$")
-    address_id: int | None = Field(default=None, gt=0)
-    pickup_point_id: int | None = Field(default=None, gt=0)
+    address_id: DatabaseId | None = Field(default=None, gt=0)
+    pickup_point_id: DatabaseId | None = Field(default=None, gt=0)
     customer_name: str = Field(min_length=1, max_length=100)
     customer_phone: str = Field(min_length=5, max_length=32)
     customer_email: EmailStr | None = None
     delivery_date: date | None = None
-    delivery_time_slot_id: int | None = Field(default=None, gt=0)
+    delivery_time_slot_id: DatabaseId | None = Field(default=None, gt=0)
     comment: str | None = Field(default=None, max_length=500)
     use_points: int = Field(default=0, ge=0)
     leave_at_door: bool = False
@@ -31,7 +32,7 @@ class OrderCreateRequest(BaseModel):
     @field_validator("customer_name", "comment", mode="before")
     @classmethod
     def normalize_strings(cls, value):
-        if value is None:
+        if not isinstance(value, str):
             return value
         return " ".join(value.strip().split())
 
@@ -91,13 +92,13 @@ class OrderMyListQueryParams(BaseModel):
     delivery_type: str | None = Field(default=None, pattern="^(delivery|pickup)$")
     date_from: date | None = None
     date_to: date | None = None
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=20, ge=1, le=100)
 
     @field_validator("status", "payment_status", "delivery_type", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = value.strip()
         return normalized_value or None
@@ -133,7 +134,7 @@ class OrderMyListResponse(BaseModel):
 
 
 class AdminOrderListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     status: str | None = Field(default=None, max_length=50)
@@ -143,8 +144,8 @@ class AdminOrderListQueryParams(BaseModel):
     sync_status: str | None = Field(default=None, max_length=50)
     date_from: date | None = None
     date_to: date | None = None
-    min_amount: Decimal | None = Field(default=None, ge=0)
-    max_amount: Decimal | None = Field(default=None, ge=0)
+    min_amount: MoneyAmount | None = Field(default=None, ge=0)
+    max_amount: MoneyAmount | None = Field(default=None, ge=0)
 
     @field_validator(
         "q",
@@ -157,7 +158,7 @@ class AdminOrderListQueryParams(BaseModel):
     )
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -256,6 +257,9 @@ class AdminOrderPaymentResponse(BaseModel):
     paid_at: datetime | None = None
     cancelled_at: datetime | None = None
     refund_status: str | None = None
+    payment_url: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class AdminOrderStatusHistoryItemResponse(BaseModel):
@@ -320,7 +324,7 @@ class AdminOrderStatusUpdateRequest(BaseModel):
     @field_validator("status", "comment", mode="before")
     @classmethod
     def normalize_strings(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -342,19 +346,19 @@ class AdminOrderUpdateRequest(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
     internal_comment: str | None = Field(default=None, max_length=500)
     delivery_date: date | None = None
-    delivery_time_slot_id: int | None = Field(default=None, gt=0)
+    delivery_time_slot_id: DatabaseId | None = Field(default=None, gt=0)
 
     @field_validator("customer_name", mode="before")
     @classmethod
     def normalize_customer_name(cls, value):
-        if value is None:
+        if not isinstance(value, str):
             return value
         return " ".join(value.strip().split())
 
     @field_validator("comment", "internal_comment", mode="before")
     @classmethod
     def normalize_optional_strings(cls, value):
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -391,7 +395,7 @@ class AdminOrderConfirmRequest(BaseModel):
     @field_validator("comment", mode="before")
     @classmethod
     def normalize_comment(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -405,7 +409,7 @@ class AdminOrderCancelRequest(BaseModel):
     @field_validator("reason", mode="before")
     @classmethod
     def normalize_reason(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None

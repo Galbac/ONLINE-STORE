@@ -5,6 +5,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 from source.errors.auth import OrderPriceChangedError
+from source.utils.money import validate_calculated_amount
 from source.services.store_catalog import StoreCatalogService
 from source.config.settings import settings
 from source.errors.auth import (
@@ -302,6 +303,8 @@ class OrderService:
         notification_repository=None,
         web_push_service=None,
         push_subscription_repository=None,
+        loyalty_service=None,
+        loyalty_repository=None,
     ) -> OrderCancelResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -349,6 +352,10 @@ class OrderService:
                 session=session,
                 order_id=order.id,
             )
+            if loyalty_service is not None and loyalty_repository is not None:
+                await loyalty_service.restore_cancelled_order_points(
+                    session=session, loyalty_repository=loyalty_repository, order=order,
+                )
             if payment is not None and order.payment_method == "online" and order.payment_status == "paid":
                 if payment.provider == "robokassa":
                     raise OrderPaidCancellationRequiresManagerError
@@ -769,6 +776,9 @@ class OrderService:
             promo_code=promo_code,
             promo_discount_amount=promo_discount_amount,
         )
+        for item in cart_snapshot.items:
+            for amount in (item.total_price, item.final_price, item.discount_amount):
+                validate_calculated_amount(amount)
         if data.expected_cart_total is not None and cart_snapshot.final_price != data.expected_cart_total:
             raise OrderPriceChangedError
 

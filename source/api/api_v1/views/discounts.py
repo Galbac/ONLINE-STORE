@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import select_store_context
 from source.repositories.discount import DiscountRepository
 from source.repositories.product import ProductRepository
@@ -18,7 +19,7 @@ router = APIRouter(tags=["discounts"], dependencies=[Depends(select_store_contex
 @inject
 async def get_active_discounts(
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     type: str | None = Query(default=None, pattern="^(product|category|cart)$"),
     only_with_products: bool = True,
     session: FromDishka[AsyncSession] = None,
@@ -45,11 +46,11 @@ async def get_active_discounts(
 @router.get("/discounts/products", response_model=DiscountProductsResponse, response_model_exclude_none=True, status_code=status.HTTP_200_OK)
 @inject
 async def get_discount_products(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=24, ge=1, le=100),
-    category_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     in_stock: bool = True,
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     sort: str = Query(default="discount_desc", pattern="^(discount_desc|price_asc|price_desc|newest)$"),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,

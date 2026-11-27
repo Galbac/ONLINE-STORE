@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, APIRouter, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import select_store_context
 from source.config.settings import settings
 from source.errors.category import CategoryNotFoundError
@@ -38,7 +39,7 @@ router = APIRouter(tags=["categories"], dependencies=[Depends(select_store_conte
 async def get_category_tree(
     include_empty: bool = False,
     max_depth: int = Query(default=settings.categories.tree_max_depth_default, ge=1, le=10),
-    root_id: int | None = Query(default=None, ge=1),
+    root_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     with_products_count: bool = True,
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -132,7 +133,7 @@ async def get_category_by_slug(
 )
 @inject
 async def get_category_by_id(
-    category_id: int = Path(ge=1),
+    category_id: int = Path(ge=1, le=2**63 - 1),
     with_children: bool = True,
     with_breadcrumbs: bool = True,
     with_products_count: bool = True,
@@ -176,11 +177,11 @@ async def get_category_by_id(
 )
 @inject
 async def get_categories(
-    parent_id: int | None = Query(default=None, ge=1),
+    parent_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     only_root: bool = False,
     include_empty: bool = False,
     limit: int = Query(default=100, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     category_service: FromDishka[CategoryService] = None,

@@ -12,6 +12,7 @@ from uuid import uuid5, NAMESPACE_URL
 from source.repositories.settings import SettingsRepository
 
 from source.config.settings import settings
+from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
     InactiveUserError,
     PaymentAlreadyPaidError,
@@ -618,10 +619,13 @@ class PaymentService:
             reason="Отмена заказа",
             provider_refund_id=result.provider_refund_id,
         )
+        succeeded_amount = await RefundRepository().sum_succeeded_by_payment_id(session=session, payment_id=payment.id)
         payment.refund_status = (
-            "refunded" if result.status == "succeeded" else "pending"
+            ("refunded" if succeeded_amount >= payment.amount else "partial_refunded")
+            if result.status == "succeeded" else "pending"
         )
-        order.payment_status = payment.refund_status
+        if result.status == "succeeded":
+            order.payment_status = payment.refund_status
         await session.flush()
 
     def build_fiscal_receipt_items(self, *, order, order_items) -> list[dict]:
@@ -860,7 +864,7 @@ class PaymentService:
         )
         if order is None:
             raise PaymentNotFoundError
-        if order.user_id != user.id:
+        if order.user_id != user.id and getattr(user, "role", None) not in {UserRole.ADMIN, UserRole.MANAGER}:
             raise PaymentAccessDeniedError
         await session.refresh(order, with_for_update=True)
         await session.refresh(payment, with_for_update=True)
@@ -998,11 +1002,12 @@ class PaymentService:
                 payment=payment,
                 refund_status=refund_status,
             )
-            await order_repository.update_payment_status(
-                session=session,
-                order=order,
-                payment_status=refund_status,
-            )
+            if provider_refund.status == "succeeded":
+                await order_repository.update_payment_status(
+                    session=session,
+                    order=order,
+                    payment_status=refund_status,
+                )
             await commiter.commit()
         except PaymentProviderRefundError:
             await commiter.rollback()

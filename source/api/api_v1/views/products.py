@@ -4,8 +4,11 @@ from datetime import datetime
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, APIRouter, HTTPException, Path, Query, Response, status
+from pydantic import ValidationError
+from source.utils.validation import format_pydantic_validation_error
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId, PriceFilter
 from source.services.store_catalog import StoreCatalogService
 from source.api.dependencies import select_store_context
 from source.config.settings import settings
@@ -62,8 +65,8 @@ router = APIRouter(tags=["products"], dependencies=[Depends(select_store_context
 )
 @inject
 async def get_product_facets(
-    category_id: int | None = Query(default=None, ge=1),
-    store_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -101,10 +104,10 @@ async def get_product_facets(
 @inject
 async def get_new_products(
     limit: int = Query(default=settings.products.new_default_limit, ge=1, le=settings.products.list_max_limit),
-    category_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     in_stock: bool = True,
-    days: int = Query(default=settings.products.new_default_days, ge=1),
-    store_id: int | None = Query(default=None, ge=1),
+    days: int = Query(default=settings.products.new_default_days, ge=1, le=365000),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -146,12 +149,12 @@ async def get_new_products(
 )
 @inject
 async def get_discounted_products(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.products.list_default_limit, ge=1, le=settings.products.list_max_limit),
-    category_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     in_stock: bool = True,
     sort: ProductDiscountedSort = "discount_desc",
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -195,10 +198,10 @@ async def get_discounted_products(
 @inject
 async def get_popular_products(
     limit: int = Query(default=settings.products.popular_default_limit, ge=1, le=settings.products.list_max_limit),
-    category_id: int | None = Query(default=None, ge=1),
-    period_days: int = Query(default=30, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
+    period_days: int = Query(default=30, ge=1, le=365000),
     in_stock: bool = True,
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -244,17 +247,17 @@ async def search_products(
         default=None,
         max_length=settings.products.search_max_query_length,
     ),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.products.list_default_limit, ge=1, le=settings.products.list_max_limit),
-    category_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     in_stock: bool | None = None,
-    min_price: Decimal | None = Query(default=None, ge=0),
-    max_price: Decimal | None = Query(default=None, ge=0),
+    min_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),
+    max_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),
     has_discount: bool | None = None,
     product_type: ProductType | None = None,
     tag: str | None = None,
     article: str | None = Query(default=None, max_length=100),
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     sort: ProductSearchSort = "relevance",
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -433,10 +436,10 @@ def _is_trackable_search_query(query: str) -> bool:
 )
 @inject
 async def get_similar_products(
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     limit: int = Query(default=settings.products.similar_default_limit, ge=1, le=50),
     in_stock: bool = True,
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -479,7 +482,7 @@ async def get_product_by_slug(
     slug: str = Path(min_length=2, max_length=200),
     with_similar: bool = False,
     with_breadcrumbs: bool = True,
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -530,10 +533,10 @@ async def get_product_by_slug(
 )
 @inject
 async def get_product_by_id(
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     with_similar: bool = False,
     with_breadcrumbs: bool = True,
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -576,18 +579,18 @@ async def get_product_by_id(
 )
 @inject
 async def get_products(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.products.list_default_limit, ge=1, le=settings.products.list_max_limit),
-    category_id: int | None = Query(default=None, ge=1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     category_slug: str | None = Query(default=None, min_length=2, max_length=150),
     in_stock: bool | None = None,
-    min_price: Decimal | None = Query(default=None, ge=0),
-    max_price: Decimal | None = Query(default=None, ge=0),
+    min_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),
+    max_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),
     has_discount: bool | None = None,
     product_type: ProductType | None = None,
     tag: str | None = None,
     article: str | None = Query(default=None, max_length=100),
-    store_id: int | None = Query(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     sort: ProductSort | None = None,
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -619,6 +622,8 @@ async def get_products(
                 sort=sort,
             ),
         )
+    except ValidationError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=format_pydantic_validation_error(error)) from error
     except CategoryNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -633,7 +638,7 @@ async def get_products(
 )
 @inject
 async def subscribe_to_stock_alert(
-    product_id: int,
+    product_id: DatabaseId,
     body: StockAlertSubscribeRequest,
     session: FromDishka[AsyncSession] = None,
     product_repository: FromDishka[ProductRepository] = None,
@@ -664,7 +669,7 @@ async def subscribe_to_stock_alert(
 )
 @inject
 async def get_product_recommendations(
-    product_id: int,
+    product_id: DatabaseId,
     limit: int = Query(default=4, ge=1, le=12),
     session: FromDishka[AsyncSession] = None,
     product_repository: FromDishka[ProductRepository] = None,

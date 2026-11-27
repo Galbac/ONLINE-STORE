@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import PaginationPage
 from source.schemas.pydantic.product import ProductType
 
 
@@ -23,7 +24,7 @@ class OneCCategoryImportItem(BaseModel):
     @field_validator("external_1c_id", "name", "slug", "parent_external_1c_id", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -53,7 +54,7 @@ class OneCProductImportItem(BaseModel):
     @field_validator("external_1c_id", "name", "sku", "barcode", "category_external_1c_id", "unit", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -86,7 +87,7 @@ class OneCPriceImportItem(BaseModel):
     @field_validator("product_external_1c_id", "warehouse_external_1c_id", "currency", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         if not normalized_value:
@@ -111,7 +112,7 @@ class OneCStockImportItem(BaseModel):
     @field_validator("product_external_1c_id", "warehouse_external_1c_id", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -137,7 +138,7 @@ class OneCImageImportItem(BaseModel):
     @field_validator("product_external_1c_id", "image_external_1c_id", "image_url", "filename", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -201,7 +202,7 @@ OneCLogStatus = Literal["success", "partial", "error", "started"]
 class AdminOneCLogsQueryParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     direction: OneCLogDirection | None = None
     entity_type: OneCLogEntityType | None = None
@@ -213,7 +214,7 @@ class AdminOneCLogsQueryParams(BaseModel):
     @field_validator("q", mode="before")
     @classmethod
     def normalize_query(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -332,7 +333,7 @@ class OneCMarkOrderSyncedRequest(BaseModel):
     @field_validator("external_1c_id", "message", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -347,14 +348,14 @@ class OneCOrderSyncErrorRequest(BaseModel):
     @field_validator("error", mode="before")
     @classmethod
     def normalize_error(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         return value.strip()
 
     @field_validator("error_code", mode="before")
     @classmethod
     def normalize_error_code(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None

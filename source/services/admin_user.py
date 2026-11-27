@@ -84,7 +84,7 @@ class AdminUserService:
             update={"q": normalize_search_query(query.q) if query.q is not None else None},
         )
         query_hash = build_query_hash(normalized_query.model_dump())
-        cache_key = f"admin:users:list:{query_hash}"
+        cache_key = f"admin:users:list:net-v2:{query_hash}"
         cached_users = await redis_service.get(cache_key)
         if cached_users is not None:
             if isinstance(cached_users, bytes):
@@ -128,7 +128,7 @@ class AdminUserService:
     ) -> AdminUserDetailResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
-        cache_key = f"admin:users:detail:{user_id}"
+        cache_key = f"admin:users:detail:net-v2:{user_id}"
         cached_user = await redis_service.get(cache_key)
         if cached_user is not None:
             if isinstance(cached_user, bytes):

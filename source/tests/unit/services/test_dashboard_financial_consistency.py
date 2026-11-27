@@ -31,11 +31,13 @@ def order(order_id, amount, payment_status, *, day=10, method="online", discount
     )
 
 
-async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_total=Decimal("0"), dead=()):
+async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_total=Decimal("0"), dead=(), fail_on=None, retained_points=0):
     session = AsyncMock()
 
     async def execute(statement):
         names = [column["name"] for column in statement.column_descriptions]
+        if fail_on and fail_on in str(statement):
+            raise RuntimeError("analytics query unavailable")
         if names == ["Order"]:
             return result(orders=orders)
         if names == ["order_id", "refund_amount"]:
@@ -47,6 +49,10 @@ async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_to
         if names == ["product_sales_total"]:
             value = result()
             value.scalar.return_value = product_sales_total
+            return value
+        if names == ["spent_for_orders"]:
+            value = result()
+            value.scalar.return_value = -retained_points
             return value
         if "sold_qty" in names:
             return result(rows=products)
@@ -111,6 +117,28 @@ async def test_unpaid_orders_do_not_appear_as_received_payments_or_promo_revenue
 async def test_refund_query_failure_is_not_reported_as_zero_refunds():
     with pytest.raises(RuntimeError, match="refund query unavailable"):
         await analytics([order(1, "1000", "paid")], refunds=RuntimeError("refund query unavailable"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cash,refunds,points,expected", [
+    ("100", (), 100, 50),
+    ("100", [(1, Decimal("50"))], 100, 66.7),
+    ("100", [(1, Decimal("100"))], 0, 0),
+])
+async def test_bonus_share_uses_order_cohort_and_cash_plus_retained_points(cash, refunds, points, expected):
+    response = await analytics([order(1, cash, "paid")], refunds=refunds, retained_points=points)
+    assert response.loyalty.points_payment_share_percent == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query_marker", [
+    " AS waiting_cnt", " AS zone_orders", " AS uses_cnt", "sum(loyalty_transactions.amount)",
+    "products.stock_quantity, products.price, products.unit", "order_items.order_id, order_items.product_name",
+    " AS last_order",
+])
+async def test_failed_analytics_section_is_not_reported_as_empty_or_zero(query_marker):
+    with pytest.raises(RuntimeError, match="analytics query unavailable"):
+        await analytics([order(1, "1000", "paid")], fail_on=query_marker)
 
 
 @pytest.mark.asyncio

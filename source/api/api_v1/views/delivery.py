@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Header, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import resolve_current_user
 from source.errors.delivery import (
     DeliveryAddressAccessDeniedError,
@@ -78,7 +79,7 @@ async def get_pickup_points(
     city: str | None = Query(default=None, max_length=100),
     only_active: bool = True,
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     delivery_service: FromDishka[DeliveryService] = None,
@@ -116,7 +117,7 @@ async def get_pickup_points(
 )
 @inject
 async def get_pickup_point(
-    point_id: int,
+    point_id: DatabaseId,
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     delivery_service: FromDishka[DeliveryService] = None,
@@ -149,8 +150,8 @@ async def get_pickup_point(
 async def get_delivery_time_slots(
     date_: date = Query(alias="date"),
     delivery_type: str = Query(...),
-    pickup_point_id: int | None = Query(default=None, gt=0),
-    address_id: int | None = Query(default=None, gt=0),
+    pickup_point_id: DatabaseId | None = Query(default=None, gt=0, le=2**63 - 1),
+    address_id: DatabaseId | None = Query(default=None, gt=0, le=2**63 - 1),
     city: str | None = Query(default=None, max_length=100),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,

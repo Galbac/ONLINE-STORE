@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.cart_item import CartItem
 from source.db.models.product import Product
+from source.utils.money import validate_calculated_amount
 
 
 class CartItemRepository:
@@ -41,6 +42,8 @@ class CartItemRepository:
             ),
         )
         cart_item = result.scalar_one_or_none()
+        final_quantity = quantity if cart_item is None else cart_item.quantity + quantity
+        total_price = validate_calculated_amount(product.price * final_quantity)
         if cart_item is None:
             cart_item = CartItem(
                 cart_id=cart_id,
@@ -49,14 +52,14 @@ class CartItemRepository:
                 quantity=quantity,
                 unit=product.unit,
                 price=product.price,
-                total_price=product.price * quantity,
+                total_price=total_price,
             )
         else:
             cart_item.name = product.name
             cart_item.quantity += quantity
             cart_item.unit = product.unit
             cart_item.price = product.price
-            cart_item.total_price = product.price * cart_item.quantity
+            cart_item.total_price = total_price
 
         session.add(cart_item)
         await session.flush()
@@ -93,7 +96,7 @@ class CartItemRepository:
             quantity=quantity,
             unit=product.unit,
             price=product.price,
-            total_price=product.price * quantity,
+            total_price=validate_calculated_amount(product.price * quantity),
         )
         session.add(cart_item)
         await session.flush()
@@ -108,11 +111,12 @@ class CartItemRepository:
         product: Product,
         quantity: Decimal,
     ) -> CartItem:
+        total_price = validate_calculated_amount(product.price * quantity)
         cart_item.name = product.name
         cart_item.quantity = quantity
         cart_item.unit = product.unit
         cart_item.price = product.price
-        cart_item.total_price = product.price * quantity
+        cart_item.total_price = total_price
         session.add(cart_item)
         await session.flush()
         await session.refresh(cart_item)

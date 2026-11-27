@@ -387,7 +387,7 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     )
 
 
-async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=False):
+async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=False, role=None):
     order = build_order() if order is None else order
     payment = build_payment(status="pending") if payment == "default" else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -400,7 +400,7 @@ async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=F
         session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
-        user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
+        user=SimpleNamespace(id=1, is_active=True, is_deleted=False, role=role),
         payment_id=500,
         reason="Передумал оплачивать онлайн",
         payment_repository=payment_repository,
@@ -818,6 +818,20 @@ async def test_cancel_payment_rejects_foreign_payment():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.ADMIN, UserRole.MANAGER])
+async def test_admin_and_manager_can_cancel_customer_payment(role):
+    result = await execute_cancel_payment(order=build_order(user_id=2), role=role)
+    assert result.response.payment.status == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.CUSTOMER, UserRole.COURIER, UserRole.PICKER, UserRole.CONTENT_MANAGER])
+async def test_other_roles_cannot_cancel_foreign_payment(role):
+    with pytest.raises(PaymentAccessDeniedError):
+        await execute_cancel_payment(order=build_order(user_id=2), role=role)
+
+
+@pytest.mark.asyncio
 async def test_cancel_payment_reports_missing_payment():
     with pytest.raises(PaymentNotFoundError):
         await execute_cancel_payment(payment=None)
@@ -872,6 +886,17 @@ async def test_refund_payment_updates_order_status():
     result = await execute_refund_payment(amount=Decimal("100.00"))
 
     assert result.order_repository.updated_payment_status == "partial_refunded"
+
+
+@pytest.mark.asyncio
+async def test_pending_refund_does_not_turn_captured_order_into_unpaid(monkeypatch):
+    async def pending(self, **kwargs):
+        return SimpleNamespace(provider_refund_id="pending-refund", status="pending")
+    monkeypatch.setattr(FakeProviderService, "refund_payment", pending)
+    result = await execute_refund_payment(amount=Decimal("100.00"))
+    assert result.payment_repository.updated_refund_status == "pending"
+    assert result.order_repository.updated_payment_status is None
+    assert result.refund_repository.created.status == "pending"
 
 
 @pytest.mark.asyncio

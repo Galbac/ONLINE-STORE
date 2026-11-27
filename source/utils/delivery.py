@@ -22,6 +22,8 @@ def normalize_address(
 def normalize_address_part(value: str | None) -> str | None:
     if value is None:
         return None
+    if not isinstance(value, str):
+        raise ValueError("Адрес должен быть строкой")
     normalized_value = " ".join(value.strip().split())
     return normalized_value or None
 

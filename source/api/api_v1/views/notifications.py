@@ -3,6 +3,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, sta
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_admin_or_manager, require_permission
 from source.common.commiter import Commiter
 from source.config.settings import settings
@@ -238,7 +239,7 @@ async def get_notifications(
     current_user: User = Depends(get_current_user),
     unread_only: bool = Query(default=False),
     type_filter: str | None = Query(default=None, alias="type", max_length=50),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.notifications.default_limit, ge=1, le=settings.notifications.max_limit),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -271,7 +272,7 @@ async def get_notifications(
 )
 @inject
 async def mark_notification_as_read(
-    notification_id: int,
+    notification_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,

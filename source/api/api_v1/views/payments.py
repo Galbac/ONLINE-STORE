@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
 from source.config.settings import settings
@@ -117,7 +118,7 @@ async def create_payment(
 @router.get("/payments/{payment_id:int}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_payment_detail(
-    payment_id: int,
+    payment_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -155,7 +156,7 @@ async def get_payment_detail(
 @router.post("/payments/{payment_id}/confirm", response_model=PaymentConfirmResponse, status_code=status.HTTP_200_OK)
 @inject
 async def confirm_payment(
-    payment_id: int,
+    payment_id: DatabaseId,
     body: PaymentConfirmRequest,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -205,7 +206,7 @@ async def confirm_payment(
 @router.post("/payments/{payment_id}/cancel", response_model=PaymentCancelResponse, status_code=status.HTTP_200_OK)
 @inject
 async def cancel_payment(
-    payment_id: int,
+    payment_id: DatabaseId,
     body: PaymentCancelRequest,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -251,7 +252,7 @@ async def cancel_payment(
 @router.post("/payments/{payment_id}/refund", response_model=PaymentRefundResponse, status_code=status.HTTP_200_OK)
 @inject
 async def refund_payment(
-    payment_id: int,
+    payment_id: DatabaseId,
     body: PaymentRefundRequest,
     current_user: User = Depends(get_current_user),
     _: User = Depends(require_admin_or_manager),

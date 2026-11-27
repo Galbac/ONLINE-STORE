@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import PaginationOffset
 from source.db.models.choises.enum import UserRole
 
 
@@ -32,7 +33,7 @@ class ProfileAddressShortResponse(BaseModel):
 class AddressListQueryParams(BaseModel):
     include_deleted: bool = False
     limit: int = Field(default=50, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
+    offset: PaginationOffset = Field(default=0, ge=0)
 
 
 class AddressResponse(BaseModel):
@@ -80,7 +81,7 @@ class AddressCreateRequest(BaseModel):
     )
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -114,7 +115,7 @@ class AddressUpdateRequest(BaseModel):
     )
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -153,7 +154,7 @@ class ProfileOrderListQueryParams(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     limit: int = Field(default=20, ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
+    offset: PaginationOffset = Field(default=0, ge=0)
 
     @field_validator("status", "payment_status", "delivery_type", mode="before")
     @classmethod

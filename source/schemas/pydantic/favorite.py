@@ -2,11 +2,12 @@ from math import ceil
 
 from pydantic import BaseModel, Field
 
+from source.schemas.pydantic.constraints import PaginationPage
 from source.schemas.pydantic.product import ProductShortResponse
 
 
 class FavoritesQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
 
     @property

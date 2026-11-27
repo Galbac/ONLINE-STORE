@@ -3,12 +3,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
+from source.schemas.pydantic.constraints import PaginationPage
 from source.db.models.choises.enum import UserRole
 from source.utils.user_profile import normalize_email, validate_phone
 
 
 class AdminStaffListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     role: UserRole | None = None
@@ -78,7 +79,7 @@ class AdminStaffCreateRequest(BaseModel):
     @field_validator("name", "phone", mode="before")
     @classmethod
     def normalize_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         return " ".join(value.strip().split())
 

@@ -37,6 +37,8 @@ class StockService:
                 raise ValueError("Некорректная операция изменения остатка")
         if new_stock < 0:
             raise ValueError("Количество остатка не может быть отрицательным")
+        if new_stock > Decimal("999999999.999"):
+            raise ValueError("Количество остатка превышает допустимый предел")
         return new_stock
 
     def validate_stock_quantity(self, *, product: Product, stock_quantity: Decimal) -> None:

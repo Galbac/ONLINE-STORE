@@ -284,6 +284,8 @@ class AdminOrderService:
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
+        if data.status == "cancelled" and order.status != "cancelled":
+            raise OrderStatusTransitionError
 
         if data.status in {"completed", "delivered"} and order.payment_method != "on_delivery" and order.payment_status != "paid":
             raise OrderStatusTransitionError
@@ -542,6 +544,8 @@ class AdminOrderService:
         order_cache_service,
         profile_cache_service,
         product_cache_service,
+        loyalty_service=None,
+        loyalty_repository=None,
     ) -> AdminOrderActionResponse:
         self._check_cancel_permission(user=user, permission_service=permission_service)
 
@@ -585,6 +589,10 @@ class AdminOrderService:
                 session=session,
                 order_id=order.id,
             )
+            if loyalty_service is not None and loyalty_repository is not None:
+                await loyalty_service.restore_cancelled_order_points(
+                    session=session, loyalty_repository=loyalty_repository, order=order,
+                )
             if payment is not None and order.payment_status == "paid":
                 if settings.payments.auto_refund_enabled:
                     await payment_service.create_refund_request(order=order, session=session, payment=payment)
@@ -875,6 +883,9 @@ class AdminOrderService:
             paid_at=payment.paid_at,
             cancelled_at=payment.cancelled_at,
             refund_status=payment.refund_status,
+            payment_url=getattr(payment, "payment_url", None),
+            created_at=getattr(payment, "created_date", None),
+            updated_at=getattr(payment, "updated_date", None),
         )
 
     def _build_status_history_response(self, item) -> AdminOrderStatusHistoryItemResponse:

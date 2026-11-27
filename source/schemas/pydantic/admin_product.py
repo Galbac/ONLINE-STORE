@@ -6,6 +6,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage, ProductQuantity
 from source.schemas.pydantic.product import ProductType
 
 
@@ -39,10 +40,10 @@ class AdminProductStoreResponse(BaseModel):
 
 
 class AdminProductListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
-    category_id: int | None = Field(default=None, ge=1)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
     is_active: bool | None = None
     is_available: bool | None = None
     in_stock: bool | None = None
@@ -84,15 +85,15 @@ class AdminProductCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     slug: str = Field(min_length=2, max_length=255)
     description: str | None = None
-    category_id: int = Field(ge=1)
-    price: Decimal = Field(gt=0)
-    old_price: Decimal | None = Field(default=None, gt=0)
+    category_id: DatabaseId = Field(ge=1)
+    price: MoneyAmount = Field(gt=0)
+    old_price: MoneyAmount | None = Field(default=None, gt=0)
     unit: str = Field(min_length=1, max_length=20)
     product_type: ProductType
-    quantity_step: Decimal = Field(gt=0)
-    min_quantity: Decimal = Field(gt=0)
-    stock_quantity: Decimal = Field(default=Decimal("0"), ge=0)
-    low_stock_threshold: Decimal = Field(ge=0)
+    quantity_step: ProductQuantity = Field(gt=0)
+    min_quantity: ProductQuantity = Field(gt=0)
+    stock_quantity: ProductQuantity = Field(default=Decimal("0"), ge=0)
+    low_stock_threshold: ProductQuantity = Field(ge=0)
     is_halal: bool = False
     is_active: bool = True
     is_available: bool = True
@@ -145,20 +146,20 @@ class AdminProductUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     slug: str | None = Field(default=None, min_length=2, max_length=255)
     description: str | None = None
-    category_id: int | None = Field(default=None, ge=1)
-    price: Decimal | None = Field(default=None, gt=0)
-    old_price: Decimal | None = Field(default=None, gt=0)
+    category_id: DatabaseId | None = Field(default=None, ge=1)
+    price: MoneyAmount | None = Field(default=None, gt=0)
+    old_price: MoneyAmount | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1, max_length=20)
     product_type: ProductType | None = None
-    quantity_step: Decimal | None = Field(default=None, gt=0)
-    min_quantity: Decimal | None = Field(default=None, gt=0)
-    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
+    quantity_step: ProductQuantity | None = Field(default=None, gt=0)
+    min_quantity: ProductQuantity | None = Field(default=None, gt=0)
+    low_stock_threshold: ProductQuantity | None = Field(default=None, ge=0)
     is_halal: bool | None = None
     is_active: bool | None = None
     is_available: bool | None = None
     sku: str | None = Field(default=None, min_length=1, max_length=100)
     barcode: str | None = Field(default=None, min_length=1, max_length=100)
-    stock_quantity: Decimal | None = Field(default=None, ge=0)
+    stock_quantity: ProductQuantity | None = Field(default=None, ge=0)
     meta_title: str | None = Field(default=None, max_length=255)
     meta_description: str | None = Field(default=None, max_length=500)
     seo: dict | None = None
@@ -215,8 +216,8 @@ class ProductAvailabilityUpdateRequest(BaseModel):
 
 
 class ProductStockUpdateRequest(BaseModel):
-    stock_quantity: Decimal = Field(ge=0)
-    low_stock_threshold: Decimal | None = Field(default=None, ge=0)
+    stock_quantity: ProductQuantity = Field(ge=0)
+    low_stock_threshold: ProductQuantity | None = Field(default=None, ge=0)
     operation: ProductStockOperation = "set"
     reason: str | None = Field(default=None, max_length=500)
 
@@ -245,7 +246,7 @@ class AdminProductImageResponse(BaseModel):
 
 
 class ProductImageSortItemRequest(BaseModel):
-    image_id: int = Field(gt=0)
+    image_id: DatabaseId = Field(gt=0)
     sort_order: int = Field(gt=0)
     is_main: bool = False
 

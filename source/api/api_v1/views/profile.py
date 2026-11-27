@@ -1,9 +1,12 @@
 from datetime import date
+from pydantic import ValidationError
+from source.utils.validation import format_pydantic_validation_error
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, select_store_context
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -63,7 +66,7 @@ router = APIRouter(tags=["profile"], dependencies=[Depends(select_store_context)
 )
 @inject
 async def repeat_profile_order(
-    order_id: int,
+    order_id: DatabaseId,
     body: RepeatOrderRequest = Body(default_factory=RepeatOrderRequest),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -147,7 +150,7 @@ async def get_profile_orders(
     date_from: date | None = None,
     date_to: date | None = None,
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     profile_service: FromDishka[ProfileService] = None,
@@ -173,6 +176,8 @@ async def get_profile_orders(
                 offset=offset,
             ),
         )
+    except ValidationError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=format_pydantic_validation_error(error)) from error
     except CurrentUserNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -321,7 +326,7 @@ async def create_profile_address(
 )
 @inject
 async def delete_profile_address(
-    address_id: int,
+    address_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -407,7 +412,7 @@ async def delete_profile_address(
 )
 @inject
 async def update_profile_address(
-    address_id: int,
+    address_id: DatabaseId,
     body: AddressUpdateRequest,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -484,7 +489,7 @@ async def get_profile_addresses(
     current_user: User = Depends(get_current_user),
     include_deleted: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     profile_service: FromDishka[ProfileService] = None,

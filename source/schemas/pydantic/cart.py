@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
+from source.schemas.pydantic.constraints import DatabaseId, ProductQuantity
 
 
 class CartWarningResponse(BaseModel):
@@ -61,12 +62,12 @@ class CartSummaryResponse(BaseModel):
 
 
 class CartItemCreateRequest(BaseModel):
-    product_id: int = Field(gt=0)
-    quantity: Decimal = Field(gt=0)
+    product_id: DatabaseId = Field(gt=0)
+    quantity: ProductQuantity = Field(gt=0)
 
 
 class CartItemUpdateRequest(BaseModel):
-    quantity: Decimal = Field(gt=0)
+    quantity: ProductQuantity = Field(gt=0)
 
 
 class ApplyPromoCodeRequest(BaseModel):

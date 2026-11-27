@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.constraints import PaginationPage
 from source.db.models.choises.enum import UserRole
 from source.utils.user_profile import normalize_email, validate_phone
 
@@ -90,7 +91,7 @@ class UserMeResponse(BaseModel):
 
 
 class AdminUserListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     is_active: bool | None = None
@@ -129,7 +130,7 @@ class AdminUserListItemResponse(BaseModel):
     agreed_to_privacy: bool = True
     marketing_consent: bool = False
     orders_count: int
-    total_spent: Decimal
+    total_spent: Decimal = Field(description="Оплаченная стоимость покупок за вычетом успешных возвратов; неоплаченные заказы исключены")
     created_at: datetime
 
 
@@ -194,7 +195,7 @@ class AdminUserDetailResponse(BaseModel):
     is_blocked: bool
     is_deleted: bool
     orders_count: int
-    total_spent: Decimal
+    total_spent: Decimal = Field(description="Оплаченная стоимость покупок за вычетом успешных возвратов; неоплаченные заказы исключены")
     addresses: list[AdminUserAddressResponse]
     recent_orders: list[AdminUserOrderShortResponse]
     created_at: datetime
@@ -253,7 +254,9 @@ class AdminUserBlockRequest(BaseModel):
     @field_validator("reason", mode="before")
     @classmethod
     def normalize_reason(cls, value: str | None) -> str:
-        if not value or not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str):
+            raise ValueError("Причина блокировки должна быть строкой")
+        if not value or not value.strip():
             return "Заблокирован администратором"
         return " ".join(value.strip().split())
 
@@ -270,13 +273,15 @@ class AdminUserUnblockRequest(BaseModel):
     @field_validator("reason", mode="before")
     @classmethod
     def normalize_reason(cls, value: str | None) -> str:
-        if not value or not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str):
+            raise ValueError("Причина разблокировки должна быть строкой")
+        if not value or not value.strip():
             return "Разблокирован администратором"
         return " ".join(value.strip().split())
 
 
 class AdminUserOrdersQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=20, ge=1, le=100)
     status: str | None = Field(default=None, max_length=50)
     payment_status: str | None = Field(default=None, max_length=50)

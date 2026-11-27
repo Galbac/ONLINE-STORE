@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -27,7 +28,7 @@ router = APIRouter(tags=["reviews"])
 )
 @inject
 async def get_product_review_eligibility(
-    product_id: int,
+    product_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     product_repository: FromDishka[ProductRepository] = None,
@@ -48,7 +49,7 @@ async def get_product_review_eligibility(
 @router.get("/products/{product_id}/reviews", response_model=ReviewListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_product_reviews(
-    product_id: int,
+    product_id: DatabaseId,
     session: FromDishka[AsyncSession] = None,
     review_repository: FromDishka[ProductReviewRepository] = None,
     review_service: FromDishka[ReviewService] = None,
@@ -63,7 +64,7 @@ async def get_product_reviews(
 @router.post("/products/{product_id}/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
 @inject
 async def create_product_review(
-    product_id: int,
+    product_id: DatabaseId,
     body: ReviewCreateRequest,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -118,7 +119,7 @@ async def get_admin_reviews(
 @router.patch("/admin/reviews/{review_id}/moderate", response_model=ReviewResponse, status_code=status.HTTP_200_OK)
 @inject
 async def moderate_review(
-    review_id: int,
+    review_id: DatabaseId,
     body: ReviewModerateRequest,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,

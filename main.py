@@ -99,6 +99,15 @@ app = create_app()
 
 
 from source.utils.validation import format_validation_error_message
+from source.errors.auth import CalculatedAmountLimitError
+
+
+@app.exception_handler(CalculatedAmountLimitError)
+async def calculated_amount_exception_handler(_request, _exc) -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={"detail": "Сумма превышает допустимый предел. Уменьшите количество товаров."},
+    )
 
 def format_pydantic_error_msg(error: dict) -> str:
     msg = str(error.get("msg", ""))

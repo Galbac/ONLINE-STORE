@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
 from source.db.models.order import Order
+from source.db.models.payment import Payment
+from source.db.models.refund import Refund
 from source.schemas.pydantic.order import AdminOrderListItemResponse, AdminOrderListQueryParams, OrderMyListQueryParams, OrderShortResponse
 from source.schemas.pydantic.admin_dashboard import AdminRecentOrderResponse, AdminSalesQueryParams, AdminSalesResponse, AdminSalesSeriesItem
 from source.schemas.pydantic.profile import ProfileOrderListQueryParams, ProfileOrderShortResponse
@@ -326,21 +328,21 @@ class OrderRepository:
     ) -> dict[int, SimpleNamespace]:
         if not user_ids:
             return {}
+        refunds = select(Payment.order_id, func.sum(Refund.amount).label("amount")).select_from(Refund).join(
+            Payment, Payment.id == Refund.payment_id,
+        ).where(Refund.status == "succeeded").group_by(Payment.order_id).subquery()
         result = await session.execute(
             select(
                 Order.user_id,
                 func.count(Order.id).filter(Order.status != "cancelled"),
                 func.coalesce(
-                    func.sum(Order.final_price).filter(
-                        Order.status != "cancelled",
-                        or_(
-                            Order.payment_status == "paid",
-                            Order.status == "completed",
-                        ),
+                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(
+                        Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                     ),
                     0,
                 ),
             )
+            .outerjoin(refunds, refunds.c.order_id == Order.id)
             .where(Order.user_id.in_(user_ids))
             .group_by(Order.user_id),
         )
@@ -358,20 +360,19 @@ class OrderRepository:
         session: AsyncSession,
         user_id: int,
     ) -> SimpleNamespace:
+        refunds = select(Payment.order_id, func.sum(Refund.amount).label("amount")).select_from(Refund).join(
+            Payment, Payment.id == Refund.payment_id,
+        ).where(Refund.status == "succeeded").group_by(Payment.order_id).subquery()
         result = await session.execute(
             select(
                 func.count(Order.id).filter(Order.status != "cancelled"),
                 func.coalesce(
-                    func.sum(Order.final_price).filter(
-                        Order.status != "cancelled",
-                        or_(
-                            Order.payment_status == "paid",
-                            Order.status == "completed",
-                        ),
+                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(
+                        Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                     ),
                     0,
                 ),
-            ).where(Order.user_id == user_id),
+            ).outerjoin(refunds, refunds.c.order_id == Order.id).where(Order.user_id == user_id),
         )
         orders_count, total_spent = result.one()
         return SimpleNamespace(

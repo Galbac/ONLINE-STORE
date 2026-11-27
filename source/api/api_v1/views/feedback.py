@@ -6,6 +6,7 @@ from fastapi.responses import Response
 from urllib.parse import quote
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -51,8 +52,8 @@ async def submit_feedback(
 @router.get("/admin/feedback/{feedback_id}/attachments/{attachment_id}", response_class=Response)
 @inject
 async def get_feedback_attachment(
-    feedback_id: int,
-    attachment_id: int,
+    feedback_id: DatabaseId,
+    attachment_id: DatabaseId,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
@@ -85,7 +86,7 @@ async def get_admin_feedbacks(
 @router.patch("/admin/feedback/{feedback_id}/status", response_model=FeedbackResponse, status_code=status.HTTP_200_OK)
 @inject
 async def update_feedback_status(
-    feedback_id: int,
+    feedback_id: DatabaseId,
     body: FeedbackStatusUpdateRequest,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
@@ -108,7 +109,7 @@ async def update_feedback_status(
 @router.post("/admin/feedback/{feedback_id}/reply", response_model=FeedbackResponse, status_code=status.HTTP_200_OK)
 @inject
 async def reply_to_feedback(
-    feedback_id: int,
+    feedback_id: DatabaseId,
     body: FeedbackReplyRequest,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,

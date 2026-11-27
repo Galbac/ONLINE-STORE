@@ -3,6 +3,7 @@ from math import ceil
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
+from source.schemas.pydantic.constraints import DatabaseId, PaginationPage
 
 
 class MessageResponse(BaseModel):
@@ -10,10 +11,10 @@ class MessageResponse(BaseModel):
 
 
 class AdminCategoryListQueryParams(BaseModel):
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
-    parent_id: int | None = Field(default=None, ge=1)
+    parent_id: DatabaseId | None = Field(default=None, ge=1)
     is_active: bool | None = None
     include_deleted: bool = False
 
@@ -34,8 +35,8 @@ class AdminCategoryCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     slug: str | None = Field(default=None, min_length=2, max_length=200)
     description: str | None = None
-    parent_id: int | None = Field(default=None, ge=1)
-    image_id: int | None = Field(default=None, ge=1)
+    parent_id: DatabaseId | None = Field(default=None, ge=1)
+    image_id: DatabaseId | None = Field(default=None, ge=1)
     sort_order: int = Field(default=0, ge=0)
     is_active: bool = True
     meta_title: str | None = Field(default=None, max_length=255)
@@ -80,8 +81,8 @@ class AdminCategoryUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     slug: str | None = Field(default=None, min_length=2, max_length=200)
     description: str | None = None
-    parent_id: int | None = Field(default=None, ge=1)
-    image_id: int | None = Field(default=None, ge=1)
+    parent_id: DatabaseId | None = Field(default=None, ge=1)
+    image_id: DatabaseId | None = Field(default=None, ge=1)
     sort_order: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
     meta_title: str | None = Field(default=None, max_length=255)
@@ -127,8 +128,8 @@ class AdminCategoryUpdateRequest(BaseModel):
 
 
 class AdminCategorySortItemRequest(BaseModel):
-    category_id: int = Field(gt=0)
-    parent_id: int | None = Field(default=None, gt=0)
+    category_id: DatabaseId = Field(gt=0)
+    parent_id: DatabaseId | None = Field(default=None, gt=0)
     sort_order: int = Field(ge=0)
 
 

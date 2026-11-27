@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import select_store_context
 from source.api.dependencies import get_current_user
 from source.common.commiter import Commiter
@@ -189,7 +190,7 @@ async def clear_cart(
 )
 @inject
 async def delete_cart_item(
-    cart_item_id: int,
+    cart_item_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -242,7 +243,7 @@ async def delete_cart_item(
 )
 @inject
 async def update_cart_item(
-    cart_item_id: int,
+    cart_item_id: DatabaseId,
     body: CartItemUpdateRequest = Body(),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,

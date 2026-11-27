@@ -928,6 +928,15 @@ async def test_admin_update_order_status_invalid_transition() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pending_payment", "new", "confirmed", "awaiting_confirmation"])
+async def test_admin_cannot_bypass_cancellation_side_effects_by_changing_status(status) -> None:
+    order = build_order(order_id=101, order_number="ORD-000101", status=status)
+    with pytest.raises(OrderStatusTransitionError):
+        await update_order_status(order=order, status="cancelled")
+    assert order.status == status
+
+
+@pytest.mark.asyncio
 async def test_admin_update_order_status_not_found() -> None:
     with pytest.raises(OrderNotFoundError):
         await update_order_status(order=None)

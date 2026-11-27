@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
 from source.db.models.order import Order
@@ -91,7 +92,7 @@ async def get_orders_for_assembly(
 @router.post("/orders/{order_id}/start-assembly", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def start_order_assembly(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:orders:pick")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -141,7 +142,7 @@ async def start_order_assembly(
 @router.post("/orders/{order_id}/complete-assembly", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def complete_order_assembly(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:orders:pick")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -219,7 +220,7 @@ async def get_courier_orders_queue(
 @router.post("/orders/{order_id}/take-delivery", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def take_order_delivery(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:orders:deliver")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -282,7 +283,7 @@ async def take_order_delivery(
 @router.post("/orders/{order_id}/mark-delivered", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def mark_order_delivered(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(require_permission("admin:orders:deliver")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,

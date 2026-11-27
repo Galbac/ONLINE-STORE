@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, ValidationError, computed_field, field_validator
+from source.schemas.pydantic.constraints import PaginationPage
 
 
 _EMAIL_ADDRESS_ADAPTER = TypeAdapter(EmailStr)
@@ -12,13 +13,13 @@ _EMAIL_ADDRESS_ADAPTER = TypeAdapter(EmailStr)
 class NotificationQueryParams(BaseModel):
     unread_only: bool = False
     type: str | None = Field(default=None, max_length=50)
-    page: int = Field(default=1, ge=1)
+    page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=20, ge=1, le=100)
 
     @field_validator("type", mode="before")
     @classmethod
     def normalize_type(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = value.strip()
         return normalized_value or None
@@ -87,15 +88,15 @@ class AdminNotificationSettingsUpdateRequest(BaseModel):
     @field_validator("email_sender_name", "telegram_admin_chat_id", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         return " ".join(value.strip().split())
 
     @field_validator("email_from", mode="before")
     @classmethod
     def validate_email_from(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
+        if not isinstance(value, str):
+            return value
         normalized_value = value.strip()
         if normalized_value.lower().endswith(".local"):
             if not re.fullmatch(r"[^@\s]+@(?:[A-Za-z0-9-]+\.)+local", normalized_value, re.IGNORECASE):
@@ -124,7 +125,7 @@ class TestEmailRequest(BaseModel):
     @field_validator("subject", "message", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
@@ -142,7 +143,7 @@ class AdminTestTelegramRequest(BaseModel):
     @field_validator("chat_id", "message", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         return " ".join(value.strip().split())
 
@@ -156,7 +157,7 @@ class TestTelegramRequest(BaseModel):
     @field_validator("chat_id", "message", mode="before")
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
-        if value is None:
+        if not isinstance(value, str):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None

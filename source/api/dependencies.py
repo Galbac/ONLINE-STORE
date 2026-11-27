@@ -7,6 +7,7 @@ from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.schemas.pydantic.constraints import DatabaseId
 from source.config.settings import settings
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
@@ -17,8 +18,8 @@ from source.db.models.pickup_point import PickupPoint
 
 @inject
 async def select_store_context(
-    store_id: int | None = Query(default=None, ge=1),
-    x_store_id: int | None = Header(default=None, ge=1),
+    store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
+    x_store_id: DatabaseId | None = Header(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
 ) -> None:
     selected_id = store_id if store_id is not None else x_store_id

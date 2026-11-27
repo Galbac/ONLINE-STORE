@@ -1,8 +1,11 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from datetime import date, datetime
 from decimal import Decimal
+from pydantic import ValidationError
+from source.utils.validation import format_pydantic_validation_error
 import hashlib
 from sqlalchemy import select, text
+from source.schemas.pydantic.constraints import DatabaseId
 from source.db.models.order import Order
 
 from fastapi import (
@@ -111,7 +114,7 @@ async def get_my_orders(
     delivery_type: str | None = Query(default=None, pattern="^(delivery|pickup)$"),
     date_from: date | None = None,
     date_to: date | None = None,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.orders_my.default_limit, ge=1, le=settings.orders_my.max_limit),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -136,6 +139,8 @@ async def get_my_orders(
             order_repository=order_repository,
             order_cache_service=order_cache_service,
         )
+    except ValidationError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=format_pydantic_validation_error(error)) from error
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error
 
@@ -143,7 +148,7 @@ async def get_my_orders(
 @router.get("/orders/{order_id}/status", response_model=OrderStatusResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_order_status(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -173,7 +178,7 @@ async def get_order_status(
 @router.get("/orders/{order_id}/tracking", response_model=OrderTrackingResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_order_tracking(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -197,7 +202,7 @@ async def get_order_tracking(
 @router.get("/orders/{order_id}/receipt", response_model=OrderReceiptResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_order_receipt(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -221,7 +226,7 @@ async def get_order_receipt(
 @router.post("/orders/{order_id}/repeat", response_model=RepeatOrderResponse, status_code=status.HTTP_200_OK)
 @inject
 async def repeat_order(
-    order_id: int,
+    order_id: DatabaseId,
     body: RepeatOrderRequest = Body(default_factory=RepeatOrderRequest),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -271,7 +276,7 @@ async def repeat_order(
 @router.get("/orders/{order_id}", response_model=OrderDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_order_detail(
-    order_id: int,
+    order_id: DatabaseId,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -311,7 +316,7 @@ async def get_order_detail(
 @router.post("/orders/{order_id}/cancel", response_model=OrderCancelResponse, status_code=status.HTTP_200_OK)
 @inject
 async def cancel_order(
-    order_id: int,
+    order_id: DatabaseId,
     body: OrderCancelRequest = Body(default_factory=OrderCancelRequest),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -337,11 +342,15 @@ async def cancel_order(
     notification_repository: FromDishka[NotificationRepository] = None,
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
     web_push_service: FromDishka[WebPushService] = None,
+    loyalty_service: FromDishka[LoyaltyService] = None,
+    loyalty_repository: FromDishka[LoyaltyRepository] = None,
 ) -> OrderCancelResponse:
     if order_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный order_id")
     try:
         return await order_service.cancel_order(
+            loyalty_service=loyalty_service,
+            loyalty_repository=loyalty_repository,
             session=session,
             commiter=commiter,
             redis_service=redis_service,

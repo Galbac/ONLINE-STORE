@@ -1,3 +1,4 @@
+from source.schemas.pydantic.constraints import DatabaseId
 from source.services.loyalty import LoyaltyService
 from source.repositories.loyalty import LoyaltyRepository
 from source.schemas.pydantic.admin_product import AdminProductStoreResponse, AdminProductStoreUpdateRequest
@@ -454,7 +455,7 @@ async def create_admin_delivery_zone(
 @inject
 async def update_admin_delivery_zone(
     request: Request,
-    zone_id: int = Path(...),
+    zone_id: int = Path(..., le=2**63 - 1),
     payload: AdminDeliveryZoneUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:update")),
@@ -526,7 +527,7 @@ async def update_admin_delivery_zone(
 @inject
 async def delete_admin_delivery_zone(
     request: Request,
-    zone_id: int = Path(...),
+    zone_id: int = Path(..., le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:delete")),
     session: FromDishka[AsyncSession] = None,
@@ -652,7 +653,7 @@ async def create_admin_delivery_pickup_point(
 @inject
 async def update_admin_delivery_pickup_point(
     request: Request,
-    point_id: int = Path(...),
+    point_id: int = Path(..., le=2**63 - 1),
     payload: AdminPickupPointUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:update")),
@@ -724,7 +725,7 @@ async def update_admin_delivery_pickup_point(
 @inject
 async def delete_admin_delivery_pickup_point(
     request: Request,
-    point_id: int = Path(...),
+    point_id: int = Path(..., le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(require_permission("admin:delivery:delete")),
     session: FromDishka[AsyncSession] = None,
@@ -788,7 +789,7 @@ async def delete_admin_delivery_pickup_point(
 )
 @inject
 async def get_admin_delivery_pickup_points(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=50, ge=1, le=100),
     q: str | None = Query(default=None, min_length=1, max_length=100),
     city: str | None = Query(default=None, min_length=1, max_length=100),
@@ -837,7 +838,7 @@ async def get_admin_delivery_pickup_points(
 @router.get("/delivery/zones", response_model=AdminDeliveryZoneListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_delivery_zones(
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=50, ge=1, le=100),
     q: str | None = Query(default=None, min_length=1, max_length=100),
     city: str | None = Query(default=None, min_length=1, max_length=100),
@@ -1131,7 +1132,7 @@ async def create_admin_promo_code(
 @router.get("/promo-codes/{promo_code_id}", response_model=AdminPromoCodeDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_promo_code_detail(
-    promo_code_id: int = Path(..., gt=0),
+    promo_code_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1174,7 +1175,7 @@ async def get_admin_promo_code_detail(
 async def update_admin_promo_code(
     request: Request,
     payload: AdminPromoCodeUpdateRequest = Body(...),
-    promo_code_id: int = Path(..., gt=0),
+    promo_code_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1254,7 +1255,7 @@ async def update_admin_promo_code(
 @inject
 async def delete_admin_promo_code(
     request: Request,
-    promo_code_id: int = Path(..., gt=0),
+    promo_code_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1428,7 +1429,7 @@ async def create_admin_discount(
 async def get_admin_discount_detail(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    discount_id: int = Path(ge=1),
+    discount_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_discount_service: FromDishka[AdminDiscountService] = None,
@@ -1467,7 +1468,7 @@ async def get_admin_discount_detail(
 async def update_admin_discount(
     request: Request,
     payload: AdminDiscountUpdateRequest = Body(...),
-    discount_id: int = Path(..., gt=0),
+    discount_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1546,7 +1547,7 @@ async def update_admin_discount(
 @inject
 async def activate_admin_discount(
     request: Request,
-    discount_id: int = Path(..., gt=0),
+    discount_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1609,7 +1610,7 @@ async def activate_admin_discount(
 @inject
 async def deactivate_admin_discount(
     request: Request,
-    discount_id: int = Path(..., gt=0),
+    discount_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1660,7 +1661,7 @@ async def deactivate_admin_discount(
 @inject
 async def delete_admin_discount(
     request: Request,
-    discount_id: int = Path(..., gt=0),
+    discount_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1814,7 +1815,7 @@ async def create_admin_staff(
 @router.get("/staff/{staff_id}", response_model=AdminStaffDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_staff_detail(
-    staff_id: int = Path(..., gt=0),
+    staff_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1855,7 +1856,7 @@ async def get_admin_staff_detail(
 async def update_admin_staff(
     request: Request,
     payload: AdminStaffUpdateRequest = Body(...),
-    staff_id: int = Path(..., gt=0),
+    staff_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -1931,7 +1932,7 @@ async def update_admin_staff(
 async def change_admin_staff_role(
     request: Request,
     payload: AdminStaffRoleUpdateRequest = Body(...),
-    staff_id: int = Path(..., gt=0),
+    staff_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2010,7 +2011,7 @@ async def change_admin_staff_role(
 @inject
 async def delete_admin_staff(
     request: Request,
-    staff_id: int = Path(..., gt=0),
+    staff_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2238,7 +2239,7 @@ async def sort_admin_categories(
 async def get_admin_category_detail(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    category_id: int = Path(ge=1),
+    category_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_category_service: FromDishka[AdminCategoryService] = None,
@@ -2283,7 +2284,7 @@ async def update_admin_category(
     payload: AdminCategoryUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    category_id: int = Path(ge=1),
+    category_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -2348,7 +2349,7 @@ async def update_admin_category(
 async def delete_admin_category(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    category_id: int = Path(ge=1),
+    category_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -2567,7 +2568,7 @@ async def get_admin_users(
 @router.get("/users/{user_id}", response_model=AdminUserDetailResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_user_detail(
-    user_id: int = Path(..., gt=0),
+    user_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2604,7 +2605,7 @@ async def get_admin_user_detail(
 @router.get("/users/{user_id}/orders", response_model=AdminUserOrdersResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_user_orders(
-    user_id: int = Path(..., gt=0),
+    user_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     page: str = Query(default="1"),
@@ -2657,7 +2658,7 @@ async def get_admin_user_orders(
 @inject
 async def update_admin_user(
     payload: AdminUserUpdateRequest = Body(...),
-    user_id: int = Path(..., gt=0),
+    user_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2722,7 +2723,7 @@ async def update_admin_user(
 @inject
 async def block_admin_user(
     payload: AdminUserBlockRequest = Body(...),
-    user_id: int = Path(..., gt=0),
+    user_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2785,7 +2786,7 @@ async def block_admin_user(
 @inject
 async def unblock_admin_user(
     payload: AdminUserUnblockRequest = Body(...),
-    user_id: int = Path(..., gt=0),
+    user_id: int = Path(..., gt=0, le=2**63 - 1),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
@@ -2845,7 +2846,7 @@ async def unblock_admin_user(
 async def get_admin_order_detail(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_order_service: FromDishka[AdminOrderService] = None,
@@ -2890,7 +2891,7 @@ async def get_admin_order_detail(
 async def get_admin_order_print(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     format: str = Query(default="html"),
     session: FromDishka[AsyncSession] = None,
     admin_order_print_service: FromDishka[AdminOrderPrintService] = None,
@@ -2935,7 +2936,7 @@ async def confirm_admin_order(
     payload: AdminOrderConfirmRequest = Body(default_factory=dict),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3011,7 +3012,7 @@ async def cancel_admin_order(
     payload: AdminOrderCancelRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3037,11 +3038,15 @@ async def cancel_admin_order(
     order_cache_service: FromDishka[OrderCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
     product_cache_service: FromDishka[ProductCacheService] = None,
+    loyalty_service: FromDishka[LoyaltyService] = None,
+    loyalty_repository: FromDishka[LoyaltyRepository] = None,
 ) -> AdminOrderActionResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
     try:
         return await admin_order_service.cancel_order(
+            loyalty_service=loyalty_service,
+            loyalty_repository=loyalty_repository,
             session=session,
             commiter=commiter,
             redis_service=redis_service,
@@ -3092,7 +3097,7 @@ async def sync_admin_order_1c(
     payload: AdminOrderSync1CRequest = Body(default_factory=dict),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3149,7 +3154,7 @@ async def update_admin_order_status(
     payload: AdminOrderStatusUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3218,7 +3223,7 @@ async def update_admin_order(
     payload: AdminOrderUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    order_id: int = Path(ge=1),
+    order_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3269,7 +3274,7 @@ async def update_admin_order(
 async def get_admin_product_detail(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_product_service: FromDishka[AdminProductService] = None,
@@ -3308,7 +3313,7 @@ async def get_admin_product_detail(
 async def add_admin_product_image(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     file: UploadFile | None = File(default=None),
     sort_order: int = Form(default=0),
     is_main: bool = Form(default=False),
@@ -3381,8 +3386,8 @@ async def add_admin_product_image(
 async def delete_admin_product_image(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
-    image_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
+    image_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3437,7 +3442,7 @@ async def sort_admin_product_images(
     payload: ProductImagesSortRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3495,7 +3500,7 @@ async def update_admin_product_stock(
     payload: ProductStockUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3605,7 +3610,7 @@ async def create_admin_product(
 async def delete_admin_product(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3653,7 +3658,7 @@ async def update_admin_product_availability(
     payload: ProductAvailabilityUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3700,7 +3705,7 @@ async def update_admin_product(
     payload: AdminProductUpdateRequest = Body(...),
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
@@ -3795,8 +3800,8 @@ async def get_admin_dashboard_low_stock(
     token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    category_id: int | None = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_dashboard_service: FromDishka[AdminDashboardService] = None,
@@ -3913,7 +3918,7 @@ async def get_admin_dashboard_analytics(
 @router.get("/products/{product_id}/stores", response_model=list[AdminProductStoreResponse])
 @inject
 async def get_admin_product_stores(
-    product_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     admin_product_service: FromDishka[AdminProductService] = None,
@@ -3934,8 +3939,8 @@ async def get_admin_product_stores(
 @router.patch("/products/{product_id}/stores/{store_id}", response_model=AdminProductStoreResponse)
 @inject
 async def update_admin_product_store(
-    product_id: int = Path(ge=1),
-    store_id: int = Path(ge=1),
+    product_id: int = Path(ge=1, le=2**63 - 1),
+    store_id: int = Path(ge=1, le=2**63 - 1),
     data: AdminProductStoreUpdateRequest = Body(),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
