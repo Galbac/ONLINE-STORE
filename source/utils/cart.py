@@ -1,16 +1,18 @@
 from decimal import Decimal
 
 
-def validate_product_quantity(*, quantity: Decimal, available_quantity: Decimal, quantity_step: Decimal) -> Decimal:
-    if available_quantity <= 0:
+def validate_product_quantity(*, quantity: Decimal, available_quantity: Decimal, quantity_step: Decimal, min_quantity: Decimal = Decimal("0")) -> Decimal:
+    quantity_to_add = min(quantity, available_quantity)
+    if quantity_to_add <= 0 or quantity_to_add < min_quantity:
         return Decimal("0")
 
-    quantity_to_add = min(quantity, available_quantity)
     if quantity_step <= 0:
         return quantity_to_add
 
-    steps = quantity_to_add // quantity_step
-    return steps * quantity_step
+    from_zero = (quantity_to_add // quantity_step) * quantity_step
+    from_minimum = min_quantity + ((quantity_to_add - min_quantity) // quantity_step) * quantity_step
+    result = max(from_zero, from_minimum)
+    return result if result >= min_quantity else Decimal("0")
 
 
 def is_quantity_valid_for_step(*, quantity: Decimal, quantity_step: Decimal, min_quantity: Decimal | None = None) -> bool:

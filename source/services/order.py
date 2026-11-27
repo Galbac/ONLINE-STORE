@@ -159,12 +159,14 @@ class OrderService:
                 )
                 continue
 
-            available_quantity = product.stock_quantity - current_cart_quantities.get(product.id, Decimal("0"))
-            quantity_to_add = validate_product_quantity(
-                quantity=order_item.quantity,
-                available_quantity=available_quantity,
+            current_quantity = current_cart_quantities.get(product.id, Decimal("0"))
+            target_quantity = validate_product_quantity(
+                quantity=current_quantity + order_item.quantity,
+                available_quantity=product.stock_quantity,
                 quantity_step=product.quantity_step,
+                min_quantity=product.min_quantity,
             )
+            quantity_to_add = max(Decimal("0"), target_quantity - current_quantity)
             if product.product_type == "piece":
                 quantity_to_add = quantity_to_add.to_integral_value()
             if quantity_to_add <= 0:

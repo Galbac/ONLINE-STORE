@@ -177,6 +177,7 @@ async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
         is_deleted=False,
         is_available=True,
         quantity_step=Decimal("1"),
+        min_quantity=Decimal("1"),
         product_type="piece",
     )
     product_repo = AsyncMock()
@@ -264,6 +265,7 @@ async def test_repeat_order_with_unavailable_product_warning(base_user, base_ord
         is_deleted=False,
         is_available=False,
         quantity_step=Decimal("1"),
+        min_quantity=Decimal("1"),
         product_type="piece",
     )
     # Товар 2 доступен
@@ -276,6 +278,7 @@ async def test_repeat_order_with_unavailable_product_warning(base_user, base_ord
         is_deleted=False,
         is_available=True,
         quantity_step=Decimal("1"),
+        min_quantity=Decimal("1"),
         product_type="piece",
     )
     product_repo = AsyncMock()
@@ -353,6 +356,7 @@ async def test_repeat_order_all_unavailable_raises_error(base_user, base_order):
         is_deleted=False,
         is_available=True,
         quantity_step=Decimal("1"),
+        min_quantity=Decimal("1"),
         product_type="piece",
     )
     product_repo = AsyncMock()

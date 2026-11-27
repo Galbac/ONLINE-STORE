@@ -230,6 +230,7 @@ async def repeat_order(
     body: RepeatOrderRequest = Body(default_factory=RepeatOrderRequest),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
+    commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
     order_service: FromDishka[OrderService] = None,
     order_repository: FromDishka[OrderRepository] = None,
@@ -245,7 +246,7 @@ async def repeat_order(
     if order_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный order_id")
     try:
-        return await order_service.repeat_order(
+        response = await order_service.repeat_order(
             session=session,
             redis_service=redis_service,
             user=current_user,
@@ -261,15 +262,22 @@ async def repeat_order(
             cart_cache_service=cart_cache_service,
             cart_calculator_service=cart_calculator_service,
         )
+        await commiter.commit()
+        return response
     except InactiveUserError as error:
+        await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error
     except OrderNotFoundError as error:
+        await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
     except OrderAccessDeniedError as error:
+        await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
     except OrderItemsNotFoundError as error:
+        await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="В заказе нет товаров") from error
     except RepeatOrderUnavailableError as error:
+        await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Все товары из заказа недоступны для повторения") from error
 
 
