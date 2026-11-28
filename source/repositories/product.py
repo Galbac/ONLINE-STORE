@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
 from source.db.models.category import Category
-from source.db.models.discount import Discount
+from source.db.models.discount import Discount, DiscountCategory, DiscountProduct
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.product import Product
@@ -822,6 +822,14 @@ class ProductRepository:
                     Discount.type == "cart",
                     Discount.applicable_product_id == Product.id,
                     Discount.applicable_category_id == Product.category_id,
+                    exists().where(
+                        DiscountProduct.discount_id == Discount.id,
+                        DiscountProduct.product_id == Product.id,
+                    ).correlate(Discount, Product),
+                    exists().where(
+                        DiscountCategory.discount_id == Discount.id,
+                        DiscountCategory.category_id == Product.category_id,
+                    ).correlate(Discount, Product),
                 ),
             )
             .exists()

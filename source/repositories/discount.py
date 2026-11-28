@@ -242,6 +242,14 @@ class DiscountRepository:
                     Discount.type == "cart",
                     Product.id == Discount.applicable_product_id,
                     Product.category_id == Discount.applicable_category_id,
+                    exists().where(
+                        DiscountProduct.discount_id == Discount.id,
+                        DiscountProduct.product_id == Product.id,
+                    ).correlate(Discount, Product),
+                    exists().where(
+                        DiscountCategory.discount_id == Discount.id,
+                        DiscountCategory.category_id == Product.category_id,
+                    ).correlate(Discount, Product),
                 ),
             )
             statement = statement.where(active_product_exists)
