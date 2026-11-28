@@ -1,3 +1,7 @@
+import io
+
+from PIL import Image
+
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,8 +24,14 @@ from source.services.admin_upload import AdminUploadService
 from source.services.storage import StorageService
 from source.services.upload_cache import UploadCacheService
 
-PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-WEBP_BYTES = b"RIFF\x00\x00\x00\x00WEBPVP8 "
+def image_bytes(format):
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 3), "green").save(buffer, format=format)
+    return buffer.getvalue()
+
+
+PNG_BYTES = image_bytes("PNG")
+WEBP_BYTES = image_bytes("WEBP")
 
 
 class FakeUploadFile:

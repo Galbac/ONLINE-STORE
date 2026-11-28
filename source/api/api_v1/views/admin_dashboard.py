@@ -80,7 +80,7 @@ from source.errors.promo_code import (
     PromoCodeUsageLimitExceededError,
 )
 from source.errors.settings import EmptyAdminSettingsUpdateError
-from source.errors.upload import UploadFileMissingError, UploadFileTooLargeError, UploadNotFoundError, UploadStorageError, UploadUnsupportedFormatError
+from source.errors.upload import UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadNotFoundError, UploadStorageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError
 from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.repositories.address import AddressRepository
 from source.repositories.category import CategoryRepository
@@ -3371,6 +3371,12 @@ async def add_admin_product_image(
     except UploadUnsupportedFormatError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неподдерживаемый формат файла") from error
+    except UploadUnsupportedExtensionError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неподдерживаемое расширение файла") from error
+    except UploadInvalidImageError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл повреждён или не является изображением") from error
     except UploadFileTooLargeError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл слишком большой") from error

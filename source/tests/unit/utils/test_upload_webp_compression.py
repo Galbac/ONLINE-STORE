@@ -1,7 +1,33 @@
 import io
+import pytest
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 
+from source.errors.upload import UploadInvalidImageError
 from source.utils.upload import convert_image_to_webp
+
+
+@pytest.mark.parametrize("content,mime", [
+    (b"\x89PNG\r\n\x1a\ncorrupt", "image/png"),
+    (b"\xff\xd8\xffcorrupt", "image/jpeg"),
+    (b"RIFF\x00\x00\x00\x00WEBPcorrupt", "image/webp"),
+])
+def test_corrupt_raster_is_rejected_instead_of_stored_as_webp(content, mime):
+    with pytest.raises(UploadInvalidImageError):
+        convert_image_to_webp(content, original_content_type=mime)
+
+
+def test_png_with_svg_text_metadata_remains_a_valid_raster_image():
+    metadata = PngInfo()
+    metadata.add_text("description", "Example <svg> in metadata")
+    source = io.BytesIO()
+    Image.new("RGB", (4, 3), "green").save(source, format="PNG", pnginfo=metadata)
+    content, mime, extension = convert_image_to_webp(source.getvalue(), original_content_type="image/png")
+    assert (mime, extension) == ("image/webp", ".webp")
+    with Image.open(io.BytesIO(content)) as image:
+        image.load()
+        assert image.format == "WEBP"
+        assert image.size == (4, 3)
 
 
 def test_convert_jpeg_to_webp_compresses_and_returns_webp():

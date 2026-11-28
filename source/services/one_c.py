@@ -16,6 +16,7 @@ from source.repositories.pickup_point import PickupPointRepository
 
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OneCIntegrationDisabledError, OneCSyncAlreadyRunningError, OneCSyncError
+from source.errors.upload import UploadInvalidImageError
 from source.schemas.pydantic.one_c import (
     AdminOneCLogItemResponse,
     AdminOneCLogsQueryParams,
@@ -1277,10 +1278,10 @@ class ProductImageSyncService:
             )
             has_main_image = any(image.is_main for image in product_images)
             should_be_main = item.is_main or not has_main_image
-            if should_be_main:
-                await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
 
             if existing_image is not None:
+                if should_be_main:
+                    await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
                 await product_image_repository.update(
                     session=session,
                     image=existing_image,
@@ -1309,6 +1310,8 @@ class ProductImageSyncService:
                 )
                 continue
 
+            if should_be_main:
+                await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
             await product_image_repository.create(
                 session=session,
                 product_id=product.id,
@@ -1400,7 +1403,10 @@ class ProductImageSyncService:
         if extension not in settings.media.allowed_image_extension_set:
             raise ValueError("Расширение изображения не поддерживается")
 
-        webp_content, mime_type, extension = convert_image_to_webp(content)
+        try:
+            webp_content, mime_type, extension = convert_image_to_webp(content, original_content_type=mime_type)
+        except UploadInvalidImageError as error:
+            raise ValueError("Некорректное изображение") from error
         stored_filename = generate_safe_filename(extension=extension, entity_type="product")
         saved_url, storage_type = await storage_service.save_file(stored_filename=stored_filename, content=webp_content)
         upload = await upload_repository.create(

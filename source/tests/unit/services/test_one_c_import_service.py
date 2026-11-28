@@ -1,6 +1,8 @@
 from decimal import Decimal
 from datetime import date, datetime, time
 import base64
+import io
+from PIL import Image
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -520,7 +522,9 @@ def build_product_image(
 
 
 def build_png_content() -> bytes:
-    return b"\x89PNG\r\n\x1a\n" + b"0" * 16
+    buffer = io.BytesIO()
+    Image.new("RGB", (4, 3), "green").save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def build_request(*items) -> OneCCategoryImportRequest:
@@ -1459,6 +1463,30 @@ async def test_one_c_import_images_unknown_product_returns_error() -> None:
     assert response.skipped == 1
     assert response.errors[0].product_external_1c_id == "prod-404"
     assert response.errors[0].message == "Товар не найден"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content_base64", ["bad-base64", base64.b64encode(b"\x89PNG\r\n\x1a\ncorrupt").decode()])
+async def test_failed_image_import_preserves_the_existing_main_image(monkeypatch, content_base64):
+    monkeypatch.setattr(settings.one_c, "download_images", False)
+    previous = build_product_image(image_id=1, product_id=1, image_external_1c_id="old", is_main=True)
+    images = FakeProductImageRepository([previous])
+    uploads = FakeUploadRepository()
+    storage = FakeStorageService()
+    response = await import_images(
+        product_image_repository=images, upload_repository=uploads, storage_service=storage,
+        data=build_image_request(build_image_item(
+            image_external_1c_id="invalid-new-image", image_url=None, filename="apple.png",
+            content_base64=content_base64, is_main=True,
+        )),
+    )
+    assert response.created == response.updated == 0
+    assert response.skipped == 1
+    assert len(response.errors) == 1
+    assert previous.is_main is True
+    assert images.images == [previous]
+    assert not uploads.items
+    assert not storage.saved
 
 
 @pytest.mark.asyncio

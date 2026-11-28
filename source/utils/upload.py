@@ -108,7 +108,7 @@ def convert_image_to_webp(
     Возвращает (optimized_bytes, mime_type, extension).
     """
     # 1. Критический формат: Векторные SVG нельзя переводить в растровый WebP
-    if original_content_type == "image/svg+xml" or b"<svg" in content[:500].lower():
+    if original_content_type == "image/svg+xml":
         return content, "image/svg+xml", ".svg"
 
     # 2. Растровые изображения (JPEG, PNG, WEBP): сжатие, ресайз и сохранение в WebP
@@ -138,6 +138,5 @@ def convert_image_to_webp(
         output = io.BytesIO()
         image.save(output, format="WEBP", quality=quality, method=6)
         return output.getvalue(), "image/webp", ".webp"
-    except Exception:
-        # Fallback для mock-байтов в тестах
-        return content, "image/webp", ".webp"
+    except Exception as error:
+        raise UploadInvalidImageError from error
