@@ -86,6 +86,7 @@ from source.schemas.pydantic.order import (
 from source.schemas.pydantic.order_tracking import OrderTrackingResponse
 from source.schemas.pydantic.receipt import OrderReceiptResponse
 from source.services.order_tracking import OrderTrackingService
+from source.services.admin_auth import PermissionService
 from source.services.cart import CartCalculatorService, CartService
 from source.services.cart_cache import CartCacheService
 from source.services.delivery import DeliveryService, DeliveryTimeSlotService, DeliveryZoneService
@@ -217,7 +218,10 @@ async def get_order_receipt(
     order = await order_repository.get_by_id(session=session, order_id=order_id)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
-    if order.user_id != current_user.id and current_user.role == "customer":
+    if (
+        order.user_id != current_user.id
+        and "admin:orders:read" not in PermissionService().get_user_permissions(role=current_user.role)
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
 
     return OrderReceiptResponse(

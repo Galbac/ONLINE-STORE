@@ -4,6 +4,7 @@ from source.db.models.order import Order
 from source.db.models.user import User
 from source.repositories.order import OrderRepository
 from source.repositories.order_status_history import OrderStatusHistoryRepository
+from source.services.admin_auth import PermissionService
 from source.schemas.pydantic.order_tracking import OrderTrackingResponse, OrderTrackingStep
 
 
@@ -21,8 +22,10 @@ class OrderTrackingService:
         if order is None:
             return None
 
-        # Check ownership unless staff
-        if order.user_id != user.id and user.role == "customer":
+        if (
+            order.user_id != user.id
+            and "admin:orders:read" not in PermissionService().get_user_permissions(role=user.role)
+        ):
             return None
 
         history = await order_status_history_repository.get_by_order_id(session=session, order_id=order_id)
