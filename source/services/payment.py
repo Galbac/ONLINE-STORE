@@ -670,6 +670,7 @@ class PaymentService:
         payment_id: int,
         payment_repository,
         order_repository,
+        order_status_history_repository,
         payment_provider_service: PaymentProviderService,
         payment_cache_service,
         order_cache_service,
@@ -707,6 +708,8 @@ class PaymentService:
                 provider_payment_id=payment.provider_payment_id,
                 session=session,
             )
+            await session.refresh(order, with_for_update=True)
+            await session.refresh(payment, with_for_update=True)
             if provider_status.status != payment.status and payment.status != "paid":
                 try:
                     payment = await payment_repository.update_status(
@@ -720,6 +723,18 @@ class PaymentService:
                         order=order,
                         payment_status=provider_status.status,
                     )
+                    if provider_status.status == "paid" and order.status == "pending_payment":
+                        await order_repository.update_status(
+                            session=session, order=order, status="new"
+                        )
+                        await order_status_history_repository.create(
+                            session=session,
+                            order_id=order.id,
+                            old_status="pending_payment",
+                            status="new",
+                            comment="Оплата подтверждена платёжным провайдером",
+                            changed_by=None,
+                        )
                     await commiter.commit()
                 except Exception:
                     await commiter.rollback()
@@ -751,6 +766,7 @@ class PaymentService:
         amount: Decimal | None,
         payment_repository,
         order_repository,
+        order_status_history_repository,
         payment_provider_service: PaymentProviderService,
         payment_cache_service,
         order_cache_service,
@@ -811,6 +827,14 @@ class PaymentService:
                         session=session,
                         order=order,
                         status="new",
+                    )
+                    await order_status_history_repository.create(
+                        session=session,
+                        order_id=order.id,
+                        old_status="pending_payment",
+                        status="new",
+                        comment="Оплата подтверждена платёжным провайдером",
+                        changed_by=user.id,
                     )
             await commiter.commit()
         except (

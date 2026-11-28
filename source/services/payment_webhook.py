@@ -24,6 +24,7 @@ class PaymentWebhookService:
         payment_repository,
         payment_webhook_log_repository,
         order_repository,
+        order_status_history_repository,
         payment_cache_service,
         order_cache_service,
         profile_cache_service,
@@ -216,6 +217,14 @@ class PaymentWebhookService:
                 if order.status == "pending_payment":
                     await order_repository.update_status(
                         session=session, order=order, status="new"
+                    )
+                    await order_status_history_repository.create(
+                        session=session,
+                        order_id=order.id,
+                        old_status="pending_payment",
+                        status="new",
+                        comment="Оплата подтверждена платёжным провайдером",
+                        changed_by=None,
                     )
                 await one_c_integration_service.mark_order_pending_sync(order=order)
             elif event.event_type == "payment.canceled":

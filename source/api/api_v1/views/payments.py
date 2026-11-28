@@ -33,6 +33,7 @@ from source.errors.auth import (
     RefundAmountExceedsAvailableError,
 )
 from source.repositories.order import OrderRepository
+from source.repositories.order_status_history import OrderStatusHistoryRepository
 from source.repositories.payment import PaymentRepository
 from source.repositories.notification import NotificationRepository
 from source.repositories.push_subscription import PushSubscriptionRepository
@@ -124,6 +125,7 @@ async def get_payment_detail(
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
     payment_repository: FromDishka[PaymentRepository] = None,
     payment_service: FromDishka[PaymentService] = None,
     payment_provider_service: FromDishka[PaymentProviderService] = None,
@@ -141,6 +143,7 @@ async def get_payment_detail(
             payment_id=payment_id,
             payment_repository=payment_repository,
             order_repository=order_repository,
+            order_status_history_repository=order_status_history_repository,
             payment_provider_service=payment_provider_service,
             payment_cache_service=payment_cache_service,
             order_cache_service=order_cache_service,
@@ -163,6 +166,7 @@ async def confirm_payment(
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
     payment_repository: FromDishka[PaymentRepository] = None,
     payment_service: FromDishka[PaymentService] = None,
     payment_provider_service: FromDishka[PaymentProviderService] = None,
@@ -181,6 +185,7 @@ async def confirm_payment(
             amount=body.amount,
             payment_repository=payment_repository,
             order_repository=order_repository,
+            order_status_history_repository=order_status_history_repository,
             payment_provider_service=payment_provider_service,
             payment_cache_service=payment_cache_service,
             order_cache_service=order_cache_service,
@@ -323,6 +328,7 @@ async def process_payment_webhook(
     payment_repository: FromDishka[PaymentRepository] = None,
     payment_webhook_log_repository: FromDishka[PaymentWebhookLogRepository] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
     payment_cache_service: FromDishka[PaymentCacheService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
@@ -363,6 +369,7 @@ async def process_payment_webhook(
             payment_repository=payment_repository,
             payment_webhook_log_repository=payment_webhook_log_repository,
             order_repository=order_repository,
+            order_status_history_repository=order_status_history_repository,
             payment_cache_service=payment_cache_service,
             order_cache_service=order_cache_service,
             profile_cache_service=profile_cache_service,

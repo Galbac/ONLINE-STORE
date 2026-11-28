@@ -88,6 +88,7 @@ async def test_robokassa_verified_payment_and_legacy_links(monkeypatch, legacy):
     order.order_number = "ORD-TEST"
     repo = FakePaymentRepository(payment=payment)
     await PaymentWebhookService().process_webhook(
+        order_status_history_repository=AsyncMock(),
         raw_body=robo_body(), signature=None, session=AsyncMock(), commiter=AsyncMock(), redis_service=None,
         payment_provider_service=PaymentProviderService(), payment_repository=repo,
         payment_webhook_log_repository=FakePaymentWebhookLogRepository(), order_repository=FakeOrderRepository(order),
@@ -133,6 +134,7 @@ async def test_bad_signature_cannot_mark_payment_paid(monkeypatch):
     repo = AsyncMock()
     with pytest.raises(InvalidPaymentWebhookSignatureError):
         await PaymentWebhookService().process_webhook(
+            order_status_history_repository=AsyncMock(),
             raw_body=robo_body(), signature=None, session=AsyncMock(), commiter=AsyncMock(), redis_service=None,
             payment_provider_service=PaymentProviderService(), payment_repository=repo,
             payment_webhook_log_repository=AsyncMock(), order_repository=AsyncMock(),

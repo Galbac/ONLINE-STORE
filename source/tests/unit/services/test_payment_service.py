@@ -22,6 +22,7 @@ from source.errors.auth import (
     PaymentNotPaidError,
     RefundAmountExceedsAvailableError,
 )
+from source.config.settings import settings
 from source.api.dependencies import require_admin_or_manager
 from source.db.models.choises.enum import UserRole
 from source.services.order import OrderService
@@ -260,13 +261,14 @@ def build_order(
     user_id: int = 1,
     payment_method: str = "online",
     payment_status: str = "unpaid",
+    status: str = "pending_payment",
 ):
     return SimpleNamespace(
         id=101,
         user_id=user_id,
         order_number="ORD-000101",
         final_price=Decimal("2650.00"),
-        status="pending_payment",
+        status=status,
         payment_method=payment_method,
         payment_status=payment_status,
         customer_email="ivan@example.com",
@@ -322,7 +324,7 @@ async def execute_create_payment(*, order=None, active_payment=None, provider_fa
     )
 
 
-async def execute_get_payment_detail(*, order=None, payment="default", provider_status="pending"):
+async def execute_get_payment_detail(*, order=None, payment="default", provider_status="pending", history_repository=None, commiter=None):
     order = build_order() if order is None else order
     payment = build_payment() if payment == "default" else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -330,9 +332,11 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
     provider_service = FakeProviderService(status=provider_status)
     payment_cache_service = FakePaymentCacheService()
     order_cache_service = FakeOrderCacheService()
-    commiter = FakeCommiter()
+    commiter = FakeCommiter() if commiter is None else commiter
+    history_repository = AsyncMock() if history_repository is None else history_repository
     response = await PaymentService().get_payment_detail(
-        session=None,
+        session=AsyncMock(),
+        order_status_history_repository=history_repository,
         commiter=commiter,
         redis_service=None,
         user=SimpleNamespace(id=1, is_active=True, is_deleted=False),
@@ -344,6 +348,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
         order_cache_service=order_cache_service,
     )
     return SimpleNamespace(
+        history_repository=history_repository,
         response=response,
         payment_repository=payment_repository,
         order_repository=order_repository,
@@ -354,7 +359,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
     )
 
 
-async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None):
+async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None, history_repository=None, commiter=None):
     order = build_order() if order is None else order
     payment = build_payment(status="waiting_for_capture") if payment is None else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -362,8 +367,10 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     provider_service = FakeProviderService(status=provider_status, confirm_supported=confirm_supported)
     payment_cache_service = FakePaymentCacheService()
     order_cache_service = FakeOrderCacheService()
-    commiter = FakeCommiter()
+    commiter = FakeCommiter() if commiter is None else commiter
+    history_repository = AsyncMock() if history_repository is None else history_repository
     response = await PaymentService().confirm_payment(
+        order_status_history_repository=history_repository,
         session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
@@ -377,6 +384,7 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
         order_cache_service=order_cache_service,
     )
     return SimpleNamespace(
+        history_repository=history_repository,
         response=response,
         payment_repository=payment_repository,
         order_repository=order_repository,
@@ -493,7 +501,7 @@ def build_webhook_body(*, event="payment.succeeded", event_id="evt-1", provider_
     ).encode("utf-8")
 
 
-async def execute_webhook(*, body=None, payment="default", order=None, log_repository=None):
+async def execute_webhook(*, body=None, payment="default", order=None, log_repository=None, history_repository=None, commiter=None):
     body = build_webhook_body() if body is None else body
     payment = build_payment() if payment == "default" else payment
     order = build_order() if order is None else order
@@ -506,11 +514,13 @@ async def execute_webhook(*, body=None, payment="default", order=None, log_repos
     product_cache_service = FakeProductCacheService()
     notification_service = FakeNotificationService()
     one_c_service = FakeOneCIntegrationService()
-    commiter = FakeCommiter()
+    commiter = FakeCommiter() if commiter is None else commiter
+    history_repository = AsyncMock() if history_repository is None else history_repository
     signature = hmac.new(b"secret", body, hashlib.sha256).hexdigest()
     provider = PaymentProviderService()
     provider.request_yookassa = AsyncMock(return_value=json.loads(body)["object"])
     response = await PaymentWebhookService().process_webhook(
+        order_status_history_repository=history_repository,
         raw_body=body,
         signature=signature,
         session=AsyncMock(),
@@ -530,6 +540,7 @@ async def execute_webhook(*, body=None, payment="default", order=None, log_repos
         one_c_integration_service=one_c_service,
     )
     return SimpleNamespace(
+        history_repository=history_repository,
         response=response,
         payment_repository=payment_repository,
         order_repository=order_repository,
@@ -643,6 +654,7 @@ async def test_get_payment_detail_updates_status_from_provider(monkeypatch):
     assert result.payment_repository.updated_status == "paid"
     assert result.order_repository.updated_payment_status == "paid"
     assert result.order_cache_service.invalidated == [(1, 101)]
+    assert result.order_repository.updated_status == "new"
     assert result.commiter.committed is True
 
 
@@ -738,6 +750,7 @@ async def test_webhook_rejects_invalid_signature(monkeypatch):
 
     with pytest.raises(InvalidPaymentWebhookSignatureError):
         await PaymentWebhookService().process_webhook(
+            order_status_history_repository=AsyncMock(),
             raw_body=b"OutSum=2650.00&InvId=500&SignatureValue=bad&Shp_order_number=ORD-000101&Shp_payment_id=500",
             signature="bad",
             session=None,
@@ -904,3 +917,77 @@ async def test_refund_payment_saves_refund():
     result = await execute_refund_payment(amount=Decimal("100.00"))
 
     assert result.refund_repository.created.payment_id == 500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pending_payment", "new", "processing", "cancelled"])
+async def test_successful_payment_history_only_records_actual_order_transition(monkeypatch, status):
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    for execute, actor in [(execute_confirm_payment, 1), (execute_webhook, None), (execute_get_payment_detail, None)]:
+        kwargs = {"provider_status": "paid"} if execute is execute_get_payment_detail else {}
+        result = await execute(order=build_order(status=status), **kwargs)
+        if status == "pending_payment":
+            result.history_repository.create.assert_awaited_once()
+            entry = result.history_repository.create.await_args.kwargs
+            assert entry["order_id"] == result.order_repository.order.id
+            assert entry["old_status"] == "pending_payment"
+            assert entry["status"] == "new"
+            assert entry["changed_by"] == actor
+            assert entry["comment"] == "Оплата подтверждена платёжным провайдером"
+        else:
+            result.history_repository.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_successful_webhook_does_not_duplicate_order_history():
+    payment = build_payment()
+    order = build_order()
+    logs = FakePaymentWebhookLogRepository()
+    first = await execute_webhook(payment=payment, order=order, log_repository=logs)
+    repeated = await execute_webhook(payment=payment, order=order, log_repository=logs)
+    first.history_repository.create.assert_awaited_once()
+    repeated.history_repository.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("execute", [execute_confirm_payment, execute_webhook, execute_get_payment_detail])
+async def test_payment_transition_rolls_back_if_history_cannot_be_saved(monkeypatch, execute):
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    history = AsyncMock()
+    history.create.side_effect = RuntimeError("History storage unavailable")
+    commiter = FakeCommiter()
+    with pytest.raises(RuntimeError, match="History storage unavailable"):
+        kwargs = {"provider_status": "paid"} if execute is execute_get_payment_detail else {}
+        await execute(history_repository=history, commiter=commiter, **kwargs)
+    assert commiter.rolled_back
+    assert not commiter.committed
+
+
+@pytest.mark.asyncio
+async def test_status_poll_before_webhook_keeps_one_order_transition(monkeypatch):
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    payment = build_payment()
+    order = build_order()
+    polled = await execute_get_payment_detail(payment=payment, order=order, provider_status="paid")
+    callback = await execute_webhook(payment=payment, order=order)
+    assert order.status == "new"
+    polled.history_repository.create.assert_awaited_once()
+    callback.history_repository.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_poll_rechecks_locked_payment_to_preserve_concurrent_success(monkeypatch):
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    payment = build_payment()
+    order = build_order(status="new", payment_status="paid")
+    async def concurrent_success(self, **kwargs):
+        payment.status = "paid"
+        return ProviderPaymentStatus(status="cancelled")
+    monkeypatch.setattr(FakeProviderService, "get_payment_status", concurrent_success)
+    result = await execute_get_payment_detail(payment=payment, order=order)
+    assert result.response.status == "paid"
+    assert order.payment_status == "paid"
+    result.history_repository.create.assert_not_awaited()
+    assert result.payment_repository.updated_status is None

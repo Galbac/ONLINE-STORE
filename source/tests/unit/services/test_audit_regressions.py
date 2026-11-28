@@ -103,6 +103,7 @@ async def test_yookassa_callback_uses_provider_object_not_client_payload(monkeyp
     forged = json.loads(build_webhook_body())
     forged["object"]["amount"]["value"] = "1.00"
     await PaymentWebhookService().process_webhook(
+        order_status_history_repository=AsyncMock(),
         raw_body=json.dumps(forged).encode(),
         signature=None,
         session=AsyncMock(),
