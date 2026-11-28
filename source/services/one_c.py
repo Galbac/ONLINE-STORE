@@ -580,9 +580,10 @@ class CategorySyncService:
                 continue
             seen_external_ids.add(item.external_1c_id)
 
+            parent = categories_by_external_id.get(item.parent_external_1c_id)
             if item.parent_external_1c_id and (
-                item.parent_external_1c_id not in categories_by_external_id
-                and item.parent_external_1c_id not in payload_external_ids
+                (parent is not None and parent.is_deleted)
+                or (parent is None and item.parent_external_1c_id not in payload_external_ids)
             ):
                 skipped += 1
                 errors.append(
@@ -756,6 +757,8 @@ class ProductSyncService:
             for item in data.items
             if item.category_external_1c_id is not None
         }
+        if category_external_ids:
+            await category_repository.lock_tree(session=session)
         existing_products = await product_repository.get_by_external_1c_ids(
             session=session,
             external_1c_ids=product_external_ids,
@@ -804,7 +807,7 @@ class ProductSyncService:
             category_id = None
             if item.category_external_1c_id is not None:
                 category = categories_by_external_id.get(item.category_external_1c_id)
-                if category is None:
+                if category is None or category.is_deleted:
                     skipped += 1
                     errors.append(
                         OneCImportItemErrorResponse(

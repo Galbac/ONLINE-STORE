@@ -343,6 +343,7 @@ def build_category(
     parent_id: int | None = None,
     sort_order: int = 0,
     is_active: bool = True,
+    is_deleted: bool = False,
     sync_status: str | None = "synced",
     last_sync_at=None,
 ):
@@ -354,6 +355,7 @@ def build_category(
         parent_id=parent_id,
         sort_order=sort_order,
         is_active=is_active,
+        is_deleted=is_deleted,
         sync_status=sync_status,
         last_sync_at=last_sync_at,
     )
@@ -922,6 +924,32 @@ async def test_one_c_import_categories_unknown_parent_partial_error() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("existing_child", [False, True])
+@pytest.mark.parametrize("include_parent_in_batch", [False, True])
+async def test_one_c_import_categories_rejects_a_deleted_parent(existing_child, include_parent_in_batch) -> None:
+    parent = build_category(is_deleted=True)
+    child = build_category(category_id=2, external_1c_id="cat-002", name="Исходный раздел", slug="original")
+    repository = FakeCategoryRepository([parent, child] if existing_child else [parent])
+    items = [OneCCategoryImportItem(external_1c_id="cat-002", name="Новый раздел", parent_external_1c_id="cat-001")]
+    if include_parent_in_batch:
+        items.append(OneCCategoryImportItem(external_1c_id="cat-001", name=parent.name, slug=parent.slug))
+
+    response = await import_categories(repository=repository, data=build_request(*items))
+
+    assert response.created == 0
+    assert response.skipped == 1
+    assert len(response.errors) == 1
+    assert response.errors[0].external_1c_id == "cat-002"
+    assert response.errors[0].field == "parent_external_1c_id"
+    assert response.errors[0].message == "Родительская категория не найдена"
+    assert parent.is_deleted is True
+    assert len(repository.categories) == (2 if existing_child else 1)
+    if existing_child:
+        assert child.parent_id is None
+        assert child.name == "Исходный раздел"
+
+
+@pytest.mark.asyncio
 async def test_one_c_import_categories_invalidates_cache() -> None:
     redis_service = FakeRedisService()
 
@@ -1053,6 +1081,31 @@ async def test_one_c_import_products_unknown_category_returns_partial_error() ->
     assert response.skipped == 1
     assert response.errors[0].field == "category_external_1c_id"
     assert response.errors[0].message == "Категория из 1С не найдена"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing_product", [False, True])
+@pytest.mark.parametrize("is_active", [False, True])
+async def test_one_c_import_products_rejects_a_deleted_category(existing_product, is_active) -> None:
+    category = build_category(is_deleted=True, is_active=is_active)
+    product = build_product(name="Исходный товар")
+    repository = FakeProductRepository([product] if existing_product else [])
+    before = vars(product).copy()
+
+    response = await import_products(
+        product_repository=repository,
+        category_repository=FakeCategoryRepository([category]),
+        data=build_product_request(build_product_item(name="Изменённый товар")),
+    )
+
+    assert response.created == 0
+    assert response.updated == 0
+    assert response.skipped == 1
+    assert len(response.errors) == 1
+    assert response.errors[0].field == "category_external_1c_id"
+    assert response.errors[0].message == "Категория из 1С не найдена"
+    assert len(repository.products) == (1 if existing_product else 0)
+    assert vars(product) == before
 
 
 @pytest.mark.asyncio

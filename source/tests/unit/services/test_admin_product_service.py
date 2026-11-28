@@ -284,6 +284,9 @@ def build_repository() -> FakeProductRepository:
 
 
 class FakeCategoryRepository:
+    async def lock_tree(self, *, session) -> None:
+        pass
+
     def __init__(self, *, exists: bool = True) -> None:
         self.exists = exists
 

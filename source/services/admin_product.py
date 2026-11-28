@@ -240,6 +240,7 @@ class AdminProductService:
         if data.barcode is not None and await product_repository.get_by_barcode(session=session, barcode=data.barcode) is not None:
             raise ProductBarcodeAlreadyExistsError
 
+        await category_repository.lock_tree(session=session)
         category = await category_repository.get_by_id(session=session, category_id=data.category_id)
         if category is None:
             raise CategoryNotFoundError
@@ -435,6 +436,7 @@ class AdminProductService:
             if existing_product is not None and existing_product.id != product.id:
                 raise ProductBarcodeAlreadyExistsError
         if "category_id" in update_fields:
+            await category_repository.lock_tree(session=session)
             category = await category_repository.get_by_id(session=session, category_id=update_fields["category_id"])
             if category is None:
                 raise CategoryNotFoundError

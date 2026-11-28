@@ -227,6 +227,7 @@ class AdminCategoryService:
             raise CategorySlugAlreadyExistsError
 
         if data.parent_id is not None:
+            await category_repository.lock_tree(session=session)
             parent = await category_repository.get_by_id(session=session, category_id=data.parent_id)
             if parent is None:
                 raise CategoryNotFoundError
@@ -442,6 +443,7 @@ class AdminCategoryService:
     ) -> MessageResponse:
         self._check_delete_permission(user=user, permission_service=permission_service)
 
+        await category_repository.lock_tree(session=session)
         category = await category_repository.admin_get_by_id(session=session, category_id=category_id)
         if category is None:
             raise CategoryNotFoundError

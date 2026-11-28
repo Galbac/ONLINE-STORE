@@ -4,16 +4,16 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, or_
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from source.db.models.category import Category
 from source.db.sa_commiter import SACommiter
-from source.errors.category import CategoryCycleError
+from source.errors.category import CategoryCycleError, CategoryNotFoundError, CategoryHasActiveChildrenError
 from source.repositories.category import CategoryRepository
 from source.repositories.product import ProductRepository
-from source.schemas.pydantic.admin_category import AdminCategorySortRequest, AdminCategoryUpdateRequest
+from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategorySortRequest, AdminCategoryUpdateRequest
 from source.schemas.pydantic.one_c import OneCCategoryImportItem, OneCCategoryImportRequest
 from source.services.one_c import CategorySyncService, IntegrationLogService, OneCImportService
 from source.services.product_cache import ProductCacheService
@@ -52,7 +52,7 @@ async def category_tree_database():
         yield factory, ids, prefix
     finally:
         async with factory() as session:
-            rows = (await session.scalars(select(Category).where(Category.external_1c_id.startswith(prefix, autoescape=True)))).all()
+            rows = (await session.scalars(select(Category).where(or_(Category.external_1c_id.startswith(prefix, autoescape=True), Category.slug.startswith(prefix, autoescape=True))))).all()
             assert all(category.slug.startswith(prefix) for category in rows)
             await session.execute(delete(Category).where(Category.id.in_([row.id for row in rows])))
             await session.commit()
@@ -71,6 +71,91 @@ class DelayedCategoryRepository(CategoryRepository):
     async def bulk_update_sort(self, **kwargs):
         await asyncio.sleep(0.05)
         return await super().bulk_update_sort(**kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['create', 'single', 'sort', 'one_c'])
+async def test_parent_deletion_cannot_leave_an_active_child_in_real_postgres(category_tree_database, kind):
+    factory, ids, prefix = category_tree_database
+    checked = asyncio.Event()
+
+    class DelayedDeleteGuard(CategoryRepository):
+        async def has_active_children(self, **kwargs):
+            result = await super().has_active_children(**kwargs)
+            checked.set()
+            await asyncio.sleep(0.05)
+            return result
+
+    def arguments(session, repository):
+        return dict(
+            session=session, redis_service=FakeRedisService(), user=build_user(),
+            commiter=SACommiter(session), permission_service=PermissionService(),
+            category_repository=repository, admin_audit_log_repository=FakeAuditLogRepository(),
+            audit_log_service=AuditLogService(), category_cache_service=CategoryCacheService(),
+            admin_category_cache_service=AdminCategoryCacheService(),
+        )
+
+    async def remove():
+        async with factory() as session:
+            try:
+                await AdminCategoryService().delete_category(
+                    category_id=ids[0], product_repository=ProductRepository(),
+                    product_cache_service=FakeProductCacheService(),
+                    **arguments(session, DelayedDeleteGuard()),
+                )
+                return 'deleted'
+            except CategoryHasActiveChildrenError:
+                await session.rollback()
+                return 'children_conflict'
+
+    async def attach():
+        await asyncio.wait_for(checked.wait(), timeout=3)
+        async with factory() as session:
+            try:
+                kwargs = arguments(session, CategoryRepository())
+                if kind == 'create':
+                    await AdminCategoryService().create_category(
+                        data=AdminCategoryCreateRequest(name='Tree delete new child', slug=prefix+'-new', parent_id=ids[0]),
+                        product_repository=ProductRepository(), upload_repository=FakeUploadRepository(), **kwargs,
+                    )
+                elif kind == 'single':
+                    await AdminCategoryService().update_category(
+                        category_id=ids[1], data=AdminCategoryUpdateRequest(parent_id=ids[0]),
+                        product_repository=ProductRepository(), upload_repository=FakeUploadRepository(),
+                        product_cache_service=FakeProductCacheService(), category_tree_service=CategoryTreeService(), **kwargs,
+                    )
+                elif kind == 'sort':
+                    await AdminCategoryService().sort_categories(
+                        data=AdminCategorySortRequest(items=[{'category_id': ids[1], 'parent_id': ids[0], 'sort_order': 0}]),
+                        category_tree_service=CategoryTreeService(), **kwargs,
+                    )
+                else:
+                    result = await OneCImportService().import_categories(
+                        session=session, redis_service=FakeRedisService(),
+                        data=OneCCategoryImportRequest(items=[OneCCategoryImportItem(
+                            external_1c_id=prefix+'-1', name='Tree regression 1', parent_external_1c_id=prefix+'-0',
+                        )]),
+                        commiter=SACommiter(session), category_repository=CategoryRepository(),
+                        integration_log_repository=FakeIntegrationLogRepository(), category_sync_service=CategorySyncService(),
+                        integration_log_service=IntegrationLogService(), category_cache_service=CategoryCacheService(),
+                        admin_category_cache_service=AdminCategoryCacheService(), product_cache_service=ProductCacheService(),
+                    )
+                    assert result.skipped == 1
+                    assert len(result.errors) == 1
+                    assert result.errors[0].field == 'parent_external_1c_id'
+                    return 'parent_missing_skipped'
+                return 'updated'
+            except CategoryNotFoundError:
+                await session.rollback()
+                return 'parent_not_found'
+
+    results = await asyncio.wait_for(asyncio.gather(remove(), attach()), timeout=8)
+    async with factory() as session:
+        parent = await session.get(Category, ids[0])
+        children = (await session.scalars(select(Category).where(Category.parent_id == ids[0], Category.is_deleted.is_(False)))).all()
+        assert not (parent.is_deleted and children)
+    assert results[0] == 'deleted'
+    assert results[1] == ('parent_missing_skipped' if kind == 'one_c' else 'parent_not_found')
 
 
 @pytest.mark.asyncio
