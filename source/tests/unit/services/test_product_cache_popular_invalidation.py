@@ -1,3 +1,4 @@
+from fnmatch import fnmatch
 from types import SimpleNamespace
 
 import pytest
@@ -8,12 +9,16 @@ from source.services.product_cache import ProductCacheService
 class RecordingRedis:
     def __init__(self) -> None:
         self.deleted_patterns: list[str] = []
+        self.values: dict[str, str] = {}
 
     async def delete_by_pattern(self, pattern: str) -> None:
         self.deleted_patterns.append(pattern)
+        for key in list(self.values):
+            if fnmatch(key, pattern):
+                self.values.pop(key)
 
     async def delete(self, key: str) -> None:
-        return None
+        self.values.pop(key, None)
 
 
 @pytest.mark.asyncio
@@ -26,3 +31,26 @@ async def test_stock_changes_invalidate_popular_product_cache() -> None:
     )
 
     assert "products:popular:*" in redis.deleted_patterns
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["product", "all"])
+async def test_product_changes_remove_warmed_inventory_dashboard_caches(scope: str) -> None:
+    redis = RecordingRedis()
+    redis.values = {
+        "admin:dashboard:summary": "old active-product and low-stock counts",
+        "admin:dashboard:low_stock:page1": "old stock list",
+        "admin:dashboard:low_stock:category11": "old filtered stock list",
+        "admin:dashboard:sales:month": "unaffected sales",
+        "profile:addresses:42": "unaffected customer addresses",
+    }
+    service = ProductCacheService()
+    if scope == "product":
+        await service.invalidate_product(redis_service=redis, product_id=12, slug="milk")
+    else:
+        await service.invalidate_all(redis_service=redis)
+
+    assert redis.values == {
+        "admin:dashboard:sales:month": "unaffected sales",
+        "profile:addresses:42": "unaffected customer addresses",
+    }

@@ -316,6 +316,8 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_product(self, *, redis_service: RedisService, product_id: int, slug: str | None = None) -> None:
+        await redis_service.delete("admin:dashboard:summary")
+        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
         await redis_service.delete_by_pattern("products:facets:*")
         await redis_service.delete_by_pattern("categories:*")
         await redis_service.delete_by_pattern("discounts:products:*")
@@ -331,6 +333,8 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_all(self, *, redis_service: RedisService) -> None:
+        await redis_service.delete("admin:dashboard:summary")
+        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
         await redis_service.delete_by_pattern("products:facets:*")
         await redis_service.delete_by_pattern("categories:*")
         await redis_service.delete_by_pattern("discounts:products:*")
