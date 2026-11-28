@@ -562,7 +562,9 @@ class AdminDashboardService:
         total_stock_value = Decimal(str(stock_val_res.scalar() or 0)).quantize(Decimal("0.01"))
 
         alerts_res = await session.execute(
-            select(func.count(StockAlert.id)).where(StockAlert.is_notified.is_(False))
+            select(func.count(StockAlert.id)).select_from(StockAlert).join(
+                Product, Product.id == StockAlert.product_id,
+            ).where(StockAlert.is_notified.is_(False), Product.is_deleted.is_(False))
         )
         active_stock_alerts = alerts_res.scalar() or 0
 
@@ -574,7 +576,7 @@ class AdminDashboardService:
         alerts_list_stmt = (
             select(Product.id, Product.name, func.count(StockAlert.id).label("waiting_cnt"))
             .join(StockAlert, StockAlert.product_id == Product.id)
-            .where(StockAlert.is_notified.is_(False))
+            .where(StockAlert.is_notified.is_(False), Product.is_deleted.is_(False))
             .group_by(Product.id, Product.name)
             .order_by(desc("waiting_cnt"))
             .limit(5)
