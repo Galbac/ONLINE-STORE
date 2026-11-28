@@ -23,8 +23,12 @@ def make_request(body=b'', *, content_type='application/json', query=b'', path_p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('payload', [{'name': 'Audit\x00name'}, {'nested': [{'text': '\x00'}]}, {'\x00key': 'value'}])
-async def test_json_null_text_is_rejected_before_database_write(payload):
+@pytest.mark.parametrize('payload', [
+    {'name': 'Audit\x00name'}, {'nested': [{'text': '\x00'}]}, {'\x00key': 'value'},
+    {'endpoint': '\ud800'}, {'endpoint': '\udfff'},
+    {'nested': [{'text': 'before\ud800after'}]}, {'\udfffkey': 'value'},
+])
+async def test_invalid_json_text_is_rejected_before_database_write(payload):
     request = make_request(json.dumps(payload).encode())
     with pytest.raises(HTTPException) as error:
         await anext(validate_text_input(request))
@@ -41,12 +45,14 @@ async def test_query_duplicate_values_and_path_null_text_are_rejected(query, pat
 
 @pytest.mark.asyncio
 async def test_valid_unicode_newlines_and_literal_escape_are_preserved_for_webhook_signature():
-    body = json.dumps({'name': 'Проверка', 'message': 'line one\nline two\t', 'literal': r'\u0000', 'zero': 0, 'active': False}).encode()
+    body = json.dumps({'name': 'Проверка😀', 'message': 'line one\nline two\t', 'literal': r'\u0000', 'surrogate_literal': r'\ud800', 'zero': 0, 'active': False}).encode()
     request = make_request(body, content_type='application/problem+json')
     guard = validate_text_input(request)
     await anext(guard)
     assert await request.body() == body
     assert (await request.json())['literal'] == r'\u0000'
+    assert (await request.json())['name'] == 'Проверка😀'
+    assert (await request.json())['surrogate_literal'] == r'\ud800'
     await guard.aclose()
 
 

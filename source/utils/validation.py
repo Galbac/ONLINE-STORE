@@ -111,6 +111,10 @@ def validate_no_null_characters(value: Any) -> None:
         if isinstance(item, str):
             if "\x00" in item:
                 raise ValueError("Текстовые параметры не должны содержать нулевой символ")
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("Текстовые параметры содержат некорректные символы Unicode") from error
         elif isinstance(item, dict):
             pending.extend(item.keys())
             pending.extend(item.values())
