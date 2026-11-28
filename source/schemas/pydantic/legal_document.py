@@ -1,7 +1,9 @@
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from source.common.html import sanitize_legal_html
 
 
 class LegalDocumentResponse(BaseModel):
@@ -13,6 +15,11 @@ class LegalDocumentResponse(BaseModel):
     content_html: str
     is_active: bool
     updated_date: datetime | None = None
+
+    @field_validator("content_html")
+    @classmethod
+    def sanitize_content(cls, value: str) -> str:
+        return sanitize_legal_html(value)
 
 
 class AdminLegalDocumentListItemResponse(BaseModel):
@@ -30,6 +37,11 @@ class AdminLegalDocumentUpdateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     content_html: str | None = None
     is_active: bool | None = None
+
+    @field_validator("content_html")
+    @classmethod
+    def sanitize_content(cls, value: str | None) -> str | None:
+        return sanitize_legal_html(value) if value is not None else None
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "AdminLegalDocumentUpdateRequest":
