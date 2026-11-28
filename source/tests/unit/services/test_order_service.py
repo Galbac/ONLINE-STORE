@@ -753,6 +753,7 @@ async def execute_cancel_order(
     payment=None,
     history_repository=None,
     commiter=None,
+    payment_service=None,
 ):
     order = build_order_detail() if order == "default" else order
     if order is not None and payment is None:
@@ -786,7 +787,7 @@ async def execute_cancel_order(
         payment_repository=FakeOrderDetailPaymentRepository(payment),
         stock_service=StockService(),
         promo_code_service=PromoCodeService(),
-        payment_service=PaymentService(),
+        payment_service=payment_service or PaymentService(),
         order_cache_service=order_cache_service,
         profile_cache_service=profile_cache_service,
         product_cache_service=product_cache_service,

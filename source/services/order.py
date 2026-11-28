@@ -330,10 +330,12 @@ class OrderService:
             raise OrderCancellationNotAllowedError
 
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
-        if (
-            order.payment_method == "online"
-            and order.payment_status == "paid"
-            and not settings.payments.auto_refund_enabled
+        requires_refund = order.payment_status in {"paid", "partial_refunded"}
+        if requires_refund and (
+            not settings.payments.auto_refund_enabled
+            or order.payment_method not in {"online", "sbp"}
+            or payment is None
+            or payment.provider == "robokassa"
         ):
             raise OrderPaidCancellationRequiresManagerError
 
@@ -368,9 +370,7 @@ class OrderService:
                 await loyalty_service.restore_cancelled_order_points(
                     session=session, loyalty_repository=loyalty_repository, order=order,
                 )
-            if payment is not None and order.payment_method == "online" and order.payment_status == "paid":
-                if payment.provider == "robokassa":
-                    raise OrderPaidCancellationRequiresManagerError
+            if requires_refund:
                 await payment_service.create_refund_request(order=order, session=session, payment=payment)
             await one_c_integration_service.mark_order_cancel_pending_sync(order=order)
             await order_status_history_repository.create(

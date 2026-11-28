@@ -1150,13 +1150,26 @@ async def test_admin_cancel_order_completed_not_allowed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_cancel_paid_order_creates_refund_request(monkeypatch) -> None:
+@pytest.mark.parametrize("payment_status", ["paid", "partial_refunded"])
+async def test_admin_cancel_paid_order_creates_refund_request(monkeypatch, payment_status) -> None:
     monkeypatch.setattr("source.services.admin_order.settings.payments.auto_refund_enabled", True)
-    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed", payment_status="paid")
+    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed", payment_status=payment_status)
     payment = SimpleNamespace(id=1, refund_status=None)
     result = await cancel_order(order=order, payment=payment)
 
     assert result.payment_service.refund_requested is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payment_status,refund_status", [("paid", None), ("partial_refunded", "partial_refunded")])
+async def test_admin_cancel_captured_order_marks_remaining_manual_refund(monkeypatch, payment_status, refund_status):
+    monkeypatch.setattr("source.services.admin_order.settings.payments.auto_refund_enabled", False)
+    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed", payment_status=payment_status)
+    payment = SimpleNamespace(id=1, refund_status=refund_status)
+    result = await cancel_order(order=order, payment=payment)
+    assert result.order.status == "cancelled"
+    assert result.payment.refund_status == "pending"
+    assert result.payment_service.refund_requested is False
 
 
 @pytest.mark.asyncio

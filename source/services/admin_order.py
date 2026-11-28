@@ -605,10 +605,10 @@ class AdminOrderService:
                 await loyalty_service.restore_cancelled_order_points(
                     session=session, loyalty_repository=loyalty_repository, order=order,
                 )
-            if payment is not None and order.payment_status == "paid":
+            if payment is not None and order.payment_status in {"paid", "partial_refunded"}:
                 if settings.payments.auto_refund_enabled:
                     await payment_service.create_refund_request(order=order, session=session, payment=payment)
-                elif getattr(payment, "refund_status", None) is None:
+                elif getattr(payment, "refund_status", None) not in {"pending", "refunded"}:
                     await payment_repository.update_refund_status(
                         session=session,
                         payment=payment,
