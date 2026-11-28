@@ -620,7 +620,7 @@ async def create_order(
     except OrderPriceChangedError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Цены в выбранном магазине изменились. Обновите корзину и подтвердите заказ заново",
+            detail="Состав или сумма корзины изменились. Обновите корзину и подтвердите заказ заново",
         ) from error
     except OrderPromoCodeInvalidError as error:
         raise HTTPException(

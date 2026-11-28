@@ -666,7 +666,7 @@ class OrderService:
         ):
             raise PhoneVerificationRequiredError
 
-        cart = await cart_repository.get_by_user_id(session=session, user_id=user.id)
+        cart = await cart_repository.get_by_user_id(session=session, user_id=user.id, for_update=True)
         if cart is None:
             raise OrderCartNotFoundError
 

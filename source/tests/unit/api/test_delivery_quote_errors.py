@@ -60,3 +60,16 @@ async def test_order_minimum_error_includes_current_configured_amounts():
     response = await route(request=Request({'type': 'http', 'headers': [], 'client': None}), body=OrderCreateRequest(delivery_type='pickup', pickup_point_id=1, payment_method='on_delivery', customer_name='Проверка доставки', customer_phone='+79990000003'), idempotency_key=None, current_user=SimpleNamespace(id=3), order_service=service)
     assert response.status_code == 422
     assert json.loads(response.body) == {'code': 'MIN_ORDER_AMOUNT_NOT_MET', 'detail': 'Сумма заказа меньше минимальной для выбранного способа получения', 'min_amount': '2000', 'current_amount': '1500'}
+
+
+@pytest.mark.asyncio
+async def test_order_snapshot_conflict_explains_that_cart_contents_or_total_changed():
+    from source.errors.auth import OrderPriceChangedError
+
+    service = AsyncMock()
+    service.create_order.side_effect = OrderPriceChangedError
+    route = getattr(create_order, '__dishka_orig_func__', create_order)
+    with pytest.raises(HTTPException) as error:
+        await route(request=Request({'type': 'http', 'headers': [], 'client': None}), body=OrderCreateRequest(delivery_type='pickup', pickup_point_id=1, payment_method='on_delivery', customer_name='Проверка корзины', customer_phone='+79990000003'), idempotency_key=None, current_user=SimpleNamespace(id=3), order_service=service)
+    assert error.value.status_code == 409
+    assert error.value.detail == 'Состав или сумма корзины изменились. Обновите корзину и подтвердите заказ заново'

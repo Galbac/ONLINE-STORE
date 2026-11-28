@@ -72,7 +72,7 @@ class FakeCartRepository:
         if cart is not None and not hasattr(cart, "store_id"):
             cart.store_id = None
 
-    async def get_by_user_id(self, *, session, user_id: int):
+    async def get_by_user_id(self, *, session, user_id: int, for_update: bool = False):
         return self.cart if self.cart and self.cart.user_id == user_id else None
 
     async def get_or_create_by_user_id(self, *, session, user_id: int):

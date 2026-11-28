@@ -71,7 +71,7 @@ class FakeCartRepository:
             self.carts_by_user_id[user_id] = cart
         return cart
 
-    async def get_by_id(self, *, session, cart_id: int):
+    async def get_by_id(self, *, session, cart_id: int, for_update: bool = False):
         return next((cart for cart in self.carts_by_user_id.values() if cart.id == cart_id), None)
 
     async def get_by_user_id(self, *, session, user_id: int):

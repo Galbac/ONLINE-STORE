@@ -304,6 +304,11 @@ class CartService:
         if cart.user_id != user.id or cart.store_id != session.info.get("store_id"):
             raise CartItemAccessDeniedError
 
+        cart = await cart_repository.get_by_id(session=session, cart_id=cart.id, for_update=True)
+        cart_item = await cart_item_repository.get_by_id(session=session, cart_item_id=cart_item_id)
+        if cart is None or cart_item is None:
+            raise CartItemNotFoundError
+
         await cart_item_repository.delete(session=session, cart_item=cart_item)
         if not await cart_item_repository.get_by_cart_id(session=session, cart_id=cart.id):
             await cart_repository.set_promo_code(session=session, cart=cart, promo_code_id=None)
@@ -346,6 +351,11 @@ class CartService:
             raise CartItemNotFoundError
         if cart.user_id != user.id or cart.store_id != session.info.get("store_id"):
             raise CartItemAccessDeniedError
+
+        cart = await cart_repository.get_by_id(session=session, cart_id=cart.id, for_update=True)
+        cart_item = await cart_item_repository.get_by_id(session=session, cart_item_id=cart_item_id)
+        if cart is None or cart_item is None:
+            raise CartItemNotFoundError
 
         product = await product_repository.get_by_id(session=session, product_id=cart_item.product_id)
         if product is None or not product.is_active or product.is_deleted:
