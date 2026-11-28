@@ -1,5 +1,7 @@
 from datetime import datetime
 
+from sqlalchemy.exc import IntegrityError
+
 from source.config.settings import settings
 from source.errors.category import (
     CategoryCycleError,
@@ -236,12 +238,21 @@ class AdminCategoryService:
                 raise UploadNotFoundError
             image_url = image.url
 
-        category = await category_repository.create(
-            session=session,
-            data=data,
-            slug=slug,
-            image_url=image_url,
-        )
+        try:
+            category = await category_repository.create(
+                session=session,
+                data=data,
+                slug=slug,
+                image_url=image_url,
+            )
+        except IntegrityError as error:
+            await commiter.rollback()
+            if (
+                getattr(error.orig, "sqlstate", None) == "23505"
+                and getattr(error.orig.__cause__, "constraint_name", None) == "ix_categories_slug"
+            ):
+                raise CategorySlugAlreadyExistsError from error
+            raise
         await audit_log_service.log_action(
             session=session,
             audit_log_repository=admin_audit_log_repository,
@@ -347,11 +358,20 @@ class AdminCategoryService:
             field: getattr(category, field)
             for field in update_fields
         }
-        updated_category = await category_repository.update(
-            session=session,
-            category=category,
-            data=update_fields,
-        )
+        try:
+            updated_category = await category_repository.update(
+                session=session,
+                category=category,
+                data=update_fields,
+            )
+        except IntegrityError as error:
+            await commiter.rollback()
+            if (
+                getattr(error.orig, "sqlstate", None) == "23505"
+                and getattr(error.orig.__cause__, "constraint_name", None) == "ix_categories_slug"
+            ):
+                raise CategorySlugAlreadyExistsError from error
+            raise
         changes = {
             field: {
                 "old": str(before[field]) if before[field] is not None else None,
