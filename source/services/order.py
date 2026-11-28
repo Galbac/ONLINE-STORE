@@ -287,6 +287,7 @@ class OrderService:
         order_id: int,
         data: OrderCancelRequest,
         order_repository,
+        order_status_history_repository,
         order_item_repository,
         product_repository,
         promo_code_usage_repository,
@@ -337,11 +338,13 @@ class OrderService:
         )
         products_by_id = {product.id: product for product in products}
 
+        old_status = order.status
         try:
             await order_repository.update_status(session=session, order=order, status="cancelled")
             order.cancel_reason = data.reason
             order.cancelled_at = datetime.now(settings.tz)
             order.cancelled_by = "customer"
+            order.cancelled_by_user_id = user.id
             released_products = await stock_service.release_reserved_items(
                 store_id=getattr(order, "fulfilling_store_id", None),
                 product_repository=product_repository,
@@ -363,6 +366,14 @@ class OrderService:
                     raise OrderPaidCancellationRequiresManagerError
                 await payment_service.create_refund_request(order=order, session=session, payment=payment)
             await one_c_integration_service.mark_order_cancel_pending_sync(order=order)
+            await order_status_history_repository.create(
+                session=session,
+                order_id=order.id,
+                old_status=old_status,
+                status="cancelled",
+                comment=data.reason,
+                changed_by=user.id,
+            )
             await commiter.commit()
         except Exception:
             await commiter.rollback()

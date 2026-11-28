@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -708,13 +709,16 @@ async def execute_cancel_order(
     order="default",
     fail_update=False,
     payment=None,
+    history_repository=None,
+    commiter=None,
 ):
     order = build_order_detail() if order == "default" else order
     if order is not None and payment is None:
         order.payment_status = "unpaid"
     product = build_product(stock_quantity=Decimal("8"))
     promo_usage_repository = FakePromoCodeUsageRepository()
-    commiter = FakeCommiter()
+    commiter = commiter or FakeCommiter()
+    history_repository = history_repository or SimpleNamespace(create=AsyncMock())
     order_repository = FakeOrderDetailRepository(order)
     if fail_update:
         async def broken_update_status(*, session, order, status: str):
@@ -733,6 +737,7 @@ async def execute_cancel_order(
         order_id=101,
         data=OrderCancelRequest(reason=" Передумал "),
         order_repository=order_repository,
+        order_status_history_repository=history_repository,
         order_item_repository=FakeOrderDetailItemRepository(),
         product_repository=FakeProductRepository([product]),
         promo_code_usage_repository=promo_usage_repository,
@@ -752,6 +757,7 @@ async def execute_cancel_order(
     return SimpleNamespace(
         response=response,
         order=order,
+        history_repository=history_repository,
         product=product,
         promo_usage_repository=promo_usage_repository,
         commiter=commiter,
@@ -1403,3 +1409,29 @@ def test_54_fz_fiscal_receipt_subjects() -> None:
     assert fiscal_items[2]["payment_subject_name"] == "УСЛУГА"
     assert fiscal_items[2]["total_amount"] == Decimal("250.00")
 
+
+
+@pytest.mark.asyncio
+async def test_customer_cancellation_records_status_history_and_actor_before_commit():
+    order = build_order_detail()
+    order.status = 'new'
+    result = await execute_cancel_order(order=order)
+    assert result.order.cancelled_by_user_id == 1
+    result.history_repository.create.assert_awaited_once()
+    fields = result.history_repository.create.await_args.kwargs
+    assert {key: fields[key] for key in ['order_id', 'old_status', 'status', 'comment', 'changed_by']} == {
+        'order_id': order.id, 'old_status': 'new', 'status': 'cancelled', 'comment': 'Передумал', 'changed_by': 1,
+    }
+    assert result.commiter.committed is True
+
+
+@pytest.mark.asyncio
+async def test_customer_cancellation_rolls_back_when_status_history_cannot_be_saved():
+    commiter = FakeCommiter()
+    history = SimpleNamespace(create=AsyncMock(side_effect=RuntimeError('history unavailable')))
+    order = build_order_detail()
+    order.status = 'new'
+    with pytest.raises(RuntimeError, match='history unavailable'):
+        await execute_cancel_order(order=order, history_repository=history, commiter=commiter)
+    assert commiter.rolled_back is True
+    assert commiter.committed is False
