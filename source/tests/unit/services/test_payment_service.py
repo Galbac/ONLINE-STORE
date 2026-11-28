@@ -395,13 +395,13 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     )
 
 
-async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=False, role=None):
+async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=False, role=None, payment_cache_service=None):
     order = build_order() if order is None else order
     payment = build_payment(status="pending") if payment == "default" else payment
     payment_repository = FakePaymentRepository(payment=payment)
     order_repository = FakeOrderRepository(order)
     provider_service = FakeProviderService(cancel_fail=cancel_fail)
-    payment_cache_service = FakePaymentCacheService()
+    payment_cache_service = payment_cache_service or FakePaymentCacheService()
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().cancel_payment(
@@ -833,8 +833,12 @@ async def test_cancel_payment_rejects_foreign_payment():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", [UserRole.ADMIN, UserRole.MANAGER])
 async def test_admin_and_manager_can_cancel_customer_payment(role):
-    result = await execute_cancel_payment(order=build_order(user_id=2), role=role)
+    cache = FakePaymentCacheService()
+    cache.values[(2, 500)] = "Previously cached customer payment"
+    result = await execute_cancel_payment(order=build_order(user_id=2), role=role, payment_cache_service=cache)
     assert result.response.payment.status == "cancelled"
+    assert cache.values == {}
+    assert result.order_cache_service.invalidated == [(2, 101)]
 
 
 @pytest.mark.asyncio

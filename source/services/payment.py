@@ -930,12 +930,12 @@ class PaymentService:
 
         await order_cache_service.invalidate_order(
             redis_service=redis_service,
-            user_id=user.id,
+            user_id=order.user_id,
             order_id=order.id,
         )
         await payment_cache_service.invalidate_detail(
             redis_service=redis_service,
-            user_id=user.id,
+            user_id=order.user_id,
             payment_id=payment.id,
         )
         return PaymentCancelResponse(
