@@ -52,6 +52,14 @@ from source.services.redis import RedisService
 router = APIRouter(tags=["profile"], dependencies=[Depends(select_store_context)])
 
 
+async def _invalidate_address_views_after_commit(
+    *, redis_service: RedisService, profile_cache_service: ProfileCacheService, user_id: int,
+) -> None:
+    await profile_cache_service.invalidate_addresses(redis_service=redis_service, user_id=user_id)
+    await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user_id)
+    await redis_service.delete_by_pattern(f"admin:users:detail:*:{user_id}")
+
+
 @router.post(
     "/profile/orders/{order_id}/repeat",
     response_model=RepeatOrderResponse,
@@ -291,6 +299,9 @@ async def create_profile_address(
             data=body,
         )
         await commiter.commit()
+        await _invalidate_address_views_after_commit(
+            redis_service=redis_service, profile_cache_service=profile_cache_service, user_id=current_user.id,
+        )
         return response
     except CurrentUserNotFoundError as error:
         await commiter.rollback()
@@ -353,6 +364,9 @@ async def delete_profile_address(
             address_id=address_id,
         )
         await commiter.commit()
+        await _invalidate_address_views_after_commit(
+            redis_service=redis_service, profile_cache_service=profile_cache_service, user_id=current_user.id,
+        )
         return MessageResponse(message="Адрес успешно удалён")
     except CurrentUserNotFoundError as error:
         await commiter.rollback()
@@ -439,6 +453,9 @@ async def update_profile_address(
             data=body,
         )
         await commiter.commit()
+        await _invalidate_address_views_after_commit(
+            redis_service=redis_service, profile_cache_service=profile_cache_service, user_id=current_user.id,
+        )
         return response
     except EmptyUserProfileUpdateError as error:
         await commiter.rollback()

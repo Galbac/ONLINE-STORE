@@ -1,4 +1,6 @@
 from datetime import datetime, UTC
+from fnmatch import fnmatchcase
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -22,6 +24,69 @@ from source.schemas.pydantic.profile import (
     AddressResponse,
     AddressUpdateRequest,
 )
+from source.services.profile_cache import ProfileCacheService
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("commit_fails", [False, True])
+async def test_address_changes_refresh_customer_and_admin_caches_after_commit(operation, commit_fails, active_user, fake_address):
+    values = {
+        "admin:users:detail:net-v3:1": "old customer addresses",
+        "admin:users:detail:net-v3:2": "other customer addresses",
+        "profile:addresses:2:include_deleted:false:limit:50:offset:0": "other addresses",
+        "profile:summary:2": "other summary",
+    }
+    before = values.copy()
+    committed = False
+
+    async def commit():
+        nonlocal committed
+        if commit_fails:
+            raise RuntimeError("database unavailable")
+        values.update({
+            "profile:addresses:1:include_deleted:false:limit:50:offset:0": "old addresses repopulated during commit",
+            "profile:summary:1": "old default address repopulated during commit",
+        })
+        committed = True
+
+    async def delete(key):
+        assert committed
+        values.pop(key, None)
+
+    async def delete_by_pattern(pattern):
+        assert committed
+        for key in list(values):
+            if fnmatchcase(key, pattern):
+                values.pop(key)
+
+    service = AsyncMock()
+    service.create_address.return_value = fake_address
+    service.update_address.return_value = fake_address
+    kwargs = dict(
+        current_user=active_user, session=AsyncMock(),
+        commiter=SimpleNamespace(commit=commit),
+        redis_service=SimpleNamespace(delete=delete, delete_by_pattern=delete_by_pattern),
+        profile_service=service, profile_cache_service=ProfileCacheService(),
+        user_repository=AsyncMock(), address_repository=AsyncMock(),
+    )
+    if operation == "create":
+        fn = create_profile_address
+        kwargs["body"] = AddressCreateRequest(city="Москва", street="Тверская", house="1")
+    elif operation == "update":
+        fn = update_profile_address
+        kwargs.update(address_id=10, body=AddressUpdateRequest(house="2"))
+    else:
+        fn = delete_profile_address
+        kwargs.update(address_id=10, order_repository=AsyncMock())
+
+    if commit_fails:
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            await unwrap(fn)(**kwargs)
+        assert values == before
+    else:
+        await unwrap(fn)(**kwargs)
+        assert values == {key: value for key, value in before.items() if key != "admin:users:detail:net-v3:1"}
 
 
 def unwrap(fn):
