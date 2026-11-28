@@ -168,6 +168,9 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         cart_calculator_service=cart_calc,
         stock_service=stock_service,
         delivery_service=delivery_service,
+        settings_repository=AsyncMock(get_or_create_default=AsyncMock(return_value=(SimpleNamespace(
+            maintenance_mode=False, online_payment_enabled=True, pay_on_delivery_enabled=True,
+        ), False))),
         delivery_settings_repository=AsyncMock(),
         delivery_zone_repository=AsyncMock(),
         delivery_zone_service=AsyncMock(),

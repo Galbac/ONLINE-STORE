@@ -10,6 +10,7 @@ from starlette.requests import Request
 from source.api.api_v1.views.delivery import calculate_delivery
 from source.api.api_v1.views.orders import create_order
 from source.errors.delivery import DeliveryDisabledError, DeliveryMinOrderAmountError, DeliveryUnavailableError
+from source.errors.auth import OrderMaintenanceError, OrderPaymentMethodUnavailableError
 from source.schemas.pydantic.delivery import DeliveryCalculateRequest
 from source.schemas.pydantic.order import OrderCreateRequest
 
@@ -38,7 +39,10 @@ async def test_disabled_pickup_error_does_not_claim_courier_delivery_was_selecte
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('error_class,expected_status', [(DeliveryDisabledError, 409), (DeliveryUnavailableError, 422)])
+@pytest.mark.parametrize('error_class,expected_status', [
+    (DeliveryDisabledError, 409), (DeliveryUnavailableError, 422),
+    (OrderMaintenanceError, 503), (OrderPaymentMethodUnavailableError, 409),
+])
 async def test_order_endpoint_rejects_unavailable_methods_without_returning_success(error_class, expected_status):
     service = AsyncMock()
     service.create_order.side_effect = error_class

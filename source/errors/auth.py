@@ -343,6 +343,14 @@ class OrderPaymentMethodNotOnlineError(Exception):
     pass
 
 
+class OrderMaintenanceError(Exception):
+    pass
+
+
+class OrderPaymentMethodUnavailableError(Exception):
+    pass
+
+
 class OrderAlreadyPaidError(Exception):
     pass
 

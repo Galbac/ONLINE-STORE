@@ -31,6 +31,8 @@ from source.errors.auth import (
     OrderItemsNotFoundError,
     RepeatOrderUnavailableError,
     OrderPaymentMethodNotOnlineError,
+    OrderMaintenanceError,
+    OrderPaymentMethodUnavailableError,
     OrderAlreadyPaidError,
     OrderPaymentStatusNotAllowedError,
     PhoneVerificationRequiredError,
@@ -610,6 +612,7 @@ class OrderService:
         promo_code_service,
         delivery_service,
         delivery_settings_repository,
+        settings_repository,
         delivery_zone_repository,
         delivery_zone_service,
         payment_service,
@@ -638,6 +641,16 @@ class OrderService:
     ) -> OrderCreateResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
+
+        store_settings, _ = await settings_repository.get_or_create_default(session=session)
+        if store_settings.maintenance_mode:
+            raise OrderMaintenanceError
+        if (
+            data.payment_method in {"online", "sbp"} and not store_settings.online_payment_enabled
+        ) or (
+            data.payment_method == "on_delivery" and not store_settings.pay_on_delivery_enabled
+        ):
+            raise OrderPaymentMethodUnavailableError
 
         if (
             data.payment_method == "on_delivery"

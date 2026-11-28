@@ -45,6 +45,8 @@ from source.errors.auth import (
     OrderItemsNotFoundError,
     RepeatOrderUnavailableError,
     PhoneVerificationRequiredError,
+    OrderMaintenanceError,
+    OrderPaymentMethodUnavailableError,
 )
 from source.errors.delivery import (
     DeliveryMinOrderAmountError,
@@ -57,6 +59,7 @@ from source.repositories.cart import CartRepository
 from source.repositories.cart_item import CartItemRepository
 from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
+from source.repositories.settings import SettingsRepository
 from source.repositories.delivery_zone import DeliveryZoneRepository
 from source.repositories.loyalty import LoyaltyRepository
 from source.repositories.order import OrderRepository
@@ -432,6 +435,7 @@ async def create_order(
     promo_code_service: FromDishka[PromoCodeService] = None,
     delivery_service: FromDishka[DeliveryService] = None,
     delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
+    settings_repository: FromDishka[SettingsRepository] = None,
     delivery_zone_repository: FromDishka[DeliveryZoneRepository] = None,
     delivery_zone_service: FromDishka[DeliveryZoneService] = None,
     delivery_cache_service: FromDishka[DeliveryCacheService] = None,
@@ -528,6 +532,7 @@ async def create_order(
             promo_code_service=promo_code_service,
             delivery_service=delivery_service,
             delivery_settings_repository=delivery_settings_repository,
+            settings_repository=settings_repository,
             delivery_zone_repository=delivery_zone_repository,
             delivery_zone_service=delivery_zone_service,
             delivery_cache_service=delivery_cache_service,
@@ -560,6 +565,16 @@ async def create_order(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Пользователь заблокирован или удалён",
+        ) from error
+    except OrderMaintenanceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Оформление заказов временно недоступно: технические работы",
+        ) from error
+    except OrderPaymentMethodUnavailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Выбранный способ оплаты отключён. Выберите другой способ оплаты",
         ) from error
     except PhoneVerificationRequiredError:
         return JSONResponse(

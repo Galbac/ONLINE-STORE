@@ -21,6 +21,8 @@ from source.errors.auth import (
     OrderPromoCodeInvalidError,
     OrderUnavailableItemsError,
     PhoneVerificationRequiredError,
+    OrderMaintenanceError,
+    OrderPaymentMethodUnavailableError,
     RepeatOrderUnavailableError,
 )
 from source.schemas.pydantic.order import OrderCancelRequest, OrderCreateRequest, RepeatOrderRequest
@@ -51,6 +53,16 @@ class FakeCommiter:
 
     async def rollback(self) -> None:
         self.rolled_back = True
+
+
+class FakeSettingsRepository:
+    def __init__(self, store_settings=None):
+        self.settings = store_settings or SimpleNamespace(
+            maintenance_mode=False, online_payment_enabled=True, pay_on_delivery_enabled=True,
+        )
+
+    async def get_or_create_default(self, *, session):
+        return self.settings, False
 
 
 class FakeCartRepository:
@@ -537,6 +549,7 @@ async def execute_create_order(
     fail_create=False,
     delivery_cache_service=None,
     delivery_settings=None,
+    store_settings=None,
     delivery_zone_repository=None,
     user=None,
     use_points=0,
@@ -594,6 +607,7 @@ async def execute_create_order(
         stock_service=StockService(),
         promo_code_service=PromoCodeService(),
         delivery_service=DeliveryService(),
+        settings_repository=FakeSettingsRepository(store_settings),
         delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings or SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
         delivery_zone_repository=delivery_zone_repository or FakeDeliveryZoneRepository(),
         delivery_zone_service=DeliveryZoneService(),
@@ -903,6 +917,34 @@ async def test_create_order_marks_pending_sync_and_reserves_stock() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("payment_method,flags,error_class", [
+    ("on_delivery", {"maintenance_mode": True}, OrderMaintenanceError),
+    ("online", {"maintenance_mode": True}, OrderMaintenanceError),
+    ("on_delivery", {"pay_on_delivery_enabled": False}, OrderPaymentMethodUnavailableError),
+    ("online", {"online_payment_enabled": False}, OrderPaymentMethodUnavailableError),
+    ("sbp", {"online_payment_enabled": False}, OrderPaymentMethodUnavailableError),
+])
+async def test_checkout_operating_flags_reject_orders_before_reserving_stock(payment_method, flags, error_class):
+    store_settings = SimpleNamespace(maintenance_mode=False, online_payment_enabled=True, pay_on_delivery_enabled=True)
+    for field, value in flags.items():
+        setattr(store_settings, field, value)
+    product = build_product()
+    original_stock = product.stock_quantity
+    with pytest.raises(error_class):
+        await execute_create_order(payment_method=payment_method, product=product, store_settings=store_settings)
+    assert product.stock_quantity == original_stock
+
+
+@pytest.mark.asyncio
+async def test_disabling_online_payments_keeps_pay_on_delivery_available():
+    result = await execute_create_order(store_settings=SimpleNamespace(
+        maintenance_mode=False, online_payment_enabled=False, pay_on_delivery_enabled=True,
+    ))
+    assert result.commiter.committed
+    assert result.response.payment_method == "on_delivery"
+
+
+@pytest.mark.asyncio
 async def test_create_order_rolls_back_on_error() -> None:
     commiter = FakeCommiter()
     with pytest.raises(RuntimeError):
@@ -932,6 +974,7 @@ async def test_create_order_rolls_back_on_error() -> None:
             stock_service=StockService(),
             promo_code_service=PromoCodeService(),
             delivery_service=DeliveryService(),
+            settings_repository=FakeSettingsRepository(),
             delivery_cache_service=DeliveryCacheService(),
             delivery_settings_repository=FakeDeliverySettingsRepository(SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
             delivery_zone_repository=FakeDeliveryZoneRepository(),
