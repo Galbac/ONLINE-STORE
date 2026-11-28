@@ -1,3 +1,5 @@
+import hashlib
+
 from sqlalchemy import exists, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +17,10 @@ from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, A
 
 
 class CategoryRepository:
+    async def lock_tree(self, *, session: AsyncSession) -> None:
+        lock_key = int.from_bytes(hashlib.sha256(b"category-tree").digest()[:8], "big", signed=True)
+        await session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+
     def _available_products(self, store_id):
         common = (Product.is_active.is_(True), Product.is_deleted.is_(False))
         if store_id is None:

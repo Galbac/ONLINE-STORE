@@ -44,6 +44,9 @@ class FakeRedisService:
 
 
 class FakeCategoryRepository:
+    async def lock_tree(self, *, session) -> None:
+        pass
+
     def __init__(self, *, categories: list[SimpleNamespace], fail_bulk_update: bool = False) -> None:
         self.categories = categories
         self.called = False

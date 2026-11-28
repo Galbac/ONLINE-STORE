@@ -318,6 +318,9 @@ class AdminCategoryService:
         if not update_fields:
             raise ValueError("Не передано ни одного поля для обновления")
 
+        if "parent_id" in update_fields:
+            await category_repository.lock_tree(session=session)
+
         category = await category_repository.admin_get_by_id(session=session, category_id=category_id)
         if category is None:
             raise CategoryNotFoundError
@@ -497,6 +500,7 @@ class AdminCategoryService:
         try:
             self._check_update_permission(user=user, permission_service=permission_service)
 
+            await category_repository.lock_tree(session=session)
             category_ids = [item.category_id for item in data.items]
             categories = await category_repository.get_by_ids(session=session, category_ids=category_ids)
             if len(categories) != len(set(category_ids)):
