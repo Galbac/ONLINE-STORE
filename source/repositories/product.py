@@ -1167,7 +1167,7 @@ class ProductRepository:
                 Product.category_id == category_id,
                 Product.is_active.is_(True),
                 Product.is_deleted.is_(False),
-            ),
+            ).limit(1),
         )
         return result.scalar_one_or_none() is not None
 

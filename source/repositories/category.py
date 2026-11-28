@@ -26,7 +26,9 @@ class CategoryRepository:
         )))
 
     async def exists_by_image_file_id(self, *, session: AsyncSession, file_id: int) -> bool:
-        result = await session.execute(select(Category.id).where(Category.image_file_id == file_id))
+        result = await session.execute(
+            select(Category.id).where(Category.image_file_id == file_id).limit(1)
+        )
         return result.scalar_one_or_none() is not None
 
     async def get_by_slug(self, *, session: AsyncSession, slug: str) -> Category | None:
@@ -307,7 +309,7 @@ class CategoryRepository:
                 Category.parent_id == parent_id,
                 Category.is_active.is_(True),
                 Category.is_deleted.is_(False),
-            ),
+            ).limit(1),
         )
         return result.scalar_one_or_none() is not None
 
