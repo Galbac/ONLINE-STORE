@@ -26,6 +26,7 @@ class AdminOrderPrintService:
         order_item_repository,
         address_repository,
         pickup_point_repository,
+        delivery_time_slot_repository,
     ) -> AdminOrderPrintResponse:
         self._check_permission(user=user, permission_service=permission_service)
 
@@ -41,6 +42,9 @@ class AdminOrderPrintService:
         if order.delivery_type == "pickup" and order.pickup_point_id is not None:
             pickup_point = await pickup_point_repository.get_by_id(session=session, pickup_point_id=order.pickup_point_id)
 
+        slot_id = getattr(order, "delivery_time_slot_id", None)
+        slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
         return AdminOrderPrintResponse(
             order_number=order.order_number,
             created_at=order.created_date,
@@ -48,6 +52,9 @@ class AdminOrderPrintService:
             customer_phone=order.customer_phone,
             customer_email=order.customer_email,
             delivery_type=order.delivery_type,
+            delivery_date=getattr(order, "delivery_date", None),
+            delivery_time_slot_id=slot_id,
+            delivery_time_slot_label=slot_label,
             address=self._format_address(address=address, pickup_point=pickup_point, delivery_type=order.delivery_type),
             items=[
                 AdminOrderPrintItemResponse(
@@ -69,6 +76,8 @@ class AdminOrderPrintService:
         return normalized_format
 
     def render_html(self, *, data: AdminOrderPrintResponse) -> str:
+        delivery_date = data.delivery_date.strftime("%d.%m.%Y") if data.delivery_date is not None else "Не выбрана"
+        slot_label = data.delivery_time_slot_label or (f"Интервал №{data.delivery_time_slot_id}" if data.delivery_time_slot_id is not None else "Не выбрано")
         items_html = "\n".join(
             "<tr>"
             f"<td>{escape(item.name)}</td>"
@@ -80,7 +89,7 @@ class AdminOrderPrintService:
         )
         return (
             "<!doctype html>"
-            "<html><head><meta charset=\"utf-8\">"
+            "<html lang=\"ru\"><head><meta charset=\"utf-8\">"
             f"<title>Заказ {escape(data.order_number)}</title>"
             "<style>"
             "body{font-family:Arial,sans-serif;color:#111;margin:24px;}"
@@ -90,7 +99,9 @@ class AdminOrderPrintService:
             ".meta{margin:4px 0;}"
             "</style></head><body>"
             f"<h1>Заказ {escape(data.order_number)}</h1>"
-            f"<div class=\"meta\">Дата: {escape(data.created_at.isoformat())}</div>"
+            f"<div class=\"meta\">Дата оформления: {escape(data.created_at.isoformat())}</div>"
+            f"<div class=\"meta\">Дата получения: {escape(delivery_date)}</div>"
+            f"<div class=\"meta\">Время получения: {escape(slot_label)}</div>"
             f"<div class=\"meta\">Клиент: {escape(data.customer_name)}</div>"
             f"<div class=\"meta\">Телефон: {escape(data.customer_phone)}</div>"
             f"<div class=\"meta\">Получение: {escape(data.delivery_type)}</div>"

@@ -301,6 +301,7 @@ async def get_order_detail(
     payment_repository: FromDishka[PaymentRepository] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
     product_repository: FromDishka[ProductRepository] = None,
+    delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ) -> OrderDetailResponse:
     if order_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный order_id")
@@ -317,6 +318,7 @@ async def get_order_detail(
             payment_repository=payment_repository,
             order_cache_service=order_cache_service,
             product_repository=product_repository,
+            delivery_time_slot_repository=delivery_time_slot_repository,
         )
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error

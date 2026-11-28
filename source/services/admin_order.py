@@ -190,6 +190,7 @@ class AdminOrderService:
         payment_repository,
         order_status_history_repository,
         order_cache_service,
+        delivery_time_slot_repository,
     ) -> AdminOrderDetailResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
@@ -197,7 +198,7 @@ class AdminOrderService:
             redis_service=redis_service,
             order_id=order_id,
         )
-        if cached_order is not None and "internal_comment" in cached_order.model_fields_set:
+        if cached_order is not None and {"internal_comment", "delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set):
             return cached_order
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
@@ -214,6 +215,9 @@ class AdminOrderService:
         if order.pickup_point_id is not None:
             pickup_point = await pickup_point_repository.get_by_id(session=session, pickup_point_id=order.pickup_point_id)
 
+        slot_id = getattr(order, "delivery_time_slot_id", None)
+        slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
         response = AdminOrderDetailResponse(
             id=order.id,
             order_number=order.order_number,
@@ -221,6 +225,9 @@ class AdminOrderService:
             payment_method=order.payment_method,
             payment_status=order.payment_status,
             delivery_type=order.delivery_type,
+            delivery_date=getattr(order, "delivery_date", None),
+            delivery_time_slot_id=slot_id,
+            delivery_time_slot_label=slot_label,
             customer=AdminOrderCustomerResponse(
                 id=order.user_id,
                 name=order.customer_name,

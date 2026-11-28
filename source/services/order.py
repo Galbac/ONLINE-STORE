@@ -431,6 +431,7 @@ class OrderService:
         pickup_point_repository,
         payment_repository,
         order_cache_service,
+        delivery_time_slot_repository,
         product_repository=None,
     ) -> OrderDetailResponse:
         if not user.is_active or user.is_deleted:
@@ -441,7 +442,7 @@ class OrderService:
             user_id=user.id,
             order_id=order_id,
         )
-        if cached_order is not None:
+        if cached_order is not None and {"delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set):
             return cached_order
 
         order = await order_repository.get_by_id(session=session, order_id=order_id)
@@ -491,6 +492,9 @@ class OrderService:
                 payment_url=payment_record.payment_url,
             )
 
+        slot_id = getattr(order, "delivery_time_slot_id", None)
+        slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
         response = OrderDetailResponse(
             id=order.id,
             order_number=order.order_number,
@@ -498,6 +502,9 @@ class OrderService:
             payment_method=order.payment_method,
             payment_status=order.payment_status,
             delivery_type=order.delivery_type,
+            delivery_date=getattr(order, "delivery_date", None),
+            delivery_time_slot_id=slot_id,
+            delivery_time_slot_label=slot_label,
             customer_name=order.customer_name,
             customer_phone=order.customer_phone,
             customer_email=order.customer_email,
@@ -741,8 +748,11 @@ class OrderService:
             )
             if (
                 time_slot is None
-                or not time_slot.is_active
+                or not delivery_time_slot_service.is_slot_available_on_date(
+                    slot=time_slot, date_=data.delivery_date,
+                )
                 or time_slot.delivery_type != data.delivery_type
+                or (data.delivery_type == "delivery" and time_slot.pickup_point_id is not None)
                 or (
                     data.delivery_type == "pickup"
                     and time_slot.pickup_point_id not in {None, pickup_point_id}

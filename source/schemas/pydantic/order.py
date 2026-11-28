@@ -6,6 +6,7 @@ from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator
 
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage
 from source.utils.order import normalize_phone
+from source.utils.delivery import validate_future_date
 
 
 class OrderCreateRequest(BaseModel):
@@ -41,8 +42,15 @@ class OrderCreateRequest(BaseModel):
     def normalize_customer_phone(cls, value: str) -> str:
         return normalize_phone(value)
 
+    @field_validator("delivery_date")
+    @classmethod
+    def validate_delivery_date(cls, value: date | None) -> date | None:
+        return validate_future_date(value) if value is not None else None
+
     @model_validator(mode="after")
     def validate_delivery_target(self) -> "OrderCreateRequest":
+        if self.delivery_time_slot_id is not None and self.delivery_date is None:
+            raise ValueError("Укажите дату получения для выбранного временного интервала")
         if self.delivery_type == "delivery" and self.address_id is None:
             raise ValueError("address_id обязателен для доставки")
         if self.delivery_type == "pickup" and self.pickup_point_id is None:
@@ -294,6 +302,9 @@ class AdminOrderDetailResponse(BaseModel):
     payment_method: str | None = None
     payment_status: str | None = None
     delivery_type: str
+    delivery_date: date | None = None
+    delivery_time_slot_id: int | None = None
+    delivery_time_slot_label: str | None = None
     customer: AdminOrderCustomerResponse
     address: AdminOrderAddressResponse | None = None
     pickup_point: AdminOrderPickupPointResponse | None = None
@@ -330,6 +341,9 @@ class AdminOrderPrintResponse(BaseModel):
     customer_phone: str
     customer_email: str | None = None
     delivery_type: str
+    delivery_date: date | None = None
+    delivery_time_slot_id: int | None = None
+    delivery_time_slot_label: str | None = None
     address: str | None = None
     items: list[AdminOrderPrintItemResponse]
     comment: str | None = None
@@ -503,6 +517,9 @@ class OrderDetailResponse(BaseModel):
     payment_method: str | None = None
     payment_status: str | None = None
     delivery_type: str
+    delivery_date: date | None = None
+    delivery_time_slot_id: int | None = None
+    delivery_time_slot_label: str | None = None
     customer_name: str
     customer_phone: str
     customer_email: EmailStr | None = None

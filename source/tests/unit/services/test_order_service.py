@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -28,7 +28,8 @@ from source.errors.auth import (
 from source.schemas.pydantic.order import OrderCancelRequest, OrderCreateRequest, RepeatOrderRequest
 from source.schemas.pydantic.order import OrderDetailResponse, OrderMyListQueryParams, OrderMyListResponse, OrderShortResponse, OrderStatusResponse
 from source.services.cart import CartCalculatorService, CartService
-from source.services.delivery import DeliveryService, DeliveryZoneService
+from source.services.delivery import DeliveryService, DeliveryTimeSlotService, DeliveryZoneService
+from source.errors.delivery import DeliveryTimeSlotUnavailableError
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.one_c import OneCIntegrationService
 from source.services.order import OrderService
@@ -558,6 +559,8 @@ async def execute_create_order(
     user_ip=None,
     user_agent=None,
     accepted_terms_version=None,
+    delivery_date=None,
+    time_slot=None,
 ):
     user = SimpleNamespace(id=1, is_active=True, is_deleted=False, is_phone_verified=True, role=UserRole.CUSTOMER) if user is None else user
     items = [build_cart_item()] if items is None else items
@@ -586,6 +589,8 @@ async def execute_create_order(
         data=OrderCreateRequest(
             delivery_type=delivery_type,
             payment_method=payment_method,
+            delivery_date=delivery_date,
+            delivery_time_slot_id=time_slot.id if time_slot is not None else None,
             address_id=5 if delivery_type == "delivery" else None,
             pickup_point_id=1 if delivery_type == "pickup" else None,
             customer_name="Иван Иванов",
@@ -612,6 +617,8 @@ async def execute_create_order(
         delivery_zone_repository=delivery_zone_repository or FakeDeliveryZoneRepository(),
         delivery_zone_service=DeliveryZoneService(),
         delivery_cache_service=delivery_cache_service or DeliveryCacheService(),
+        delivery_time_slot_service=DeliveryTimeSlotService() if time_slot is not None else None,
+        delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
         payment_service=PaymentService(),
         cart_cache_service=cart_cache_service,
         order_cache_service=order_cache_service,
@@ -662,6 +669,7 @@ async def execute_get_order_detail(
     order_cache_service=None,
     order_repository=None,
     product_repository=None,
+    time_slot=None,
 ):
     return await OrderService().get_order_detail(
         session=SimpleNamespace(info={}),
@@ -686,6 +694,7 @@ async def execute_get_order_detail(
         ),
         order_cache_service=order_cache_service or FakeOrderCacheService(),
         product_repository=product_repository,
+        delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
     )
 
 
@@ -1554,3 +1563,63 @@ async def test_order_rejects_addresses_without_a_delivery_zone():
         await execute_create_order(delivery_zone_repository=zones, product=product)
     assert product.stock_quantity == Decimal("10")
     assert product.reserved_quantity == Decimal("0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["wrong_weekday", "elapsed_today", "wrong_method", "pickup_only_slot"])
+async def test_create_order_rejects_unavailable_slot_before_reserving_stock(case) -> None:
+    from source.config.settings import settings
+
+    today = datetime.now(settings.tz).date()
+    delivery_date = today + timedelta(days=1)
+    slot = SimpleNamespace(
+        id=22, is_active=True, delivery_type="delivery", pickup_point_id=None,
+        weekdays="0,1,2,3,4,5,6", start_time=time(10), end_time=time(12), orders_limit=10,
+    )
+    if case == "wrong_weekday":
+        slot.weekdays = str((delivery_date.weekday() + 1) % 7)
+    elif case == "elapsed_today":
+        delivery_date = today
+        slot.start_time, slot.end_time = time(0), time(0, 1)
+    elif case == "wrong_method":
+        slot.delivery_type = "pickup"
+    else:
+        slot.pickup_point_id = 1
+    product = build_product()
+    stock_before = (product.stock_quantity, product.reserved_quantity)
+
+    with pytest.raises(DeliveryTimeSlotUnavailableError):
+        await execute_create_order(product=product, delivery_date=delivery_date, time_slot=slot)
+
+    assert (product.stock_quantity, product.reserved_quantity) == stock_before
+
+
+def test_create_order_requires_date_when_slot_is_supplied() -> None:
+    with pytest.raises(ValidationError, match="Укажите дату получения"):
+        OrderCreateRequest(
+            delivery_type="pickup", pickup_point_id=1, payment_method="online",
+            customer_name="Покупатель", customer_phone="+79990000003", delivery_time_slot_id=1,
+        )
+
+
+def test_create_order_rejects_past_delivery_date() -> None:
+    with pytest.raises(ValidationError, match="date не должна быть в прошлом"):
+        OrderCreateRequest(
+            delivery_type="pickup", pickup_point_id=1, payment_method="online",
+            customer_name="Покупатель", customer_phone="+79990000003", delivery_date=date(2000, 1, 1),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label,expected", [("Утренний интервал", "Утренний интервал"), (None, "10:00–12:00")])
+async def test_order_detail_preserves_selected_delivery_date_and_interval(label, expected) -> None:
+    order = build_order_detail()
+    order.delivery_date = date(2026, 5, 12)
+    order.delivery_time_slot_id = 22
+    slot = SimpleNamespace(id=22, label=label, start_time=time(10), end_time=time(12))
+
+    response = await execute_get_order_detail(order=order, time_slot=slot)
+
+    assert response.delivery_date == order.delivery_date
+    assert response.delivery_time_slot_id == 22
+    assert response.delivery_time_slot_label == expected

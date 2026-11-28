@@ -212,10 +212,12 @@ def build_time_slot(
     pickup_point_id: int | None = None,
     orders_limit: int = 10,
     is_active: bool = True,
+    weekdays: str = "0,1,2,3,4,5,6",
 ):
     return SimpleNamespace(
         id=slot_id,
         delivery_type=delivery_type,
+        weekdays=weekdays,
         pickup_point_id=pickup_point_id,
         start_time=start,
         end_time=end,
@@ -808,3 +810,29 @@ async def test_invalidate_time_slots_deletes_cache() -> None:
     await DeliveryCacheService().invalidate_time_slots(redis_service=redis_service)
 
     assert redis_service.deleted == ["delivery:time_slots:abc"]
+
+
+@pytest.mark.parametrize("now_value,day_offset,start,end,expected", [
+    ("2026-11-28T20:30:00", 0, time(21, 16), time(22), True),
+    ("2026-11-28T20:30:00", 0, time(21, 15), time(22), False),
+    ("2026-11-28T23:30:00", 0, time(23, 50), time(23, 59), False),
+    ("2026-11-28T23:30:00", 1, time(0, 20), time(1), True),
+    ("2026-11-28T20:30:00", -1, time(23), time(23, 59), False),
+])
+def test_slot_time_window_uses_full_moscow_datetimes(monkeypatch, now_value, day_offset, start, end, expected) -> None:
+    import datetime as datetime_module
+
+    real_datetime = datetime_module.datetime
+    now = real_datetime.fromisoformat(now_value).replace(tzinfo=settings.tz)
+
+    class FixedDatetime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(datetime_module, "datetime", FixedDatetime)
+    slot = build_time_slot(slot_id=1, start=start, end=end)
+
+    assert DeliveryTimeSlotService().is_slot_available_on_date(
+        slot=slot, date_=now.date() + timedelta(days=day_offset),
+    ) is expected

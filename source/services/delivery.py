@@ -482,11 +482,7 @@ class DeliveryTimeSlotService:
         slot,
         query: DeliveryTimeSlotsQueryParams,
     ) -> DeliveryTimeSlotResponse | None:
-        if not slot.is_active or not self._slot_time_available(
-            date_=query.date,
-            end_time=slot.end_time,
-            start_time=slot.start_time,
-        ):
+        if not self.is_slot_available_on_date(slot=slot, date_=query.date):
             return None
         orders_count = await order_repository.count_orders_by_time_slot(
             session=session,
@@ -507,12 +503,20 @@ class DeliveryTimeSlotService:
             reason=None if available else "Интервал заполнен",
         )
 
+    def is_slot_available_on_date(self, *, slot, date_) -> bool:
+        return (
+            slot.is_active
+            and str(date_.weekday()) in slot.weekdays.split(",")
+            and self._slot_time_available(
+                date_=date_, end_time=slot.end_time, start_time=slot.start_time,
+            )
+        )
+
     def _slot_time_available(self, *, date_, end_time, start_time=None) -> bool:
         from datetime import datetime, timedelta
 
         now = datetime.now(settings.tz)
-        if date_ != now.date():
-            return True
-        min_allowed_time = (now + timedelta(minutes=45)).time()
         check_time = start_time if start_time is not None else end_time
-        return check_time > min_allowed_time and end_time > now.time()
+        starts_at = datetime.combine(date_, check_time, tzinfo=settings.tz)
+        ends_at = datetime.combine(date_, end_time, tzinfo=settings.tz)
+        return starts_at > now + timedelta(minutes=45) and ends_at > now

@@ -95,6 +95,7 @@ from source.repositories.notification import NotificationRepository
 from source.repositories.push_subscription import PushSubscriptionRepository
 from source.repositories.payment import PaymentRepository
 from source.repositories.pickup_point import PickupPointRepository
+from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
 from source.repositories.product import ProductRepository
 from source.repositories.product_availability_log import ProductAvailabilityLogRepository
 from source.repositories.product_image import ProductImageRepository
@@ -2858,6 +2859,7 @@ async def get_admin_order_detail(
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
     payment_repository: FromDishka[PaymentRepository] = None,
     order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
+    delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ) -> AdminOrderDetailResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
@@ -2874,6 +2876,7 @@ async def get_admin_order_detail(
             pickup_point_repository=pickup_point_repository,
             payment_repository=payment_repository,
             order_status_history_repository=order_status_history_repository,
+            delivery_time_slot_repository=delivery_time_slot_repository,
             order_cache_service=order_cache_service,
         )
     except InvalidCredentialsError as error:
@@ -2900,6 +2903,7 @@ async def get_admin_order_print(
     order_item_repository: FromDishka[OrderItemRepository] = None,
     address_repository: FromDishka[AddressRepository] = None,
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
+    delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ):
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
@@ -2914,6 +2918,7 @@ async def get_admin_order_print(
             order_item_repository=order_item_repository,
             address_repository=address_repository,
             pickup_point_repository=pickup_point_repository,
+            delivery_time_slot_repository=delivery_time_slot_repository,
         )
         if response_format == "json":
             return print_data

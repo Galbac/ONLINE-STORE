@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -317,7 +318,7 @@ def build_payment():
     )
 
 
-async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN, repository=None):
+async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN, repository=None, time_slot=None):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderService().get_order_detail(
         session=None,
@@ -332,6 +333,7 @@ async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=No
         payment_repository=FakePaymentRepository(build_payment()),
         order_status_history_repository=FakeOrderStatusHistoryRepository(),
         order_cache_service=OrderCacheService(),
+        delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
     )
 
 
@@ -714,7 +716,7 @@ async def sync_order_1c(
     )
 
 
-async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None):
+async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None, time_slot=None):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderPrintService().get_print_data(
         session=None,
@@ -725,6 +727,7 @@ async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADM
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
         address_repository=FakeAddressRepository(),
         pickup_point_repository=FakePickupPointRepository(),
+        delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
     )
 
 
@@ -1312,3 +1315,40 @@ async def test_admin_order_print_no_permission() -> None:
 def test_admin_order_print_invalid_format() -> None:
     with pytest.raises(OrderPrintFormatError):
         AdminOrderPrintService().validate_format(format="pdf")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label,expected", [("Утренний интервал", "Утренний интервал"), (None, "10:00–12:00")])
+async def test_admin_order_detail_preserves_selected_delivery_date_and_interval(label, expected) -> None:
+    from datetime import date, time
+
+    order = build_order(order_id=101, order_number="ORD-000101")
+    order.delivery_date = date(2026, 5, 12)
+    order.delivery_time_slot_id = 22
+    slot = SimpleNamespace(id=22, label=label, start_time=time(10), end_time=time(12))
+
+    response = await get_order_detail(orders=[order], time_slot=slot)
+
+    assert response.delivery_date == order.delivery_date
+    assert response.delivery_time_slot_id == 22
+    assert response.delivery_time_slot_label == expected
+
+
+@pytest.mark.asyncio
+async def test_order_print_contains_receiving_date_and_escapes_interval_label() -> None:
+    from datetime import date, time
+
+    order = build_order(order_id=101, order_number="ORD-000101")
+    order.delivery_date = date(2026, 5, 12)
+    order.delivery_time_slot_id = 22
+    slot = SimpleNamespace(id=22, label='<script>alert("slot")</script>', start_time=time(10), end_time=time(12))
+
+    response = await get_order_print(orders=[order], time_slot=slot)
+    html = AdminOrderPrintService().render_html(data=response)
+
+    assert response.delivery_date == order.delivery_date
+    assert response.delivery_time_slot_id == 22
+    assert response.delivery_time_slot_label == slot.label
+    assert "Дата получения: 12.05.2026" in html
+    assert "Время получения: &lt;script&gt;" in html
+    assert "<script>" not in html
