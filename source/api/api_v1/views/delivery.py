@@ -254,7 +254,11 @@ async def calculate_delivery(
     except DeliveryMinOrderAmountError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Минимальная сумма заказа для доставки — 1 000 ₽",
+            detail=(
+                f"Минимальная сумма заказа для выбранного способа получения: {error.min_amount}"
+                if error.min_amount is not None
+                else "Сумма заказа меньше минимальной для выбранного способа получения"
+            ),
         ) from error
     except DeliveryAddressAccessDeniedError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Адрес принадлежит другому пользователю") from error
@@ -265,7 +269,7 @@ async def calculate_delivery(
     except PickupPointInactiveError as error:
         raise HTTPException(status_code=409, detail="Пункт самовывоза недоступен") from error
     except DeliveryDisabledError as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Доставка отключена") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Выбранный способ получения отключён") from error
     except HTTPException:
         raise
     except Exception as error:

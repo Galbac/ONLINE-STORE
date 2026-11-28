@@ -86,7 +86,7 @@ class DeliveryService:
             if not point.is_active:
                 raise PickupPointInactiveError
             if Decimal("0") < data.order_amount < delivery_settings.min_order_amount:
-                raise DeliveryMinOrderAmountError
+                raise DeliveryMinOrderAmountError(min_amount=delivery_settings.min_order_amount, current_amount=data.order_amount)
             return DeliveryCalculateResponse(available=True, delivery_price=Decimal("0"),
                                              min_order_amount=delivery_settings.min_order_amount,
                                              message="Самовывоз из выбранного магазина")
@@ -116,7 +116,7 @@ class DeliveryService:
         if not delivery_settings.delivery_enabled:
             raise DeliveryDisabledError
         if Decimal("0") < data.order_amount < delivery_settings.min_order_amount:
-            raise DeliveryMinOrderAmountError
+            raise DeliveryMinOrderAmountError(min_amount=delivery_settings.min_order_amount, current_amount=data.order_amount)
 
         zone = await delivery_zone_service.find_zone_by_address(
             session=session,

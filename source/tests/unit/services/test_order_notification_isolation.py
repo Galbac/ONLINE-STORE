@@ -112,8 +112,9 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         subtotal=Decimal("100.00"),
         discount_amount=Decimal("0.00"),
         promo_discount_amount=Decimal("0.00"),
+        final_price=Decimal("100.00"),
     )
-    delivery_service.calculate_delivery_price.return_value = Decimal("150.00")
+    delivery_service.calculate = AsyncMock(return_value=SimpleNamespace(available=True, delivery_price=Decimal("150.00"), min_order_amount=Decimal("0")))
 
     created_order = Order(
         id=555,
@@ -167,6 +168,9 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         cart_calculator_service=cart_calc,
         stock_service=stock_service,
         delivery_service=delivery_service,
+        delivery_settings_repository=AsyncMock(),
+        delivery_zone_repository=AsyncMock(),
+        delivery_zone_service=AsyncMock(),
         promo_code_service=promo_code_service,
         notification_service=notification_service,
         email_service=email_service,

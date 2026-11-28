@@ -36,7 +36,12 @@ from source.errors.auth import (
     PhoneVerificationRequiredError,
 )
 from source.db.models.choises.enum import UserRole
-from source.errors.delivery import DeliveryMinOrderAmountError, DeliveryTimeSlotUnavailableError
+from source.errors.delivery import (
+    DeliveryMinOrderAmountError,
+    DeliveryTimeSlotUnavailableError,
+    DeliveryUnavailableError,
+)
+from source.schemas.pydantic.delivery import DeliveryCalculateRequest
 from source.schemas.pydantic.order import (
     OrderAddressResponse,
     OrderCancelRequest,
@@ -604,6 +609,9 @@ class OrderService:
         stock_service,
         promo_code_service,
         delivery_service,
+        delivery_settings_repository,
+        delivery_zone_repository,
+        delivery_zone_service,
         payment_service,
         cart_cache_service,
         order_cache_service,
@@ -796,10 +804,29 @@ class OrderService:
         if data.expected_cart_total is not None and cart_snapshot.final_price != data.expected_cart_total:
             raise OrderPriceChangedError
 
-        delivery_price = delivery_service.calculate_delivery_price(
-            delivery_type=data.delivery_type,
-            order_amount=cart_snapshot.subtotal,
+        delivery_calculation = await delivery_service.calculate(
+            session=session,
+            redis_service=redis_service,
+            delivery_cache_service=delivery_cache_service,
+            delivery_settings_repository=delivery_settings_repository,
+            delivery_zone_repository=delivery_zone_repository,
+            delivery_zone_service=delivery_zone_service,
+            address_repository=address_repository,
+            pickup_point_repository=pickup_point_repository,
+            user_id=user.id,
+            data=DeliveryCalculateRequest(
+                delivery_type=data.delivery_type,
+                address_id=address_id,
+                pickup_point_id=pickup_point_id,
+                order_amount=cart_snapshot.final_price,
+            ),
         )
+        if not delivery_calculation.available or delivery_calculation.delivery_price is None:
+            raise DeliveryUnavailableError
+        minimum = delivery_calculation.min_order_amount or Decimal("0")
+        if cart_snapshot.final_price < minimum:
+            raise DeliveryMinOrderAmountError(min_amount=minimum, current_amount=cart_snapshot.final_price)
+        delivery_price = delivery_calculation.delivery_price
         final_price = calculate_order_totals(
             subtotal=cart_snapshot.subtotal,
             discount_amount=cart_snapshot.discount_amount,

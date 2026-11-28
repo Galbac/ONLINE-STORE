@@ -1,6 +1,5 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from datetime import date, datetime
-from decimal import Decimal
 from pydantic import ValidationError
 from source.utils.validation import format_pydantic_validation_error
 import hashlib
@@ -49,12 +48,16 @@ from source.errors.auth import (
 )
 from source.errors.delivery import (
     DeliveryMinOrderAmountError,
+    DeliveryDisabledError,
+    DeliveryUnavailableError,
     DeliveryTimeSlotUnavailableError,
 )
 from source.repositories.address import AddressRepository
 from source.repositories.cart import CartRepository
 from source.repositories.cart_item import CartItemRepository
 from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
+from source.repositories.delivery_settings import DeliverySettingsRepository
+from source.repositories.delivery_zone import DeliveryZoneRepository
 from source.repositories.loyalty import LoyaltyRepository
 from source.repositories.order import OrderRepository
 from source.repositories.order_item import OrderItemRepository
@@ -82,7 +85,7 @@ from source.schemas.pydantic.receipt import OrderReceiptResponse
 from source.services.order_tracking import OrderTrackingService
 from source.services.cart import CartCalculatorService, CartService
 from source.services.cart_cache import CartCacheService
-from source.services.delivery import DeliveryService, DeliveryTimeSlotService
+from source.services.delivery import DeliveryService, DeliveryTimeSlotService, DeliveryZoneService
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.loyalty import LoyaltyService
 from source.services.notifications import (
@@ -91,7 +94,6 @@ from source.services.notifications import (
     TelegramNotificationService,
 )
 from source.services.one_c import OneCIntegrationService
-from source.services.store_catalog import StoreCatalogService
 from source.services.order import OrderService
 from source.services.order_cache import OrderCacheService
 from source.services.payment import PaymentService
@@ -429,6 +431,9 @@ async def create_order(
     stock_service: FromDishka[StockService] = None,
     promo_code_service: FromDishka[PromoCodeService] = None,
     delivery_service: FromDishka[DeliveryService] = None,
+    delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
+    delivery_zone_repository: FromDishka[DeliveryZoneRepository] = None,
+    delivery_zone_service: FromDishka[DeliveryZoneService] = None,
     delivery_cache_service: FromDishka[DeliveryCacheService] = None,
     delivery_time_slot_service: FromDishka[DeliveryTimeSlotService] = None,
     delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
@@ -497,38 +502,6 @@ async def create_order(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content={"code": "EMPTY_CART", "detail": "Корзина пустая"},
             )
-        if product_repository is not None:
-            products = await product_repository.get_by_ids(
-                session=session,
-                product_ids=[item.product_id for item in cart_items],
-            )
-            products = await StoreCatalogService().scope_products(
-                session=session,
-                products=products,
-                store_id=cart.store_id,
-            )
-            products_by_id = {p.id: p for p in products}
-            items_total = sum(
-                (
-                    products_by_id[item.product_id].price * item.quantity
-                    for item in cart_items
-                    if item.product_id in products_by_id
-                    and products_by_id[item.product_id].is_available
-                    and products_by_id[item.product_id].is_active
-                    and not products_by_id[item.product_id].is_deleted
-                ),
-                Decimal("0"),
-            )
-            if items_total < Decimal("1000.00"):
-                return JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    content={
-                        "code": "MIN_ORDER_AMOUNT_NOT_MET",
-                        "detail": "Минимальная сумма заказа для оформления — 1 000 ₽",
-                        "min_amount": 1000,
-                        "current_amount": float(items_total),
-                    },
-                )
 
     client_ip = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
@@ -554,6 +527,9 @@ async def create_order(
             stock_service=stock_service,
             promo_code_service=promo_code_service,
             delivery_service=delivery_service,
+            delivery_settings_repository=delivery_settings_repository,
+            delivery_zone_repository=delivery_zone_repository,
+            delivery_zone_service=delivery_zone_service,
             delivery_cache_service=delivery_cache_service,
             delivery_time_slot_service=delivery_time_slot_service,
             delivery_time_slot_repository=delivery_time_slot_repository,
@@ -600,14 +576,20 @@ async def create_order(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"code": "EMPTY_CART", "detail": "Корзина пустая"},
         )
-    except DeliveryMinOrderAmountError:
+    except DeliveryMinOrderAmountError as error:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             content={
                 "code": "MIN_ORDER_AMOUNT_NOT_MET",
-                "detail": "Минимальная сумма заказа для оформления — 1 000 ₽",
+                "detail": "Сумма заказа меньше минимальной для выбранного способа получения",
+                "min_amount": str(error.min_amount) if error.min_amount is not None else None,
+                "current_amount": str(error.current_amount) if error.current_amount is not None else None,
             },
         )
+    except DeliveryDisabledError as error:
+        raise HTTPException(status_code=409, detail="Выбранный способ получения недоступен") from error
+    except DeliveryUnavailableError as error:
+        raise HTTPException(status_code=422, detail="По указанному адресу доставка недоступна") from error
     except OrderAddressNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Адрес не найден") from error
     except OrderAddressAccessDeniedError as error:

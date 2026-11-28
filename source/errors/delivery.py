@@ -3,6 +3,13 @@ class DeliveryDisabledError(Exception):
 
 
 class DeliveryMinOrderAmountError(Exception):
+    def __init__(self, *, min_amount=None, current_amount=None):
+        super().__init__()
+        self.min_amount = min_amount
+        self.current_amount = current_amount
+
+
+class DeliveryUnavailableError(Exception):
     pass
 
 

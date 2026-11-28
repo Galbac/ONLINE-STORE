@@ -26,7 +26,7 @@ from source.errors.auth import (
 from source.schemas.pydantic.order import OrderCancelRequest, OrderCreateRequest, RepeatOrderRequest
 from source.schemas.pydantic.order import OrderDetailResponse, OrderMyListQueryParams, OrderMyListResponse, OrderShortResponse, OrderStatusResponse
 from source.services.cart import CartCalculatorService, CartService
-from source.services.delivery import DeliveryService
+from source.services.delivery import DeliveryService, DeliveryZoneService
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.one_c import OneCIntegrationService
 from source.services.order import OrderService
@@ -37,6 +37,8 @@ from source.services.promo_code import PromoCodeService
 from source.services.stock import StockService
 from source.db.models.product import Product
 from source.tests.fixtures.product_session import product_session
+
+from source.tests.unit.services.test_delivery_service import FakeDeliverySettingsRepository, FakeDeliveryZoneRepository
 
 
 class FakeCommiter:
@@ -128,6 +130,10 @@ class FakeProductRepository:
 class FakeAddressRepository:
     def __init__(self, address) -> None:
         self.address = address
+        if address is not None:
+            for field, value in {"city": "Москва", "street": "Контрольная", "house": "7", "apartment": None}.items():
+                if not hasattr(address, field):
+                    setattr(address, field, value)
 
     async def get_by_id(self, *, session, address_id: int):
         return self.address if self.address and self.address.id == address_id else None
@@ -272,6 +278,13 @@ class FakeOrderDetailPaymentRepository:
 class FakeRedisService:
     def __init__(self) -> None:
         self.deleted = []
+        self.values = {}
+
+    async def get(self, key: str):
+        return self.values.get(key)
+
+    async def set(self, key: str, value, ttl_seconds=None):
+        self.values[key] = value
 
     async def delete(self, key: str) -> None:
         self.deleted.append(key)
@@ -523,6 +536,8 @@ async def execute_create_order(
     promo_code=None,
     fail_create=False,
     delivery_cache_service=None,
+    delivery_settings=None,
+    delivery_zone_repository=None,
     user=None,
     use_points=0,
     loyalty_service=None,
@@ -579,7 +594,10 @@ async def execute_create_order(
         stock_service=StockService(),
         promo_code_service=PromoCodeService(),
         delivery_service=DeliveryService(),
-        delivery_cache_service=delivery_cache_service,
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings or SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
+        delivery_zone_repository=delivery_zone_repository or FakeDeliveryZoneRepository(),
+        delivery_zone_service=DeliveryZoneService(),
+        delivery_cache_service=delivery_cache_service or DeliveryCacheService(),
         payment_service=PaymentService(),
         cart_cache_service=cart_cache_service,
         order_cache_service=order_cache_service,
@@ -914,6 +932,10 @@ async def test_create_order_rolls_back_on_error() -> None:
             stock_service=StockService(),
             promo_code_service=PromoCodeService(),
             delivery_service=DeliveryService(),
+            delivery_cache_service=DeliveryCacheService(),
+            delivery_settings_repository=FakeDeliverySettingsRepository(SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
+            delivery_zone_repository=FakeDeliveryZoneRepository(),
+            delivery_zone_service=DeliveryZoneService(),
             payment_service=PaymentService(),
             cart_cache_service=FakeCartCacheService(),
             order_cache_service=FakeOrderCacheService(),
@@ -1435,3 +1457,57 @@ async def test_customer_cancellation_rolls_back_when_status_history_cannot_be_sa
         await execute_cancel_order(order=order, history_repository=history, commiter=commiter)
     assert commiter.rolled_back is True
     assert commiter.committed is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("free_from,expected_price", [
+    (None, Decimal("37.25")), (Decimal("0"), Decimal("0")),
+    (Decimal("300"), Decimal("0")), (Decimal("300.01"), Decimal("37.25")),
+    (Decimal("360"), Decimal("37.25")),
+])
+async def test_order_uses_zone_quote_and_free_threshold_after_product_discounts(free_from, expected_price):
+    config = SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("17.50"), free_from_amount=free_from)
+    zones = FakeDeliveryZoneRepository(SimpleNamespace(id=1, name="Quoted zone", city="Москва", price=Decimal("37.25")))
+    result = await execute_create_order(delivery_settings=config, delivery_zone_repository=zones)
+    assert result.response.delivery_price == expected_price
+    assert result.order_repository.order.delivery_price == expected_price
+    assert result.response.final_price == Decimal("300") + expected_price
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("minimum", [Decimal("0"), Decimal("300"), Decimal("300.01")])
+async def test_order_uses_configured_minimum_and_preserves_stock_when_below_it(minimum):
+    from source.errors.delivery import DeliveryMinOrderAmountError
+    config = SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=minimum, base_price=Decimal("17.50"), free_from_amount=None)
+    product = build_product()
+    if minimum <= Decimal("300"):
+        result = await execute_create_order(delivery_settings=config, product=product)
+        assert result.response.delivery_price == Decimal("17.50")
+    else:
+        with pytest.raises(DeliveryMinOrderAmountError) as error:
+            await execute_create_order(delivery_settings=config, product=product)
+        assert error.value.min_amount == minimum
+        assert error.value.current_amount == Decimal("300")
+        assert product.stock_quantity == Decimal("10")
+        assert product.reserved_quantity == Decimal("0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["delivery", "pickup"])
+async def test_order_rejects_disabled_fulfillment_method(method):
+    from source.errors.delivery import DeliveryDisabledError
+    config = SimpleNamespace(delivery_enabled=method != "delivery", pickup_enabled=method != "pickup", min_order_amount=Decimal("0"), base_price=Decimal("17.50"), free_from_amount=None)
+    with pytest.raises(DeliveryDisabledError):
+        await execute_create_order(delivery_type=method, delivery_settings=config)
+
+
+@pytest.mark.asyncio
+async def test_order_rejects_addresses_without_a_delivery_zone():
+    from source.errors.delivery import DeliveryUnavailableError
+    zones = FakeDeliveryZoneRepository()
+    zones.zone = None
+    product = build_product()
+    with pytest.raises(DeliveryUnavailableError):
+        await execute_create_order(delivery_zone_repository=zones, product=product)
+    assert product.stock_quantity == Decimal("10")
+    assert product.reserved_quantity == Decimal("0")
