@@ -128,7 +128,7 @@ class PromoCodeRepository:
 class PromoCodeUsageRepository:
     async def count_by_promo_code_id(self, *, session: AsyncSession, promo_code_id: int) -> int:
         result = await session.execute(
-            select(func.count(PromoCodeUsage.id)).where(PromoCodeUsage.promo_code_id == promo_code_id),
+            select(func.count(PromoCodeUsage.id)).where(PromoCodeUsage.promo_code_id == promo_code_id, PromoCodeUsage.status != "cancelled"),
         )
         return int(result.scalar_one())
 
@@ -142,14 +142,14 @@ class PromoCodeUsageRepository:
             return {}
         result = await session.execute(
             select(PromoCodeUsage.promo_code_id, func.count(PromoCodeUsage.id))
-            .where(PromoCodeUsage.promo_code_id.in_(promo_code_ids))
+            .where(PromoCodeUsage.promo_code_id.in_(promo_code_ids), PromoCodeUsage.status != "cancelled")
             .group_by(PromoCodeUsage.promo_code_id),
         )
         return {promo_code_id: count for promo_code_id, count in result.all()}
 
     async def count_by_code(self, *, session: AsyncSession, promo_code_id: int) -> int:
         result = await session.execute(
-            select(func.count(PromoCodeUsage.id)).where(PromoCodeUsage.promo_code_id == promo_code_id),
+            select(func.count(PromoCodeUsage.id)).where(PromoCodeUsage.promo_code_id == promo_code_id, PromoCodeUsage.status != "cancelled"),
         )
         return result.scalar_one()
 
@@ -158,6 +158,7 @@ class PromoCodeUsageRepository:
             select(func.count(PromoCodeUsage.id)).where(
                 PromoCodeUsage.user_id == user_id,
                 PromoCodeUsage.promo_code_id == promo_code_id,
+                PromoCodeUsage.status != "cancelled",
             ),
         )
         return result.scalar_one()

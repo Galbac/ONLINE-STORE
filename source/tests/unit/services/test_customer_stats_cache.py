@@ -32,6 +32,18 @@ async def test_order_changes_drop_related_customer_totals_without_clearing_other
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["invalidate_admin_list", "invalidate_admin_orders"])
+async def test_order_changes_expire_warmed_promo_usage_counts(method):
+    redis = MemoryRedis()
+    redis.values.update({
+        "admin:promo_codes:list:query": "stale usage count",
+        "admin:promo_codes:detail:101": "stale usage count",
+    })
+    await getattr(OrderCacheService(), method)(redis_service=redis)
+    assert redis.values == {"unrelated:settings": "keep"}
+
+
+@pytest.mark.asyncio
 async def test_payment_order_change_expires_warmed_customer_history_and_dashboard_without_touching_other_accounts():
     redis = MemoryRedis()
     redis.values.update({
