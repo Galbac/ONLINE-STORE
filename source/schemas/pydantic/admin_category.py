@@ -37,7 +37,7 @@ class AdminCategoryCreateRequest(BaseModel):
     description: str | None = None
     parent_id: DatabaseId | None = Field(default=None, ge=1)
     image_id: DatabaseId | None = Field(default=None, ge=1)
-    sort_order: int = Field(default=0, ge=0)
+    sort_order: int = Field(default=0, ge=0, le=2**31 - 1)
     is_active: bool = True
     meta_title: str | None = Field(default=None, max_length=255)
     meta_description: str | None = Field(default=None, max_length=500)
@@ -86,7 +86,7 @@ class AdminCategoryUpdateRequest(BaseModel):
     description: str | None = None
     parent_id: DatabaseId | None = Field(default=None, ge=1)
     image_id: DatabaseId | None = Field(default=None, ge=1)
-    sort_order: int | None = Field(default=None, ge=0)
+    sort_order: int | None = Field(default=None, ge=0, le=2**31 - 1)
     is_active: bool | None = None
     meta_title: str | None = Field(default=None, max_length=255)
     meta_description: str | None = Field(default=None, max_length=500)
@@ -136,7 +136,7 @@ class AdminCategoryUpdateRequest(BaseModel):
 class AdminCategorySortItemRequest(BaseModel):
     category_id: DatabaseId = Field(gt=0)
     parent_id: DatabaseId | None = Field(default=None, gt=0)
-    sort_order: int = Field(ge=0)
+    sort_order: int = Field(ge=0, le=2**31 - 1)
 
 
 class AdminCategorySortRequest(BaseModel):

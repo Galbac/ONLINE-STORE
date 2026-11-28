@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategoryUpdateRequest
+from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategorySortRequest, AdminCategoryUpdateRequest
 from source.schemas.pydantic.product import ProductListQueryParams
 from source.tests.unit.services.test_admin_category_service import (
     build_category_repository,
@@ -11,7 +11,7 @@ from source.tests.unit.services.test_admin_category_service import (
 )
 
 
-@pytest.mark.parametrize('schema', [AdminCategoryCreateRequest, AdminCategoryUpdateRequest])
+@pytest.mark.parametrize('schema', [AdminCategoryCreateRequest, AdminCategorySortRequest, AdminCategoryUpdateRequest])
 @pytest.mark.parametrize('name', ['   ', '\t\n', '\u2003\u2003'])
 def test_category_rejects_blank_name_after_normalization(schema, name):
     with pytest.raises(ValidationError):
@@ -62,3 +62,27 @@ async def test_category_update_returns_same_detail_values_as_reload():
     for field in ['name', 'slug', 'description', 'parent_id', 'children', 'image', 'image_url', 'seo', 'products_count']:
         assert getattr(response, field) == getattr(loaded, field), field
     assert response.products_count == 120
+
+
+@pytest.mark.parametrize('operation', ['create', 'update', 'sort'])
+@pytest.mark.parametrize('value', [-1, 2**31, 2**63])
+def test_category_sort_order_rejects_values_outside_database_integer(operation, value):
+    with pytest.raises(ValidationError):
+        if operation == 'create':
+            AdminCategoryCreateRequest(name='Category', sort_order=value)
+        elif operation == 'update':
+            AdminCategoryUpdateRequest(sort_order=value)
+        else:
+            AdminCategorySortRequest(items=[{'category_id': 1, 'parent_id': None, 'sort_order': value}])
+
+
+@pytest.mark.parametrize('operation', ['create', 'update', 'sort'])
+@pytest.mark.parametrize('value', [0, 1, 2**31 - 1])
+def test_category_sort_order_accepts_database_integer_boundaries(operation, value):
+    if operation == 'create':
+        request = AdminCategoryCreateRequest(name='Category', sort_order=value)
+    elif operation == 'update':
+        request = AdminCategoryUpdateRequest(sort_order=value)
+    else:
+        request = AdminCategorySortRequest(items=[{'category_id': 1, 'parent_id': None, 'sort_order': value}]).items[0]
+    assert request.sort_order == value
