@@ -320,7 +320,8 @@ class ProfileService:
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
-        if not user.is_active or user.is_deleted:
+        await session.refresh(user, with_for_update=True)
+        if not user.is_active or user.is_deleted or user.is_blocked:
             raise InactiveUserError
 
         address = await address_repository.get_by_id(
@@ -382,7 +383,8 @@ class ProfileService:
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
-        if not user.is_active or user.is_deleted:
+        await session.refresh(user, with_for_update=True)
+        if not user.is_active or user.is_deleted or user.is_blocked:
             raise InactiveUserError
 
         address = await address_repository.get_by_id(
@@ -440,7 +442,8 @@ class ProfileService:
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
-        if not user.is_active or user.is_deleted:
+        await session.refresh(user, with_for_update=True)
+        if not user.is_active or user.is_deleted or user.is_blocked:
             raise InactiveUserError
 
         addresses_count = await address_repository.count_by_user_id(

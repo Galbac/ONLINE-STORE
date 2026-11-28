@@ -564,7 +564,7 @@ async def execute_create_address(
     data: AddressCreateRequest | None = None,
 ) -> AddressResponse:
     return await ProfileService().create_address(
-        session=SimpleNamespace(info={}),
+        session=SimpleNamespace(info={}, refresh=AsyncMock()),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -596,7 +596,7 @@ async def execute_update_address(
     data: AddressUpdateRequest | None = None,
 ) -> AddressResponse:
     return await ProfileService().update_address(
-        session=SimpleNamespace(info={}),
+        session=SimpleNamespace(info={}, refresh=AsyncMock()),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
@@ -617,7 +617,7 @@ async def execute_delete_address(
     address_id: int = 1,
 ) -> None:
     await ProfileService().delete_address(
-        session=SimpleNamespace(info={}),
+        session=SimpleNamespace(info={}, refresh=AsyncMock()),
         redis_service=redis_service or FakeRedisService(),
         profile_cache_service=ProfileCacheService(),
         user_repository=user_repository,
