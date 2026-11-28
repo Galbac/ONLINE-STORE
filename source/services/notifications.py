@@ -92,11 +92,13 @@ class EmailService:
         message["Subject"] = f"{code} — ваш код подтверждения в Grocery Store"
         message["From"] = from_email
         message["To"] = email
+        ttl_seconds = settings.register_otp.otp_ttl_seconds
+        lifetime = f"{ttl_seconds // 60} мин." if ttl_seconds % 60 == 0 else f"{ttl_seconds} сек."
 
         plain_text = (
             f"Здравствуйте!\n\n"
             f"Ваш проверочный код для регистрации в Grocery Store: {code}\n\n"
-            f"Код действителен в течение 10 минут. Никому не сообщайте его.\n\n"
+            f"Код действителен в течение {lifetime} Никому не сообщайте его.\n\n"
             f"С уважением,\nКоманда Grocery Store"
         )
         message.set_content(plain_text)
@@ -143,7 +145,7 @@ class EmailService:
                 <tr>
                   <td>
                     <p style="margin: 0 0 4px; font-size: 12.5px; color: #334155;">
-                      ⏱ <strong>Срок действия:</strong> код активен <strong>10 минут</strong>.
+                      ⏱ <strong>Срок действия:</strong> код активен <strong>{lifetime}</strong>
                     </p>
                     <p style="margin: 0; font-size: 12.5px; color: #334155;">
                       🔒 <strong>Безопасность:</strong> никогда и никому не передавайте этот код.
