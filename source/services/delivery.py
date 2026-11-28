@@ -97,6 +97,13 @@ class DeliveryService:
             user_id=user_id,
             data=data,
         )
+        delivery_settings = await delivery_settings_repository.get_settings(session=session)
+        if delivery_settings is None:
+            delivery_settings = self._default_settings()
+        if not delivery_settings.delivery_enabled:
+            raise DeliveryDisabledError
+        if Decimal("0") < data.order_amount < delivery_settings.min_order_amount:
+            raise DeliveryMinOrderAmountError(min_amount=delivery_settings.min_order_amount, current_amount=data.order_amount)
         query_hash = build_query_hash(
             {
                 **address,
@@ -109,14 +116,6 @@ class DeliveryService:
         )
         if cached_response is not None:
             return cached_response
-
-        delivery_settings = await delivery_settings_repository.get_settings(session=session)
-        if delivery_settings is None:
-            delivery_settings = self._default_settings()
-        if not delivery_settings.delivery_enabled:
-            raise DeliveryDisabledError
-        if Decimal("0") < data.order_amount < delivery_settings.min_order_amount:
-            raise DeliveryMinOrderAmountError(min_amount=delivery_settings.min_order_amount, current_amount=data.order_amount)
 
         zone = await delivery_zone_service.find_zone_by_address(
             session=session,

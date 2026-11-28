@@ -732,6 +732,7 @@ class AdminDeliveryService:
         delivery_cache_service: DeliveryCacheService,
     ) -> None:
         await admin_delivery_cache_service.invalidate_settings(redis_service=redis_service)
+        await redis_service.delete("admin:settings")
         await admin_delivery_cache_service.invalidate_zones(redis_service=redis_service)
         await delivery_cache_service.invalidate_options(redis_service=redis_service)
         await delivery_cache_service.invalidate_calculate(redis_service=redis_service)

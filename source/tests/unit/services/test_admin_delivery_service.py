@@ -928,6 +928,7 @@ async def test_admin_delivery_settings_update_invalidates_cache() -> None:
     result = await update_settings()
 
     assert "admin:delivery:settings" in result.redis_service.deleted
+    assert "admin:settings" in result.redis_service.deleted
     assert "delivery:options" in result.redis_service.deleted
     assert "delivery:calculate:*" in result.redis_service.deleted
     assert "delivery:time_slots:*" in result.redis_service.deleted

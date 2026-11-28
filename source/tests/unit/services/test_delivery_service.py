@@ -540,6 +540,22 @@ async def test_calculate_delivery_returns_cached_response() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field,value,error", [
+    ("delivery_enabled", False, DeliveryDisabledError),
+    ("min_order_amount", Decimal("3000"), DeliveryMinOrderAmountError),
+])
+async def test_current_delivery_constraints_override_a_previously_cached_quote(field, value, error):
+    redis_service = FakeRedisService()
+    repository = FakeDeliverySettingsRepository()
+    quote = await execute_calculate(redis_service=redis_service, delivery_settings_repository=repository)
+    assert quote.available
+    assert any(key.startswith("delivery:calculate:") for key in redis_service.values)
+    setattr(repository.delivery_settings, field, value)
+    with pytest.raises(error):
+        await execute_calculate(redis_service=redis_service, delivery_settings_repository=repository)
+
+
+@pytest.mark.asyncio
 async def test_get_pickup_points_success() -> None:
     response = await execute_get_pickup_points()
 

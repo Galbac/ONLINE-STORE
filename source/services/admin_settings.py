@@ -181,6 +181,9 @@ class AdminSettingsService:
         await settings_cache_service.invalidate_admin_settings(redis_service=redis_service)
         await settings_cache_service.invalidate_public_settings(redis_service=redis_service)
         await delivery_cache_service.invalidate_options(redis_service=redis_service)
+        await delivery_cache_service.invalidate_calculate(redis_service=redis_service)
+        await delivery_cache_service.invalidate_time_slots(redis_service=redis_service)
+        await redis_service.delete("admin:delivery:settings")
         await cart_cache_service.invalidate_all_summaries(redis_service=redis_service)
 
         return self._build_response(
