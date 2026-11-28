@@ -2889,7 +2889,12 @@ async def get_admin_order_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
 
 
-@router.get("/orders/{order_id}/print", status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}/print",
+    response_model=AdminOrderPrintResponse,
+    responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+    status_code=status.HTTP_200_OK,
+)
 @inject
 async def get_admin_order_print(
     token_payload: dict = Depends(verify_access_token),

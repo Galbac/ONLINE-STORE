@@ -1352,3 +1352,32 @@ async def test_order_print_contains_receiving_date_and_escapes_interval_label() 
     assert "Дата получения: 12.05.2026" in html
     assert "Время получения: &lt;script&gt;" in html
     assert "<script>" not in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quantity,expected", [("1.500", "1,5"), ("1000.000", "1000"), ("0.125", "0,125")])
+async def test_order_print_formats_quantity_without_decimal_padding_or_scientific_notation(quantity, expected) -> None:
+    response = await get_order_print()
+    response.items[0].quantity = Decimal(quantity)
+
+    html = AdminOrderPrintService().render_html(data=response)
+
+    assert f"<td>{expected}</td>" in html
+
+
+@pytest.mark.asyncio
+async def test_order_print_uses_moscow_time_localized_receiving_method_and_ruble_amount() -> None:
+    from datetime import UTC
+
+    response = await get_order_print()
+    response.created_at = datetime(2026, 5, 12, 10, 5, tzinfo=UTC)
+    response.delivery_type = "pickup"
+    response.final_price = Decimal("1234.50")
+
+    html = AdminOrderPrintService().render_html(data=response)
+
+    assert "Дата оформления (МСК): 12.05.2026 13:05" in html
+    assert "Получение: Самовывоз" in html
+    assert "Итого: 1 234,50 ₽" in html
+    assert 'name="viewport"' in html
+    assert "overflow-wrap:anywhere" in html

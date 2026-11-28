@@ -1,5 +1,6 @@
 from html import escape
 
+from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OrderNotFoundError, OrderPrintFormatError
 from source.schemas.pydantic.order import AdminOrderPrintItemResponse, AdminOrderPrintResponse
 from source.services.admin_auth import STAFF_ROLES
@@ -78,10 +79,13 @@ class AdminOrderPrintService:
     def render_html(self, *, data: AdminOrderPrintResponse) -> str:
         delivery_date = data.delivery_date.strftime("%d.%m.%Y") if data.delivery_date is not None else "Не выбрана"
         slot_label = data.delivery_time_slot_label or (f"Интервал №{data.delivery_time_slot_id}" if data.delivery_time_slot_id is not None else "Не выбрано")
+        created_at = data.created_at.astimezone(settings.tz) if data.created_at.tzinfo else data.created_at.replace(tzinfo=settings.tz)
+        delivery_type = {"delivery": "Доставка курьером", "pickup": "Самовывоз"}.get(data.delivery_type, data.delivery_type)
+        final_price = f"{data.final_price:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
         items_html = "\n".join(
             "<tr>"
             f"<td>{escape(item.name)}</td>"
-            f"<td>{escape(str(item.quantity))}</td>"
+            f"<td>{escape(format(item.quantity.normalize(), 'f').replace('.', ','))}</td>"
             f"<td>{escape(item.unit)}</td>"
             f"<td>{escape(item.comment or '')}</td>"
             "</tr>"
@@ -90,26 +94,27 @@ class AdminOrderPrintService:
         return (
             "<!doctype html>"
             "<html lang=\"ru\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>Заказ {escape(data.order_number)}</title>"
             "<style>"
             "body{font-family:Arial,sans-serif;color:#111;margin:24px;}"
             "h1{font-size:22px;margin:0 0 16px;}"
             "table{width:100%;border-collapse:collapse;margin-top:16px;}"
-            "th,td{border:1px solid #ccc;padding:8px;text-align:left;}"
-            ".meta{margin:4px 0;}"
+            "th,td{border:1px solid #ccc;padding:8px;text-align:left;overflow-wrap:anywhere;}"
+            ".meta{margin:4px 0;overflow-wrap:anywhere;}"
             "</style></head><body>"
             f"<h1>Заказ {escape(data.order_number)}</h1>"
-            f"<div class=\"meta\">Дата оформления: {escape(data.created_at.isoformat())}</div>"
+            f"<div class=\"meta\">Дата оформления (МСК): {escape(created_at.strftime('%d.%m.%Y %H:%M'))}</div>"
             f"<div class=\"meta\">Дата получения: {escape(delivery_date)}</div>"
             f"<div class=\"meta\">Время получения: {escape(slot_label)}</div>"
             f"<div class=\"meta\">Клиент: {escape(data.customer_name)}</div>"
             f"<div class=\"meta\">Телефон: {escape(data.customer_phone)}</div>"
-            f"<div class=\"meta\">Получение: {escape(data.delivery_type)}</div>"
+            f"<div class=\"meta\">Получение: {escape(delivery_type)}</div>"
             f"<div class=\"meta\">Адрес: {escape(data.address or '')}</div>"
             f"<div class=\"meta\">Комментарий: {escape(data.comment or '')}</div>"
             "<table><thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Комментарий</th></tr></thead>"
             f"<tbody>{items_html}</tbody></table>"
-            f"<div class=\"meta\">Итого: {escape(str(data.final_price))}</div>"
+            f"<div class=\"meta\">Итого: {escape(final_price)}</div>"
             "</body></html>"
         )
 
