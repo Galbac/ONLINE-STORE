@@ -44,6 +44,11 @@ class FakeSession:
                 if refresh_token.revoked_at is None:
                     refresh_token.revoked_at = now
             return FakeScalarResult(None)
+        if any(column.get("entity") is User for column in getattr(statement, "column_descriptions", [])):
+            for index, value in enumerate(self.execute_results):
+                if isinstance(value, User):
+                    return FakeScalarResult(self.execute_results.pop(index))
+            return FakeScalarResult(None)
         value = self.execute_results.pop(0) if self.execute_results else None
         return FakeScalarResult(value)
 

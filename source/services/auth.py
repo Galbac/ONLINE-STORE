@@ -235,7 +235,7 @@ class AuthService:
         session: AsyncSession,
         data: UserLoginRequest,
     ) -> AuthResponse:
-        user = await self._get_user_by_login(session=session, login=data.login)
+        user = await self._get_user_by_login(session=session, login=data.login, for_update=True)
         if user is None:
             raise InvalidCredentialsError
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
@@ -298,6 +298,8 @@ class AuthService:
             raise InvalidRefreshTokenError from error
         await self._check_refresh_rate_limit(redis_service=redis_service, user_id=user_id)
 
+        # Credential changes and token rotation must lock the user before refresh rows.
+        user = await self._get_user_by_id(session=session, user_id=user_id, for_update=True)
         token = await self._get_refresh_token(session=session, refresh_token=data.refresh_token)
         if token is None:
             await self._log_auth_security_event(
@@ -351,7 +353,6 @@ class AuthService:
             )
             raise InvalidRefreshTokenError
 
-        user = await self._get_user_by_id(session=session, user_id=user_id)
         if user is None:
             raise RefreshTokenUserNotFoundError
         if not user.is_active or user.is_deleted:
@@ -476,7 +477,10 @@ class AuthService:
         if not isinstance(user_id, int):
             raise InvalidPasswordResetTokenError
 
-        user = await self._get_user_by_id(session=session, user_id=user_id)
+        user = await self._get_user_by_id(session=session, user_id=user_id, for_update=True)
+        # Another reset may have consumed the token while this request waited for the row.
+        if await redis_service.get(token_key) is None:
+            raise InvalidPasswordResetTokenError
         if user is None:
             raise PasswordResetUserNotFoundError
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
@@ -505,6 +509,7 @@ class AuthService:
         ip_address: str,
         access_token: str | None,
     ) -> MessageResponse:
+        await session.refresh(user, with_for_update=True)
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
@@ -670,10 +675,14 @@ class AuthService:
         *,
         session: AsyncSession,
         login: str,
+        for_update: bool = False,
     ) -> User | None:
         normalized_login = self._normalize_login(login)
         condition = User.email == normalized_login.lower() if "@" in normalized_login else User.phone == normalized_login
-        result = await session.execute(select(User).where(condition))
+        statement = select(User).where(condition)
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        result = await session.execute(statement)
         return result.scalar_one_or_none()
 
     async def _get_user_by_id(
@@ -681,8 +690,12 @@ class AuthService:
         *,
         session: AsyncSession,
         user_id: int,
+        for_update: bool = False,
     ) -> User | None:
-        result = await session.execute(select(User).where(User.id == user_id))
+        statement = select(User).where(User.id == user_id)
+        if for_update:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        result = await session.execute(statement)
         return result.scalar_one_or_none()
 
     def _normalize_login(self, login: str) -> str:
@@ -880,6 +893,6 @@ class AuthService:
     ) -> RefreshToken | None:
         token_hash = sha256(refresh_token.encode("utf-8")).hexdigest()
         result = await session.execute(
-            select(RefreshToken).where(RefreshToken.token_hash == token_hash),
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update(),
         )
         return result.scalar_one_or_none()

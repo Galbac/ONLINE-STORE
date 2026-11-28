@@ -52,6 +52,9 @@ class FakeSession:
     async def flush(self) -> None:
         self.flush_called = True
 
+    async def refresh(self, instance, *, with_for_update=False) -> None:
+        pass
+
 
 class FakeRedisService:
     def __init__(self) -> None:
