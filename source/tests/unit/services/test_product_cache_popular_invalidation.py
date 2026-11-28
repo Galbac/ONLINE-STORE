@@ -41,6 +41,10 @@ async def test_product_changes_remove_warmed_inventory_dashboard_caches(scope: s
         "admin:dashboard:summary": "old active-product and low-stock counts",
         "admin:dashboard:low_stock:page1": "old stock list",
         "admin:dashboard:low_stock:category11": "old filtered stock list",
+        "favorites:42:store4": "old product name and price",
+        "favorites:43:store4": "another customer product card",
+        "cart:42:4": "old cart item price",
+        "cart:summary:42:4": "old total",
         "admin:dashboard:sales:month": "unaffected sales",
         "profile:addresses:42": "unaffected customer addresses",
     }
