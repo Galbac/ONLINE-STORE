@@ -46,11 +46,11 @@ class AdminPopularProductResponse(BaseModel):
 
 class AdminDashboardResponse(BaseModel):
     orders: AdminDashboardOrdersStats
-    sales: AdminDashboardSalesStats
+    sales: AdminDashboardSalesStats | None = Field(description="Продажи доступны с правом admin:dashboard:sales:read; иначе null")
     products: AdminDashboardProductsStats
     users: AdminDashboardUsersStats
-    recent_orders: list[AdminRecentOrderResponse]
-    popular_products: list[AdminPopularProductResponse]
+    recent_orders: list[AdminRecentOrderResponse] = Field(description="Последние заказы; пустой список без права admin:orders:read")
+    popular_products: list[AdminPopularProductResponse] = Field(description="Рейтинг продаж; пустой список без права admin:dashboard:sales:read")
 
 
 class AdminSalesQueryParams(BaseModel):

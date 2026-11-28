@@ -7,6 +7,7 @@ import pytest
 
 from source.config.settings import settings
 from source.services.admin_dashboard import AdminDashboardService
+from source.services.admin_auth import PermissionService
 from source.schemas.pydantic.admin_dashboard import AdminSalesQueryParams
 from pydantic import ValidationError
 
@@ -63,8 +64,7 @@ async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_to
         return result()
 
     session.execute.side_effect = execute
-    permissions = MagicMock()
-    permissions.get_user_permissions.return_value = ["admin:dashboard:read"]
+    permissions = PermissionService()
     return await AdminDashboardService().get_full_analytics(
         session=session, redis_service=AsyncMock(), permission_service=permissions,
         user=SimpleNamespace(is_active=True, is_deleted=False, role="admin"),

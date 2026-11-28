@@ -59,6 +59,14 @@ from source.utils.query_hash import build_query_hash
 
 
 class AdminDashboardService:
+    def _scope_summary(self, *, response: AdminDashboardResponse, permissions: list[str]) -> AdminDashboardResponse:
+        can_read_sales = "admin:dashboard:sales:read" in permissions
+        return response.model_copy(update={
+            "sales": response.sales if can_read_sales else None,
+            "popular_products": response.popular_products if can_read_sales else [],
+            "recent_orders": response.recent_orders if "admin:orders:read" in permissions else [],
+        })
+
     async def get_summary(
         self,
         *,
@@ -75,12 +83,13 @@ class AdminDashboardService:
             raise InactiveUserError
         if user.role not in STAFF_ROLES:
             raise AdminAuthAccessDeniedError
-        if "admin:dashboard:read" not in permission_service.get_user_permissions(role=user.role):
+        permissions = permission_service.get_user_permissions(role=user.role)
+        if "admin:dashboard:read" not in permissions:
             raise AdminAuthAccessDeniedError
 
         cached_summary = await admin_dashboard_cache_service.get_summary(redis_service=redis_service)
         if cached_summary is not None:
-            return cached_summary
+            return self._scope_summary(response=cached_summary, permissions=permissions)
 
         orders_stats = await order_repository.get_dashboard_stats(session=session)
         low_stock_count = await product_repository.count_low_stock(session=session)
@@ -112,7 +121,7 @@ class AdminDashboardService:
             response=response,
             ttl_seconds=settings.admin_dashboard.cache_ttl_seconds,
         )
-        return response
+        return self._scope_summary(response=response, permissions=permissions)
 
     async def get_sales(
         self,
@@ -206,7 +215,8 @@ class AdminDashboardService:
             raise InactiveUserError
         if user.role not in STAFF_ROLES:
             raise AdminAuthAccessDeniedError
-        if "admin:dashboard:read" not in permission_service.get_user_permissions(role=user.role):
+        permissions = permission_service.get_user_permissions(role=user.role)
+        if not {"admin:dashboard:read", "admin:dashboard:sales:read"}.issubset(permissions):
             raise AdminAuthAccessDeniedError
 
         today = datetime.now(settings.tz).date()

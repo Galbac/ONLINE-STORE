@@ -13,6 +13,7 @@ from source.schemas.pydantic.admin_category import AdminCategoryUpdateRequest
 from source.schemas.pydantic.admin_product import AdminProductCreateRequest, AdminProductUpdateRequest
 from source.services.notifications import EmailService
 from source.services.store_catalog import StoreCatalogService
+from source.services.admin_auth import PermissionService
 from source.api.api_v1.views.staff_ops import _validate_operation
 from source.tests.unit.services.test_admin_category_service import update_category, build_category_repository
 from source.tests.unit.services.test_admin_product_service import update_product, build_repository
@@ -195,8 +196,7 @@ async def test_empty_dashboard_does_not_fabricate_metrics_couriers_or_retention(
     result.one.return_value = (None, 0)
     session = AsyncMock()
     session.execute.return_value = result
-    permissions = MagicMock()
-    permissions.get_user_permissions.return_value = ["admin:dashboard:read"]
+    permissions = PermissionService()
     response = await AdminDashboardService().get_full_analytics(
         session=session, user=SimpleNamespace(is_active=True, is_deleted=False, role='admin'),
         permission_service=permissions, redis_service=AsyncMock(), period='week',
@@ -236,8 +236,7 @@ async def test_retention_uses_first_purchase_and_distinguishes_zero_from_future(
     async def execute(statement):
         return months if [column['name'] for column in statement.column_descriptions] == ['user_id', 'purchase_month'] else empty
     session.execute.side_effect = execute
-    permissions = MagicMock()
-    permissions.get_user_permissions.return_value = ['admin:dashboard:read']
+    permissions = PermissionService()
     response = await AdminDashboardService().get_full_analytics(
         session=session, redis_service=AsyncMock(), permission_service=permissions,
         user=SimpleNamespace(is_active=True, is_deleted=False, role='admin'),

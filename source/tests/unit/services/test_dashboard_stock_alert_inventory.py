@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.dialects import sqlite
 
 from source.services.admin_dashboard import AdminDashboardService
+from source.services.admin_auth import PermissionService
 
 
 @pytest.mark.asyncio
@@ -37,8 +38,7 @@ async def test_inventory_excludes_pending_alerts_for_deleted_products() -> None:
         return response
 
     session.execute.side_effect = execute
-    permissions = MagicMock()
-    permissions.get_user_permissions.return_value = ['admin:dashboard:read']
+    permissions = PermissionService()
     try:
         analytics = await AdminDashboardService().get_full_analytics(
             session=session, redis_service=AsyncMock(), permission_service=permissions,
