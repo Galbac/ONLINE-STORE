@@ -122,3 +122,57 @@ async def test_parallel_additions_create_one_line_without_losing_quantity(cart_d
         items = await CartItemRepository().get_by_cart_id(session=session, cart_id=cart_id)
         assert len(items) == 1
         assert items[0].quantity == Decimal(initial_quantity + 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("summary", [False, True])
+async def test_cart_cache_miss_waits_for_pending_mutation_before_caching(cart_database, summary):
+    from types import SimpleNamespace
+    from source.repositories.product import ProductRepository
+    from source.repositories.promo_code import PromoCodeRepository
+    from source.services.cart import CartCalculatorService, CartService
+    from source.services.cart_cache import CartCacheService
+
+    factory, user_id, cart_id, _ = cart_database
+
+    class MemoryRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def set(self, key, value, *, ttl_seconds):
+            self.values[key] = value
+
+    redis = MemoryRedis()
+    cache = CartCacheService()
+    started = asyncio.Event()
+
+    async def read():
+        async with factory() as session:
+            started.set()
+            method = CartService().get_cart_summary if summary else CartService().get_current_cart
+            return await method(
+                session=session, redis_service=redis, cart_cache_service=cache,
+                cart_repository=CartRepository(), cart_item_repository=CartItemRepository(),
+                product_repository=ProductRepository(), promo_code_repository=PromoCodeRepository(),
+                cart_calculator_service=CartCalculatorService(),
+                user=SimpleNamespace(id=user_id, is_active=True, is_deleted=False),
+            )
+
+    async with factory() as writer:
+        await CartRepository().get_by_user_id(session=writer, user_id=user_id, for_update=True)
+        item = (await CartItemRepository().get_by_cart_id(session=writer, cart_id=cart_id))[0]
+        item.quantity = Decimal("2")
+        item.total_price = Decimal("2")
+        await writer.flush()
+        task = asyncio.create_task(read())
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await asyncio.sleep(0.1)
+        await writer.commit()
+        response = await asyncio.wait_for(task, timeout=5)
+
+    assert response.total_quantity == Decimal("2")
+    cached = await (cache.get_summary if summary else cache.get_cart)(redis_service=redis, user_id=user_id)
+    assert cached.total_quantity == Decimal("2")

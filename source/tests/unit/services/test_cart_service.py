@@ -74,7 +74,7 @@ class FakeCartRepository:
     async def get_by_id(self, *, session, cart_id: int, for_update: bool = False):
         return next((cart for cart in self.carts_by_user_id.values() if cart.id == cart_id), None)
 
-    async def get_by_user_id(self, *, session, user_id: int):
+    async def get_by_user_id(self, *, session, user_id: int, for_update: bool = False):
         self.requested_user_id = user_id
         return self.carts_by_user_id.get(user_id)
 
@@ -1198,3 +1198,15 @@ async def test_get_cart_summary_is_cached_in_redis() -> None:
 
     assert "cart:summary:1" in redis_service.values
     assert redis_service.ttls["cart:summary:1"] == settings.cart.summary_cache_ttl_seconds
+
+
+@pytest.mark.asyncio
+async def test_absent_cart_summary_is_not_cached_before_a_concurrent_first_addition() -> None:
+    redis = FakeRedisService()
+    repository = FakeCartRepository()
+    repository.carts_by_user_id = {}
+
+    response = await execute_get_cart_summary(redis_service=redis, cart_repository=repository)
+
+    assert response.items_count == 0
+    assert redis.values == {}

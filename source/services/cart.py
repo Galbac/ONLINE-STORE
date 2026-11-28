@@ -191,13 +191,14 @@ class CartService:
             cart_calculator_service=cart_calculator_service,
             user_id=user.id,
         )
-        await cart_cache_service.set_summary(
-            store_id=session.info.get("store_id"),
-            redis_service=redis_service,
-            user_id=user.id,
-            response=response,
-            ttl_seconds=settings.cart.summary_cache_ttl_seconds,
-        )
+        if response.items_count > 0:
+            await cart_cache_service.set_summary(
+                store_id=session.info.get("store_id"),
+                redis_service=redis_service,
+                user_id=user.id,
+                response=response,
+                ttl_seconds=settings.cart.summary_cache_ttl_seconds,
+            )
         return response
 
     async def recalculate_cart_summary(
@@ -211,7 +212,7 @@ class CartService:
         cart_calculator_service: CartCalculatorService,
         user_id: int,
     ) -> CartSummaryResponse:
-        cart = await cart_repository.get_by_user_id(session=session, user_id=user_id)
+        cart = await cart_repository.get_by_user_id(session=session, user_id=user_id, for_update=True)
         if cart is None:
             empty_cart = cart_calculator_service.calculate(cart_id=0, cart_items=[], products_by_id={})
             return cart_calculator_service.calculate_summary(cart=empty_cart)
@@ -477,7 +478,7 @@ class CartService:
         if cached_cart is not None:
             return cached_cart
 
-        cart = await cart_repository.get_by_user_id(session=session, user_id=user.id)
+        cart = await cart_repository.get_by_user_id(session=session, user_id=user.id, for_update=True)
         if cart is None:
             return cart_calculator_service.calculate(cart_id=0, cart_items=[], products_by_id={})
         response = await self.recalculate_current_cart(
