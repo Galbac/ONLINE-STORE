@@ -1,5 +1,6 @@
 from source.schemas.pydantic.order import AdminOrderListResponse, OrderDetailResponse, OrderMyListResponse, OrderStatusResponse
 from source.services.redis import RedisService
+from source.services.profile_cache import ProfileCacheService
 
 
 class OrderCacheService:
@@ -49,6 +50,8 @@ class OrderCacheService:
         await redis_service.delete_by_pattern("admin:orders:list:*")
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern("admin:users:detail:*")
+        await redis_service.delete("admin:dashboard:summary")
+        await redis_service.delete_by_pattern("admin:dashboard:sales:*")
 
     async def get_admin_detail(
         self,
@@ -94,6 +97,8 @@ class OrderCacheService:
         await redis_service.delete_by_pattern("admin:orders:*")
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern("admin:users:detail:*")
+        await redis_service.delete("admin:dashboard:summary")
+        await redis_service.delete_by_pattern("admin:dashboard:sales:*")
 
     async def get_my_orders(
         self,
@@ -172,6 +177,9 @@ class OrderCacheService:
         await self.invalidate_detail(redis_service=redis_service, user_id=user_id, order_id=order_id)
         await self.invalidate_status(redis_service=redis_service, user_id=user_id, order_id=order_id)
         await self.invalidate_my_orders(redis_service=redis_service, user_id=user_id)
+        profile_cache = ProfileCacheService()
+        await profile_cache.invalidate_orders(redis_service=redis_service, user_id=user_id)
+        await profile_cache.delete_summary(redis_service=redis_service, user_id=user_id)
         await redis_service.delete_by_pattern(f"admin:users:{user_id}:orders:*")
         await self.invalidate_admin_list(redis_service=redis_service)
         await self.invalidate_admin_detail(redis_service=redis_service, order_id=order_id)
