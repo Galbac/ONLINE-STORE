@@ -219,6 +219,7 @@ class ProfileService:
         )
         response = ProfileOrderListResponse(
             items=items,
+            status_counts=await order_repository.get_status_counts_by_user_id(session=session, user_id=user.id),
             total=total,
             limit=query.limit,
             offset=query.offset,

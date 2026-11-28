@@ -228,6 +228,12 @@ class FakeOrderRepository:
         self.recent_orders = self.orders
         self.recent_limit: int | None = None
 
+    async def get_status_counts_by_user_id(self, *, session, user_id: int) -> dict[str, int]:
+        counts = {}
+        for order in self._filter_orders(user_id=user_id, query=None):
+            counts[order.status] = counts.get(order.status, 0) + 1
+        return counts
+
     async def count_by_user_id(self, *, session, user_id: int, query: ProfileOrderListQueryParams | None = None) -> int:
         return len(self._filter_orders(user_id=user_id, query=query))
 
@@ -1612,3 +1618,20 @@ async def test_delete_profile_address_invalidates_redis_cache() -> None:
 
     assert "profile:addresses:1:include_deleted:false:limit:50:offset:0" in redis_service.deleted
     assert "profile:summary:1" in redis_service.deleted
+
+
+@pytest.mark.asyncio
+async def test_profile_order_counts_cover_whole_history_and_exclude_other_customers():
+    repository = FakeOrderRepository(orders=[
+        *[build_order(order_id=index, status='cancelled') for index in range(1, 122)],
+        build_order(order_id=122, status='delivered'),
+        build_order(order_id=999, user_id=2, status='new'),
+    ])
+    response = await execute_get_user_orders(
+        user_repository=FakeUserRepository(build_user()),
+        order_repository=repository,
+        query=ProfileOrderListQueryParams(limit=20, offset=100),
+    )
+    assert len(response.items) == 20
+    assert response.total == 122
+    assert response.status_counts == {'cancelled': 121, 'delivered': 1}

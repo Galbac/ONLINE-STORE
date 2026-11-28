@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from types import SimpleNamespace
 
-from sqlalchemy import cast, Date, desc, func, or_, select
+from sqlalchemy import cast, Date, desc, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
@@ -14,6 +14,14 @@ from source.schemas.pydantic.admin_dashboard import AdminRecentOrderResponse, Ad
 from source.schemas.pydantic.profile import ProfileOrderListQueryParams, ProfileOrderShortResponse
 from source.schemas.pydantic.user import AdminUserOrdersQueryParams
 
+
+PROFILE_ORDER_STATUS_GROUPS = {
+    "pending_payment": ("pending_payment",),
+    "new": ("new", "created", "pending", "pending_payment"),
+    "processing": ("processing", "assembling", "assembled", "ready_for_pickup", "confirmed", "in_delivery", "delivering"),
+    "completed": ("delivered", "completed", "done"),
+    "cancelled": ("cancelled", "canceled"),
+}
 
 ACTIVE_ORDER_STATUSES = ("new", "paid", "assembling", "delivering", "in_progress")
 CAPTURED_ORDER_PAYMENT_STATUSES = ("paid", "refunded", "partial_refunded")
@@ -291,6 +299,12 @@ class OrderRepository:
         await session.refresh(order)
         return order
 
+    async def get_status_counts_by_user_id(self, *, session: AsyncSession, user_id: int) -> dict[str, int]:
+        result = await session.execute(
+            select(Order.status, func.count(Order.id)).where(Order.user_id == user_id).group_by(Order.status),
+        )
+        return {status: int(count) for status, count in result.all()}
+
     async def count_by_user_id(
         self,
         *,
@@ -389,7 +403,7 @@ class OrderRepository:
     ) -> list[ProfileOrderShortResponse | OrderShortResponse]:
         statement = select(Order).where(Order.user_id == user_id)
         statement = self._apply_filters(statement, query=query)
-        statement = statement.order_by(desc(Order.created_date)).limit(query.limit).offset(query.offset)
+        statement = statement.order_by(desc(Order.created_date), desc(Order.id)).limit(query.limit).offset(query.offset)
         result = await session.execute(statement)
         if isinstance(query, OrderMyListQueryParams):
             return [self._build_my_order_response(order) for order in result.scalars().all()]
@@ -468,6 +482,15 @@ class OrderRepository:
     def _apply_filters(self, statement, *, query: ProfileOrderListQueryParams | OrderMyListQueryParams | AdminUserOrdersQueryParams | None):
         if query is None:
             return statement
+        search = getattr(query, "q", None)
+        if search:
+            statement = statement.where(or_(
+                func.lower(Order.order_number).contains(search.lower(), autoescape=True),
+                cast(Order.id, String).contains(search, autoescape=True),
+            ))
+        status_group = getattr(query, "status_group", None)
+        if status_group:
+            statement = statement.where(Order.status.in_(PROFILE_ORDER_STATUS_GROUPS[status_group]))
         if query.status is not None:
             statement = statement.where(Order.status == query.status)
         if query.payment_status is not None:

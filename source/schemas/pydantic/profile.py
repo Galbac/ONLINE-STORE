@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -148,6 +149,18 @@ class ProfileOrderShortResponse(BaseModel):
 
 
 class ProfileOrderListQueryParams(BaseModel):
+    q: str | None = Field(default=None, max_length=100)
+    status_group: Literal["pending_payment", "new", "processing", "completed", "cancelled"] | None = None
+
+    @field_validator("q")
+    @classmethod
+    def normalize_search(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\x00" in value:
+            raise ValueError("Поиск не должен содержать нулевой символ")
+        return value.strip().removeprefix("#").strip() or None
+
     status: str | None = Field(default=None, max_length=50)
     payment_status: str | None = Field(default=None, max_length=50)
     delivery_type: str | None = Field(default=None, pattern="^(delivery|pickup)$")
@@ -173,6 +186,7 @@ class ProfileOrderListQueryParams(BaseModel):
 
 class ProfileOrderListResponse(BaseModel):
     items: list[ProfileOrderShortResponse]
+    status_counts: dict[str, int] = Field(default_factory=dict)
     total: int
     limit: int
     offset: int

@@ -144,6 +144,8 @@ async def repeat_profile_order(
 @inject
 async def get_profile_orders(
     current_user: User = Depends(get_current_user),
+    q: str | None = Query(default=None, max_length=100),
+    status_group: str | None = Query(default=None, pattern="^(pending_payment|new|processing|completed|cancelled)$"),
     status_filter: str | None = Query(default=None, alias="status", max_length=50),
     payment_status: str | None = Query(default=None, max_length=50),
     delivery_type: str | None = Query(default=None, pattern="^(delivery|pickup)$"),
@@ -167,6 +169,8 @@ async def get_profile_orders(
             order_repository=order_repository,
             user_id=current_user.id,
             query=ProfileOrderListQueryParams(
+                q=q,
+                status_group=status_group,
                 status=status_filter,
                 payment_status=payment_status,
                 delivery_type=delivery_type,
