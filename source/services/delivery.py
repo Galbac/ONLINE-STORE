@@ -263,6 +263,7 @@ class DeliveryService:
                 description=delivery_settings.pickup_description,
                 price=delivery_settings.pickup_price,
                 has_pickup_points=has_pickup_points,
+                has_time_slots=delivery_settings.has_time_slots,
             ),
         )
 
@@ -409,6 +410,13 @@ class DeliveryTimeSlotService:
             )
             if pickup_point is None:
                 raise PickupPointNotFoundError
+
+        if not delivery_settings.has_time_slots:
+            return DeliveryTimeSlotsResponse(
+                date=query.date,
+                delivery_type=query.delivery_type,
+                items=[],
+            )
 
         query_hash = build_query_hash(query.model_dump())
         cached_time_slots = await delivery_cache_service.get_time_slots(

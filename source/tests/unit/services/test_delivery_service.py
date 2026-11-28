@@ -760,6 +760,47 @@ async def test_get_time_slots_returns_cached_response() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("delivery_type", ["delivery", "pickup"])
+async def test_disabling_time_slots_hides_previously_cached_intervals(delivery_type: str) -> None:
+    redis_service = FakeRedisService()
+    delivery_settings = build_delivery_settings()
+    repository = FakeDeliveryTimeSlotRepository([
+        build_time_slot(slot_id=1, start=time(10), end=time(12), delivery_type=delivery_type),
+    ])
+    query = DeliveryTimeSlotsQueryParams(
+        date=date.today() + timedelta(days=1), delivery_type=delivery_type,
+    )
+    dependencies = dict(
+        redis_service=redis_service,
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings),
+        delivery_time_slot_repository=repository,
+        query=query,
+    )
+    assert len((await execute_get_time_slots(**dependencies)).items) == 1
+    delivery_settings.has_time_slots = False
+
+    response = await execute_get_time_slots(**dependencies)
+
+    assert response.items == []
+    assert response.date == query.date
+    assert response.delivery_type == delivery_type
+    assert repository.get_by_day_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_options_expose_disabled_time_slots_for_both_receiving_methods() -> None:
+    delivery_settings = build_delivery_settings()
+    delivery_settings.has_time_slots = False
+
+    response = await execute_get_options(
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings),
+    )
+
+    assert response.delivery.has_time_slots is False
+    assert response.pickup.has_time_slots is False
+
+
+@pytest.mark.asyncio
 async def test_invalidate_time_slots_deletes_cache() -> None:
     redis_service = FakeRedisService()
     redis_service.values["delivery:time_slots:abc"] = "{}"
