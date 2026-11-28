@@ -654,7 +654,8 @@ class OrderService:
         idempotency_key: str | None = None,
         request_hash: str | None = None,
     ) -> OrderCreateResponse:
-        if not user.is_active or user.is_deleted:
+        await session.refresh(user, with_for_update=True)
+        if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
         store_settings, _ = await settings_repository.get_or_create_default(session=session)

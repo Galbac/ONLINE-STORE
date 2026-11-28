@@ -17,4 +17,4 @@ def product_session(products, *, store_id=None):
         return result
 
     return SimpleNamespace(info={'store_id': store_id}, execute=AsyncMock(side_effect=execute),
-                           flush=AsyncMock(), add=MagicMock(), stocks=stocks)
+                           flush=AsyncMock(), refresh=AsyncMock(), add=MagicMock(), stocks=stocks)
