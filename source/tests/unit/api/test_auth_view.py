@@ -1,6 +1,6 @@
 from datetime import datetime, UTC
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from fastapi import HTTPException
@@ -21,6 +21,7 @@ from source.errors.auth import (
     InvalidCredentialsError,
     InvalidPasswordResetTokenError,
     InvalidRefreshTokenError,
+    UserEmailAlreadyExistsError,
 )
 from source.schemas.pydantic.auth import (
     AuthResponse,
@@ -120,6 +121,11 @@ async def test_register_user_success():
         expires_in=3600,
     )
     commiter = AsyncMock()
+    redis_service = AsyncMock()
+    operations = MagicMock()
+    operations.attach_mock(commiter.commit, "commit")
+    operations.attach_mock(redis_service.delete_by_pattern, "delete_by_pattern")
+    operations.attach_mock(redis_service.delete, "delete")
 
     body = UserRegisterRequest(
         name="Иван",
@@ -136,13 +142,48 @@ async def test_register_user_success():
         session=AsyncMock(),
         commiter=commiter,
         auth_service=AsyncMock(),
-        redis_service=AsyncMock(),
+        redis_service=redis_service,
         auth_register_interactor=interactor,
     )
 
     assert response.id == 1
     assert response.access_token == "access_token_123"
     assert commiter.commit.called
+    assert operations.mock_calls == [
+        call.commit(),
+        call.delete_by_pattern("admin:users:list:*"),
+        call.delete("admin:dashboard:summary"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [UserEmailAlreadyExistsError(), RuntimeError("commit failed")])
+async def test_register_failure_does_not_invalidate_admin_caches(failure):
+    interactor = AsyncMock()
+    commiter = AsyncMock()
+    redis_service = AsyncMock()
+    if isinstance(failure, UserEmailAlreadyExistsError):
+        interactor.execute.side_effect = failure
+        expected_error = HTTPException
+    else:
+        commiter.commit.side_effect = failure
+        expected_error = RuntimeError
+
+    with pytest.raises(expected_error):
+        await unwrap(register_user)(
+            body=UserRegisterRequest(
+                name="Иван", phone="+79991234567", email="ivan@example.com",
+                otp_code="1234", password="SecurePassword123!", agreed_to_privacy=True,
+            ),
+            session=AsyncMock(), commiter=commiter, auth_service=AsyncMock(),
+            redis_service=redis_service, auth_register_interactor=interactor,
+        )
+
+    redis_service.delete_by_pattern.assert_not_awaited()
+    redis_service.delete.assert_not_awaited()
+    if isinstance(failure, UserEmailAlreadyExistsError):
+        commiter.commit.assert_not_awaited()
+        commiter.rollback.assert_awaited_once()
 
 
 # ---------------------------------------------------------

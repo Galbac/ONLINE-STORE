@@ -194,6 +194,8 @@ async def register_user(
             data=body,
         )
         await commiter.commit()
+        await redis_service.delete_by_pattern("admin:users:list:*")
+        await redis_service.delete("admin:dashboard:summary")
         return response
     except RegisterEmailRequiredError as error:
         await commiter.rollback()

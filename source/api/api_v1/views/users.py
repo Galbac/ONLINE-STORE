@@ -135,6 +135,8 @@ async def update_user_me(
             data=body,
         )
         await commiter.commit()
+        await redis_service.delete_by_pattern("admin:users:list:*")
+        await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
         return response
     except EmptyUserProfileUpdateError as error:
         await commiter.rollback()
@@ -220,6 +222,9 @@ async def delete_user_me(
             access_token=access_token or None,
         )
         await commiter.commit()
+        await redis_service.delete_by_pattern("admin:users:list:*")
+        await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
+        await redis_service.delete("admin:dashboard:summary")
         return MessageResponse(message="Аккаунт успешно удалён")
     except UserDeleteConfirmationRequiredError as error:
         await commiter.rollback()
@@ -374,4 +379,6 @@ async def update_marketing_consent(
         ip_address=client_ip,
     )
     await commiter.commit()
+    await redis_service.delete_by_pattern("admin:users:list:*")
+    await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
     return response
