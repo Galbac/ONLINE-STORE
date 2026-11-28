@@ -1,9 +1,10 @@
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import desc, func, select
 
 from source.config.settings import settings
+from source.utils.date_range import validate_date_range
 from source.db.models.category import Category
 from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
@@ -238,6 +239,7 @@ class AdminDashboardService:
             actual_from = today - timedelta(days=6)
             actual_to = today
 
+        validate_date_range(date_from=actual_from, date_to=actual_to)
         datetime_from = datetime.combine(actual_from, time.min, tzinfo=settings.tz)
         datetime_to = datetime.combine(actual_to, time.max, tzinfo=settings.tz)
 
@@ -902,7 +904,10 @@ class AdminDashboardService:
             Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
         ).group_by(Order.user_id)
         user_orders_res = await session.execute(user_orders_stmt)
-        twenty_one_days_ago = datetime_to - timedelta(days=21)
+        try:
+            twenty_one_days_ago = datetime_to - timedelta(days=21)
+        except OverflowError:
+            twenty_one_days_ago = datetime.min.replace(tzinfo=UTC)
 
         for _uid, cnt, spent, last_order in user_orders_res.all():
             spent_dec = Decimal(str(spent or 0))

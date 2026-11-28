@@ -64,7 +64,10 @@ class AdminSalesQueryParams(BaseModel):
         if self.date_to is None:
             self.date_to = today
         if self.date_from is None:
-            self.date_from = self.date_to - timedelta(days=29)
+            try:
+                self.date_from = self.date_to - timedelta(days=29)
+            except OverflowError as error:
+                raise ValueError("Даты выходят за поддерживаемый диапазон") from error
         validate_date_range(date_from=self.date_from, date_to=self.date_to)
         return self
 

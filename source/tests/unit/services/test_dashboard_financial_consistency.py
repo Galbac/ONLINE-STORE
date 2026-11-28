@@ -7,6 +7,8 @@ import pytest
 
 from source.config.settings import settings
 from source.services.admin_dashboard import AdminDashboardService
+from source.schemas.pydantic.admin_dashboard import AdminSalesQueryParams
+from pydantic import ValidationError
 
 
 def result(rows=(), orders=()):
@@ -31,7 +33,7 @@ def order(order_id, amount, payment_status, *, day=10, method="online", discount
     )
 
 
-async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_total=Decimal("0"), dead=(), fail_on=None, retained_points=0):
+async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_total=Decimal("0"), dead=(), fail_on=None, retained_points=0, date_from=date(2026, 11, 10), date_to=date(2026, 11, 11)):
     session = AsyncMock()
 
     async def execute(statement):
@@ -66,8 +68,33 @@ async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_to
     return await AdminDashboardService().get_full_analytics(
         session=session, redis_service=AsyncMock(), permission_service=permissions,
         user=SimpleNamespace(is_active=True, is_deleted=False, role="admin"),
-        period="custom", date_from=date(2026, 11, 10), date_to=date(2026, 11, 11),
+        period="custom", date_from=date_from, date_to=date_to,
     )
+
+
+def test_sales_default_window_before_calendar_start_is_validation_error():
+    with pytest.raises(ValidationError):
+        AdminSalesQueryParams(date_to=date.min)
+
+
+def test_sales_rejects_local_midnight_that_cannot_be_encoded_as_utc():
+    with pytest.raises(ValidationError):
+        AdminSalesQueryParams(date_from=date.min, date_to=date.min)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("day", [2, 21, 22])
+async def test_analytics_early_calendar_dates_do_not_underflow_rfm_window(day):
+    response = await analytics([], date_from=date(1, 1, day), date_to=date(1, 1, day))
+    assert response.financial.total_revenue == Decimal("0")
+    assert response.date_from == date(1, 1, day)
+    assert response.rfm_segments.at_risk_count == 0
+
+
+@pytest.mark.asyncio
+async def test_analytics_rejects_utc_overflow_before_querying_database():
+    with pytest.raises(ValueError, match="поддерживаемый диапазон"):
+        await analytics([], date_from=date.min, date_to=date.min)
 
 
 @pytest.mark.asyncio

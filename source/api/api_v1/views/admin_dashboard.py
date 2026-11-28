@@ -3919,6 +3919,8 @@ async def get_admin_dashboard_analytics(
             date_from=date_from,
             date_to=date_to,
         )
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверные даты") from error
     except AdminAuthAccessDeniedError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
     except InactiveUserError as error:
