@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from source.config.settings import settings
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationOffset, PaginationPage
 from source.schemas.pydantic.product import ProductShortResponse
 
@@ -185,9 +186,16 @@ class AdminDiscountCreateRequest(BaseModel):
     category_ids: list[DatabaseId] | None = None
     discount_type: DiscountValueType
     discount_value: MoneyAmount = Field(gt=0)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
+    ends_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
     is_active: bool = True
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def normalize_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=settings.tz)
+        return value
 
     @field_validator("discount_type", mode="before")
     @classmethod
@@ -234,9 +242,16 @@ class AdminDiscountUpdateRequest(BaseModel):
     category_ids: list[DatabaseId] | None = None
     discount_type: DiscountValueType | None = None
     discount_value: MoneyAmount | None = Field(default=None, gt=0)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
+    ends_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
     is_active: bool | None = None
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def normalize_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=settings.tz)
+        return value
 
     @field_validator("discount_type", mode="before")
     @classmethod

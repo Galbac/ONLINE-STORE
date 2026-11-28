@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
+from source.config.settings import settings
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage
 from source.schemas.pydantic.cart import CartResponse
 
@@ -106,11 +107,18 @@ class AdminPromoCodeCreateRequest(BaseModel):
     max_discount_amount: MoneyAmount | None = Field(default=None, ge=0)
     usage_limit: int | None = Field(default=None, ge=1)
     user_usage_limit: int | None = Field(default=None, ge=1)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
+    ends_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
     is_active: bool = True
     product_ids: list[DatabaseId] = Field(default_factory=list)
     category_ids: list[DatabaseId] = Field(default_factory=list)
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def normalize_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=settings.tz)
+        return value
 
     @field_validator("discount_type", mode="before")
     @classmethod
@@ -168,11 +176,18 @@ class AdminPromoCodeUpdateRequest(BaseModel):
     max_discount_amount: MoneyAmount | None = Field(default=None, ge=0)
     usage_limit: int | None = Field(default=None, ge=1)
     user_usage_limit: int | None = Field(default=None, ge=1)
-    starts_at: datetime | None = None
-    ends_at: datetime | None = None
+    starts_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
+    ends_at: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
     is_active: bool | None = None
     product_ids: list[DatabaseId] | None = None
     category_ids: list[DatabaseId] | None = None
+
+    @field_validator("starts_at", "ends_at")
+    @classmethod
+    def normalize_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=settings.tz)
+        return value
 
     @field_validator("discount_type", mode="before")
     @classmethod
