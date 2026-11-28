@@ -252,6 +252,9 @@ class AdminDiscountService:
                 category_ids=category_ids,
             )
 
+        products = await discount_product_repository.get_products(session=session, discount_id=created_discount.id)
+        categories = await discount_category_repository.get_categories(session=session, discount_id=created_discount.id)
+
         await audit_log_service.log_action(
             session=session,
             audit_log_repository=admin_audit_log_repository,
@@ -276,7 +279,7 @@ class AdminDiscountService:
             admin_discount_cache_service=admin_discount_cache_service,
         )
 
-        return self._build_discount_detail_response(discount=created_discount)
+        return self._build_discount_detail_response(discount=created_discount, products=products, categories=categories)
 
     async def update_discount(
         self,

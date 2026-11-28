@@ -687,6 +687,23 @@ async def test_admin_create_category_discount_success() -> None:
     assert category_repository.created == [(1, [2])]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["product", "category", "cart"])
+async def test_admin_create_discount_returns_the_actual_linked_entities(target) -> None:
+    products = [SimpleNamespace(id=55, name="Первый товар", price=Decimal("150")), SimpleNamespace(id=56, name="Второй товар", price=Decimal("200"))] if target == "product" else []
+    categories = [SimpleNamespace(id=2, name="Первая категория"), SimpleNamespace(id=3, name="Вторая категория")] if target == "category" else []
+    result = await create_discount(
+        data=AdminDiscountCreateRequest(name="Связи в ответе создания", type=target, product_ids=[p.id for p in products], category_ids=[c.id for c in categories], discount_type="percent", discount_value="20"),
+        product_repository=FakeProductRepository(product_ids=[p.id for p in products]),
+        category_repository=FakeCategoryRepository(category_ids=[c.id for c in categories]),
+        discount_product_repository=FakeDiscountProductRepository(products=products),
+        discount_category_repository=FakeDiscountCategoryRepository(categories=categories),
+    )
+    assert [(p.id, p.name, p.price) for p in result.response.products] == [(p.id, p.name, p.price) for p in products]
+    assert [(c.id, c.name) for c in result.response.categories] == [(c.id, c.name) for c in categories]
+    assert result.commiter.committed is True
+
+
 def test_admin_create_discount_percent_above_100_error() -> None:
     with pytest.raises(ValidationError):
         AdminDiscountCreateRequest(
