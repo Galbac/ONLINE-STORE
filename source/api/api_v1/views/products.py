@@ -582,7 +582,7 @@ async def get_products(
     page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=settings.products.list_default_limit, ge=1, le=settings.products.list_max_limit),
     category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
-    category_slug: str | None = Query(default=None, min_length=2, max_length=150),
+    category_slug: str | None = Query(default=None, min_length=2, max_length=200),
     in_stock: bool | None = None,
     min_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),
     max_price: PriceFilter | None = Query(default=None, ge=0, le=Decimal("9999999999.99")),

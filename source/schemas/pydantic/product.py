@@ -17,7 +17,7 @@ class ProductListQueryParams(BaseModel):
     page: PaginationPage = Field(default=1, ge=1)
     limit: int = Field(default=24, ge=1, le=100)
     category_id: DatabaseId | None = Field(default=None, ge=1)
-    category_slug: str | None = Field(default=None, min_length=2, max_length=150)
+    category_slug: str | None = Field(default=None, min_length=2, max_length=200)
     in_stock: bool | None = None
     min_price: PriceFilter | None = Field(default=None, ge=0)
     max_price: PriceFilter | None = Field(default=None, ge=0)

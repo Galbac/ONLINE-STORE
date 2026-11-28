@@ -47,17 +47,20 @@ class AdminCategoryCreateRequest(BaseModel):
     @classmethod
     def unpack_seo_payload(cls, data: Any) -> Any:
         if isinstance(data, dict):
+            data = dict(data)
             seo = data.get("seo")
             if isinstance(seo, dict):
-                if not data.get("meta_title") and seo.get("meta_title"):
+                if "meta_title" not in data and "meta_title" in seo:
                     data["meta_title"] = seo["meta_title"]
-                if not data.get("meta_description") and seo.get("meta_description"):
+                if "meta_description" not in data and "meta_description" in seo:
                     data["meta_description"] = seo["meta_description"]
         return data
 
     @model_validator(mode="after")
     def normalize_strings(self) -> "AdminCategoryCreateRequest":
         self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("Название категории не может быть пустым")
         if self.slug is not None:
             self.slug = self.slug.strip()
             if not self.slug:
@@ -93,11 +96,12 @@ class AdminCategoryUpdateRequest(BaseModel):
     @classmethod
     def unpack_seo_payload(cls, data: Any) -> Any:
         if isinstance(data, dict):
+            data = dict(data)
             seo = data.get("seo")
             if isinstance(seo, dict):
-                if not data.get("meta_title") and seo.get("meta_title"):
+                if "meta_title" not in data and "meta_title" in seo:
                     data["meta_title"] = seo["meta_title"]
-                if not data.get("meta_description") and seo.get("meta_description"):
+                if "meta_description" not in data and "meta_description" in seo:
                     data["meta_description"] = seo["meta_description"]
         return data
 
@@ -108,6 +112,8 @@ class AdminCategoryUpdateRequest(BaseModel):
                 raise ValueError(f"{field} cannot be null")
         if self.name is not None:
             self.name = self.name.strip()
+            if not self.name:
+                raise ValueError("Название категории не может быть пустым")
         if self.slug is not None:
             self.slug = self.slug.strip()
             if not self.slug:

@@ -157,6 +157,9 @@ class FakeCategoryRepository:
             is_active=data.is_active,
             is_deleted=False,
             created_date=datetime(2026, 5, 12, 10),
+            updated_date=datetime(2026, 5, 12, 10),
+            meta_title=data.meta_title,
+            meta_description=data.meta_description,
         )
         self.categories.append(category)
         return category
@@ -308,6 +311,7 @@ async def create_category(
     redis_service=None,
     user=None,
     category_repository=None,
+    product_repository=None,
     upload_repository=None,
     audit_log_repository=None,
     commiter=None,
@@ -332,6 +336,7 @@ async def create_category(
         commiter=commiter or FakeCommiter(),
         permission_service=PermissionService(),
         category_repository=category_repository or build_category_repository(),
+        product_repository=product_repository or FakeProductRepository(counts_by_category_id={}),
         upload_repository=upload_repository or FakeUploadRepository(),
         admin_audit_log_repository=audit_log_repository or FakeAuditLogRepository(),
         audit_log_service=AuditLogService(),
@@ -368,6 +373,7 @@ async def update_category(
     redis_service=None,
     user=None,
     category_repository=None,
+    product_repository=None,
     upload_repository=None,
     audit_log_repository=None,
     commiter=None,
@@ -394,6 +400,7 @@ async def update_category(
         commiter=commiter or FakeCommiter(),
         permission_service=PermissionService(),
         category_repository=category_repository or build_category_repository(),
+        product_repository=product_repository or FakeProductRepository(counts_by_category_id={1: 120, 2: 95, 11: 25, 111: 8, 12: 10, 99: 3}),
         upload_repository=upload_repository or FakeUploadRepository(),
         admin_audit_log_repository=audit_log_repository or FakeAuditLogRepository(),
         audit_log_service=AuditLogService(),

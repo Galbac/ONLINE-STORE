@@ -180,6 +180,7 @@ class AdminCategoryService:
             parent=parent,
             children=children,
             image=image,
+            image_url=category.image_url,
             sort_order=category.sort_order,
             is_active=category.is_active,
             products_count=await product_repository.count_by_category_id(
@@ -187,6 +188,8 @@ class AdminCategoryService:
                 category_id=category.id,
             ),
             seo=seo,
+            created_at=category.created_date,
+            updated_at=category.updated_date,
         )
         await admin_category_cache_service.set_detail(
             redis_service=redis_service,
@@ -206,6 +209,7 @@ class AdminCategoryService:
         commiter,
         permission_service,
         category_repository,
+        product_repository,
         upload_repository,
         admin_audit_log_repository,
         audit_log_service,
@@ -258,16 +262,16 @@ class AdminCategoryService:
         await admin_category_cache_service.invalidate_all(redis_service=redis_service)
         await category_cache_service.invalidate_all(redis_service=redis_service)
 
-        return AdminCategoryDetailResponse(
-            id=category.id,
-            name=category.name,
-            slug=category.slug,
-            description=category.description,
-            parent_id=category.parent_id,
-            image_url=category.image_url,
-            sort_order=category.sort_order,
-            is_active=category.is_active,
-            created_at=category.created_date,
+        return await self.get_category_detail(
+            session=session,
+            redis_service=redis_service,
+            user=user,
+            category_id=category.id,
+            permission_service=permission_service,
+            category_repository=category_repository,
+            product_repository=product_repository,
+            upload_repository=upload_repository,
+            admin_category_cache_service=admin_category_cache_service,
         )
 
     def _build_short_response(self, *, category) -> AdminCategoryShortResponse:
@@ -288,6 +292,7 @@ class AdminCategoryService:
         commiter,
         permission_service,
         category_repository,
+        product_repository,
         upload_repository,
         admin_audit_log_repository,
         audit_log_service,
@@ -383,14 +388,16 @@ class AdminCategoryService:
             )
         await product_cache_service.invalidate_all(redis_service=redis_service)
 
-        return AdminCategoryDetailResponse(
-            id=updated_category.id,
-            name=updated_category.name,
-            slug=updated_category.slug,
-            parent_id=updated_category.parent_id,
-            sort_order=updated_category.sort_order,
-            is_active=updated_category.is_active,
-            updated_at=updated_category.updated_date,
+        return await self.get_category_detail(
+            session=session,
+            redis_service=redis_service,
+            user=user,
+            category_id=updated_category.id,
+            permission_service=permission_service,
+            category_repository=category_repository,
+            product_repository=product_repository,
+            upload_repository=upload_repository,
+            admin_category_cache_service=admin_category_cache_service,
         )
 
     async def delete_category(

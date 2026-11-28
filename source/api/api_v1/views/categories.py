@@ -81,7 +81,7 @@ async def get_category_tree(
 )
 @inject
 async def get_category_by_slug(
-    slug: str = Path(min_length=2, max_length=150),
+    slug: str = Path(min_length=2, max_length=200),
     with_children: bool = True,
     with_breadcrumbs: bool = True,
     with_products_count: bool = True,
