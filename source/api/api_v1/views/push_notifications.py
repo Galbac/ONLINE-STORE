@@ -165,27 +165,40 @@ async def send_test_push(
         )
 
     try:
-        sent = await web_push_service.send_to_user(
-            session=session,
-            push_subscription_repository=push_subscription_repository,
-            user_id=current_user.id,
-            title=body.title,
-            body=body.body,
-            url=body.url or "/",
-            icon=body.icon,
-            badge=body.badge,
-            tag=body.tag,
+        subscriptions = await push_subscription_repository.get_active_by_user_id(
+            session=session, user_id=current_user.id,
         )
+        sent = failed = 0
+        for subscription in subscriptions:
+            delivered = await web_push_service.send_to_subscription(
+                session=session,
+                push_subscription_repository=push_subscription_repository,
+                subscription=subscription,
+                title=body.title,
+                body=body.body,
+                url=body.url or "/",
+                icon=body.icon,
+                badge=body.badge,
+                tag=body.tag,
+            )
+            if delivered:
+                sent += 1
+            else:
+                failed += 1
         await commiter.commit()
+        if not subscriptions:
+            message = "Нет активных подписок для пользователя"
+        elif sent == 0:
+            message = "Не удалось отправить тестовое уведомление"
+        elif failed:
+            message = f"Отправлено: {sent}, ошибок: {failed}"
+        else:
+            message = "Тестовое уведомление отправлено"
         return PushResultResponse(
             success=sent > 0,
             sent_count=sent,
-            failed_count=0 if sent > 0 else 1,
-            message=(
-                "Тестовое уведомление отправлено"
-                if sent > 0
-                else "Нет активных подписок для пользователя"
-            ),
+            failed_count=failed,
+            message=message,
         )
     except Exception:
         await commiter.rollback()
@@ -220,7 +233,7 @@ async def broadcast_push(
         )
         await commiter.commit()
         return PushResultResponse(
-            success=True,
+            success=sent > 0,
             sent_count=sent,
             failed_count=failed,
             message=f"Разослано: {sent}, ошибок: {failed}",

@@ -133,6 +133,48 @@ async def test_send_test_push_unauthorized():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deliveries,expected_message", [
+    ([], "Нет активных подписок для пользователя"),
+    ([False, False], "Не удалось отправить тестовое уведомление"),
+    ([True, False], "Отправлено: 1, ошибок: 1"),
+    ([True, True], "Тестовое уведомление отправлено"),
+])
+async def test_test_push_counts_actual_recipient_results(deliveries, expected_message):
+    repository = AsyncMock()
+    subscriptions = [SimpleNamespace(id=index) for index in range(len(deliveries))]
+    repository.get_active_by_user_id.return_value = subscriptions
+    service = AsyncMock()
+    service.send_to_subscription.side_effect = deliveries
+    commiter = AsyncMock()
+    session = AsyncMock()
+    response = await _unwrap(send_test_push)(
+        body=SendPushNotificationRequest(title="Test", body="Body"), current_user=SimpleNamespace(id=3),
+        session=session, commiter=commiter, push_subscription_repository=repository, web_push_service=service,
+    )
+    repository.get_active_by_user_id.assert_awaited_once_with(session=session, user_id=3)
+    assert response.sent_count == deliveries.count(True)
+    assert response.failed_count == deliveries.count(False)
+    assert response.success is any(deliveries)
+    assert response.message == expected_message
+    assert [call.kwargs["subscription"] for call in service.send_to_subscription.await_args_list] == subscriptions
+    commiter.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent,failed", [(0, 0), (0, 2), (1, 1)])
+async def test_broadcast_does_not_claim_success_when_no_notification_was_sent(sent, failed):
+    service = AsyncMock()
+    service.broadcast.return_value = (sent, failed)
+    response = await _unwrap(broadcast_push)(
+        body=SendPushNotificationRequest(title="Test", body="Body"), current_user=SimpleNamespace(id=1),
+        session=AsyncMock(), commiter=AsyncMock(), push_subscription_repository=AsyncMock(), web_push_service=service,
+    )
+    assert response.success is (sent > 0)
+    assert response.sent_count == sent
+    assert response.failed_count == failed
+
+
+@pytest.mark.asyncio
 async def test_broadcast_push_success():
     mock_session = AsyncMock()
     mock_commiter = AsyncMock()
