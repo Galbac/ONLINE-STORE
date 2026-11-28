@@ -78,7 +78,7 @@ class NotificationRepository:
         if query.unread_only:
             statement = statement.where(Notification.is_read.is_(False))
         if query.type is not None:
-            statement = statement.where(Notification.type.startswith(query.type))
+            statement = statement.where(Notification.type.startswith(query.type, autoescape=True))
         return statement
 
     def _build_response(self, notification: Notification) -> NotificationResponse:
