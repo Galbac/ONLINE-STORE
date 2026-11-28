@@ -33,8 +33,7 @@ class BannerRepository:
 
     async def update(self, *, session: AsyncSession, banner: Banner, **kwargs) -> Banner:
         for key, value in kwargs.items():
-            if value is not None:
-                setattr(banner, key, value)
+            setattr(banner, key, value)
         session.add(banner)
         await session.flush()
         await session.refresh(banner)

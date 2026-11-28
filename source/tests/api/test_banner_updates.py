@@ -1,0 +1,92 @@
+import os
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from source.db.models.banner import Banner
+from source.db.sa_commiter import SACommiter
+from source.repositories.banner import BannerRepository
+from source.schemas.pydantic.banner import BannerUpdateRequest
+from source.services.banner import BannerService
+
+
+@pytest_asyncio.fixture
+async def banner_database():
+    url = os.environ.get("GROCERY_AUDIT_DATABASE_URL")
+    if not url:
+        pytest.skip("Requires an explicitly selected local grocery_audit database")
+    parsed = make_url(url)
+    assert parsed.host in {"localhost", "127.0.0.1"}
+    assert parsed.database in {"grocery_audit", "grocery_audit_concurrency_20261128"}
+    engine = create_async_engine(url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    banner_id = None
+    try:
+        async with factory() as session:
+            banner = Banner(
+                title="Banner regression " + uuid4().hex,
+                subtitle="Subtitle",
+                badge="Badge",
+                image_url="/images/banner.png",
+                link="/catalog",
+                sort_order=5,
+                is_active=True,
+            )
+            session.add(banner)
+            await session.commit()
+            banner_id = banner.id
+        yield factory, banner_id
+    finally:
+        if banner_id is not None:
+            async with factory() as session:
+                await session.execute(delete(Banner).where(Banner.id == banner_id))
+                await session.commit()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["subtitle", "badge", "image_url", "link"])
+async def test_banner_patch_can_clear_nullable_field_in_real_postgres(banner_database, field):
+    factory, banner_id = banner_database
+    async with factory() as session:
+        result = await BannerService().update_banner(
+            session=session,
+            banner_repository=BannerRepository(),
+            commiter=SACommiter(session),
+            banner_id=banner_id,
+            data=BannerUpdateRequest(**{field: None}),
+        )
+        assert getattr(result, field) is None
+    async with factory() as session:
+        stored = await session.get(Banner, banner_id)
+        assert getattr(stored, field) is None
+        assert stored.title.startswith("Banner regression ")
+        assert stored.sort_order == 5
+        assert stored.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_banner_patch_preserves_omitted_fields_and_saves_false_and_zero(banner_database):
+    factory, banner_id = banner_database
+    async with factory() as session:
+        result = await BannerService().update_banner(
+            session=session,
+            banner_repository=BannerRepository(),
+            commiter=SACommiter(session),
+            banner_id=banner_id,
+            data=BannerUpdateRequest(sort_order=0, is_active=False),
+        )
+        assert result.sort_order == 0
+        assert result.is_active is False
+    async with factory() as session:
+        stored = await session.get(Banner, banner_id)
+        assert stored.sort_order == 0
+        assert stored.is_active is False
+        assert stored.subtitle == "Subtitle"
+        assert stored.badge == "Badge"
+        assert stored.image_url == "/images/banner.png"
+        assert stored.link == "/catalog"
