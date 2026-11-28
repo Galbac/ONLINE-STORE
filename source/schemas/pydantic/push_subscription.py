@@ -3,14 +3,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class PushSubscriptionKeys(BaseModel):
-    p256dh: str = Field(..., description="Публичный ключ клиента P-256 (base64url)")
-    auth: str = Field(..., description="Аутентификационный секрет клиента (base64url)")
+    p256dh: str = Field(..., min_length=1, max_length=255, description="Публичный ключ клиента P-256 (base64url)")
+    auth: str = Field(..., min_length=1, max_length=255, description="Аутентификационный секрет клиента (base64url)")
 
 
 class PushSubscriptionCreate(BaseModel):
-    endpoint: str = Field(..., description="Уникальный URL эндпоинта Web Push браузера")
+    endpoint: str = Field(..., min_length=1, max_length=2048, description="Уникальный URL эндпоинта Web Push браузера")
     keys: PushSubscriptionKeys = Field(..., description="Ключи шифрования подписки")
-    user_agent: str | None = Field(default=None, description="Строка User-Agent браузера")
+    user_agent: str | None = Field(default=None, max_length=500, description="Строка User-Agent браузера")
 
 
 class PushSubscriptionResponse(BaseModel):

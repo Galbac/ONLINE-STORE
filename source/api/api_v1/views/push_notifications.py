@@ -99,6 +99,11 @@ async def unsubscribe_push(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="endpoint обязателен для отписки",
         )
+    if not isinstance(endpoint, str) or not endpoint.strip() or len(endpoint) > 2048:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="endpoint должен быть непустой строкой длиной до 2048 символов",
+        )
     try:
         subscription = await push_subscription_repository.get_by_endpoint(
             session=session, endpoint=endpoint

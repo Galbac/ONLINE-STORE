@@ -154,3 +154,13 @@ async def test_broadcast_push_success():
     assert response.sent_count == 5
     assert response.failed_count == 0
     mock_commiter.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('endpoint', [{'nested': 'object'}, ['array'], 123, True, ' ', 'x' * 2049])
+async def test_unsubscribe_rejects_invalid_endpoint_before_repository_query(endpoint):
+    repository = AsyncMock()
+    with pytest.raises(HTTPException) as error:
+        await _unwrap(unsubscribe_push)(body={'endpoint': endpoint}, current_user=SimpleNamespace(id=1), push_subscription_repository=repository)
+    assert error.value.status_code == 400
+    repository.get_by_endpoint.assert_not_awaited()
