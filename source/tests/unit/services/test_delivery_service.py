@@ -83,7 +83,7 @@ class FakePickupPointRepository:
     async def get_list(self, *, session, query: PickupPointListQueryParams):
         self.get_list_calls += 1
         points = self._filter(query=query)
-        points.sort(key=lambda point: (point.sort_order, point.name))
+        points.sort(key=lambda point: (point.sort_order, point.id))
         return points[query.offset : query.offset + query.limit]
 
     async def count(self, *, session, query: PickupPointListQueryParams) -> int:

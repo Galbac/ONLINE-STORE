@@ -134,7 +134,11 @@ class PickupPointRepository:
         query: PickupPointListQueryParams | AdminPickupPointListQueryParams,
     ) -> list[PickupPoint]:
         statement = self._base_statement(query=query)
-        statement = statement.order_by(PickupPoint.sort_order.asc(), PickupPoint.name.asc()).limit(query.limit).offset(query.offset)
+        sort_columns = [PickupPoint.sort_order.asc()]
+        if isinstance(query, AdminPickupPointListQueryParams):
+            sort_columns.append(PickupPoint.name.asc())
+        sort_columns.append(PickupPoint.id.asc())
+        statement = statement.order_by(*sort_columns).limit(query.limit).offset(query.offset)
         result = await session.execute(statement)
         return list(result.scalars().all())
 
