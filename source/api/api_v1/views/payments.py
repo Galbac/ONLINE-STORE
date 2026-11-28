@@ -213,7 +213,10 @@ async def confirm_payment(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка провайдера") from error
 
 
-@router.post("/payments/{payment_id}/cancel", response_model=PaymentCancelResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/payments/{payment_id}/cancel", response_model=PaymentCancelResponse, status_code=status.HTTP_200_OK,
+    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"}},
+)
 @inject
 async def cancel_payment(
     payment_id: DatabaseId,
@@ -256,7 +259,7 @@ async def cancel_payment(
     except PaymentCancellationStatusNotAllowedError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Платёж нельзя отменить в текущем статусе") from error
     except PaymentProviderCancelError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка провайдера") from error
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось отменить платёж у провайдера. Попробуйте позже") from error
 
 
 @router.post("/payments/{payment_id}/refund", response_model=PaymentRefundResponse, status_code=status.HTTP_200_OK)

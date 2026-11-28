@@ -20,6 +20,7 @@ from source.errors.auth import (
     InvalidPaymentWebhookSignatureError,
     PaymentNotFoundError,
     PaymentProviderCreateError,
+    PaymentProviderCancelError,
 )
 from source.schemas.pydantic.payment import (
     PaymentCancelPaymentResponse,
@@ -189,6 +190,20 @@ async def test_get_payment_detail_maps_provider_outage_to_service_unavailable(ac
         )
     assert caught.value.status_code == 503
     assert caught.value.detail == "Не удалось проверить платёж у провайдера"
+    assert "private" not in caught.value.detail
+
+
+@pytest.mark.asyncio
+async def test_cancel_payment_maps_provider_outage_to_service_unavailable(active_user):
+    service = AsyncMock()
+    service.cancel_payment.side_effect = PaymentProviderCancelError("private provider diagnostics")
+    with pytest.raises(HTTPException) as caught:
+        await unwrap(cancel_payment)(
+            payment_id=1, body=PaymentCancelRequest(reason="Отмена"),
+            current_user=active_user, session=AsyncMock(), payment_service=service,
+        )
+    assert caught.value.status_code == 503
+    assert caught.value.detail == "Не удалось отменить платёж у провайдера. Попробуйте позже"
     assert "private" not in caught.value.detail
 
 
