@@ -151,7 +151,7 @@ async def test_push_transfer_requires_device_keys():
     with pytest.raises(HTTPException) as error:
         await original(
             body=PushSubscriptionCreate(
-                endpoint="https://push.example/sub",
+                endpoint="https://fcm.googleapis.com/wp/audit-sub",
                 keys=PushSubscriptionKeys(auth="new", p256dh="new"),
             ),
             current_user=SimpleNamespace(id=1),
@@ -172,7 +172,7 @@ async def test_push_status_checks_account_owner(monkeypatch):
     repo.get_by_endpoint.return_value = SimpleNamespace(user_id=2, is_active=True)
     original = getattr(get_push_status, "__dishka_orig_func__", get_push_status)
     response = await original(
-        endpoint="https://push.example/sub",
+        endpoint="https://fcm.googleapis.com/wp/audit-sub",
         current_user=SimpleNamespace(id=1),
         session=AsyncMock(),
         push_subscription_repository=repo,

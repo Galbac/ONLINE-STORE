@@ -131,3 +131,25 @@ async def test_web_push_service_send_to_user():
             url="/profile/orders/50",
         )
         assert sent == 2
+
+
+@pytest.mark.parametrize("endpoint", ["http://127.0.0.1/push", "https://internal.example/push"])
+def test_stored_untrusted_push_endpoints_are_blocked_before_any_network_request(endpoint):
+    service = WebPushService()
+    with patch("source.services.web_push.webpush") as send:
+        with pytest.raises(ValueError, match="разрешённый push-сервис"):
+            service._send_webpush_sync(subscription_info={"endpoint": endpoint}, payload_json="{}")
+        send.assert_not_called()
+
+
+def test_push_requests_have_a_bounded_timeout_and_do_not_follow_redirects():
+    from source.services.web_push import _PushSession
+    service = WebPushService()
+    info = {"endpoint": "https://fcm.googleapis.com/wp/audit"}
+    with patch("source.services.web_push.webpush") as send:
+        service._send_webpush_sync(subscription_info=info, payload_json="{}")
+        assert send.call_args.kwargs["timeout"] == settings.web_push.request_timeout_seconds
+        assert isinstance(send.call_args.kwargs["requests_session"], _PushSession)
+    with _PushSession() as client, patch("requests.Session.post") as post:
+        client.post(info["endpoint"], allow_redirects=True)
+        assert post.call_args.kwargs["allow_redirects"] is False

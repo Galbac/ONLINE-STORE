@@ -2,6 +2,8 @@ import asyncio
 import json
 from typing import Any
 
+import requests
+
 from pywebpush import WebPushException, webpush
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +11,13 @@ from source.config.logging import logger
 from source.config.settings import settings
 from source.db.models.push_subscription import PushSubscription
 from source.repositories.push_subscription import PushSubscriptionRepository
+from source.utils.web_push import validate_push_endpoint
+
+
+class _PushSession(requests.Session):
+    def post(self, url, **kwargs):
+        kwargs["allow_redirects"] = False
+        return super().post(url, **kwargs)
 
 
 class WebPushService:
@@ -22,13 +31,17 @@ class WebPushService:
         payload_json: str,
         ttl: int = 86400,
     ) -> None:
-        webpush(
-            subscription_info=subscription_info,
-            data=payload_json,
-            vapid_private_key=settings.web_push.vapid_private_key,
-            vapid_claims={"sub": settings.web_push.vapid_claims_email},
-            ttl=ttl,
-        )
+        validate_push_endpoint(subscription_info["endpoint"])
+        with _PushSession() as client:
+            webpush(
+                subscription_info=subscription_info,
+                data=payload_json,
+                vapid_private_key=settings.web_push.vapid_private_key,
+                vapid_claims={"sub": settings.web_push.vapid_claims_email},
+                ttl=ttl,
+                timeout=settings.web_push.request_timeout_seconds,
+                requests_session=client,
+            )
 
     async def send_to_subscription(
         self,

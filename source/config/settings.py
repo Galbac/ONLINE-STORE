@@ -585,6 +585,11 @@ class MediaSettings(BaseSettings):
 
 
 class WebPushSettings(BaseSettings):
+    allowed_endpoint_hosts: str = Field(
+        default="fcm.googleapis.com,android.googleapis.com,*.push.services.mozilla.com,*.push.apple.com,*.notify.windows.com",
+        alias="WEB_PUSH_ALLOWED_ENDPOINT_HOSTS",
+    )
+    request_timeout_seconds: float = Field(default=10, gt=0, le=60, alias="WEB_PUSH_REQUEST_TIMEOUT_SECONDS")
     enabled: bool = Field(default=True, alias="WEB_PUSH_ENABLED")
     vapid_public_key: str = Field(
         default="",

@@ -44,7 +44,7 @@ async def test_subscribe_push_success():
     mock_subscription = PushSubscription(
         id=42,
         user_id=1,
-        endpoint="https://push.example.com/sub/abc",
+        endpoint="https://fcm.googleapis.com/wp/audit-abc",
         p256dh="key1",
         auth="key2",
         is_active=True,
@@ -55,7 +55,7 @@ async def test_subscribe_push_success():
     mock_repo.save_or_update.return_value = mock_subscription
 
     payload = PushSubscriptionCreate(
-        endpoint="https://push.example.com/sub/abc",
+        endpoint="https://fcm.googleapis.com/wp/audit-abc",
         keys=PushSubscriptionKeys(p256dh="key1", auth="key2"),
         user_agent="Mozilla/5.0",
     )
@@ -70,7 +70,7 @@ async def test_subscribe_push_success():
     )
 
     assert response.id == 42
-    assert response.endpoint == "https://push.example.com/sub/abc"
+    assert response.endpoint == "https://fcm.googleapis.com/wp/audit-abc"
     assert response.is_active is True
     mock_commiter.commit.assert_called_once()
 
@@ -99,7 +99,7 @@ async def test_unsubscribe_push_success():
 
     mock_repo.get_by_endpoint.return_value = SimpleNamespace(user_id=1)
     res = await _unwrap(unsubscribe_push)(
-        body={"endpoint": "https://push.example.com/sub/abc"},
+        body={"endpoint": "https://fcm.googleapis.com/wp/audit-abc"},
         current_user=SimpleNamespace(id=1),
         session=mock_session,
         commiter=mock_commiter,
@@ -108,7 +108,7 @@ async def test_unsubscribe_push_success():
     assert res["success"] is True
     mock_repo.deactivate.assert_called_once_with(
         session=mock_session,
-        endpoint="https://push.example.com/sub/abc",
+        endpoint="https://fcm.googleapis.com/wp/audit-abc",
     )
     mock_commiter.commit.assert_called_once()
 

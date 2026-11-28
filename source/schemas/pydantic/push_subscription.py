@@ -1,5 +1,8 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from source.utils.web_push import validate_push_endpoint
 
 
 class PushSubscriptionKeys(BaseModel):
@@ -11,6 +14,12 @@ class PushSubscriptionCreate(BaseModel):
     endpoint: str = Field(..., min_length=1, max_length=2048, description="Уникальный URL эндпоинта Web Push браузера")
     keys: PushSubscriptionKeys = Field(..., description="Ключи шифрования подписки")
     user_agent: str | None = Field(default=None, max_length=500, description="Строка User-Agent браузера")
+
+
+    @field_validator("endpoint")
+    @classmethod
+    def endpoint_uses_allowed_push_service(cls, value: str) -> str:
+        return validate_push_endpoint(value)
 
 
 class PushSubscriptionResponse(BaseModel):
