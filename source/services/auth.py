@@ -68,7 +68,7 @@ RESET_PASSWORD_SUCCESS_MESSAGE = "Пароль успешно изменён"
 class AuthService:
     def __init__(self) -> None:
         self._password_context = CryptContext(
-            schemes=["bcrypt"],
+            schemes=["bcrypt_sha256", "bcrypt"],
             deprecated="auto",
         )
 
