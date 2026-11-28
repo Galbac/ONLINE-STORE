@@ -28,7 +28,7 @@ from source.services.profile_cache import ProfileCacheService
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("operation", ["create", "update", "update_default", "delete"])
 @pytest.mark.parametrize("commit_fails", [False, True])
 async def test_address_changes_refresh_customer_and_admin_caches_after_commit(operation, commit_fails, active_user, fake_address):
     values = {
@@ -36,6 +36,9 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
         "admin:users:detail:net-v3:2": "other customer addresses",
         "profile:addresses:2:include_deleted:false:limit:50:offset:0": "other addresses",
         "profile:summary:2": "other summary",
+        "orders:detail:1:101": "old address in customer order",
+        "orders:detail:2:102": "other customer order",
+        "admin:orders:detail:101": "old address in admin order",
     }
     before = values.copy()
     committed = False
@@ -73,9 +76,9 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
     if operation == "create":
         fn = create_profile_address
         kwargs["body"] = AddressCreateRequest(city="Москва", street="Тверская", house="1")
-    elif operation == "update":
+    elif operation in {"update", "update_default"}:
         fn = update_profile_address
-        kwargs.update(address_id=10, body=AddressUpdateRequest(house="2"))
+        kwargs.update(address_id=10, body=AddressUpdateRequest(house="2") if operation == "update" else AddressUpdateRequest(is_default=True))
     else:
         fn = delete_profile_address
         kwargs.update(address_id=10, order_repository=AsyncMock())
@@ -86,7 +89,10 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
         assert values == before
     else:
         await unwrap(fn)(**kwargs)
-        assert values == {key: value for key, value in before.items() if key != "admin:users:detail:net-v3:1"}
+        removed = {"admin:users:detail:net-v3:1"}
+        if operation == "update":
+            removed.update({"orders:detail:1:101", "admin:orders:detail:101"})
+        assert values == {key: value for key, value in before.items() if key not in removed}
 
 
 def unwrap(fn):

@@ -47,6 +47,7 @@ from source.services.cart import CartService
 from source.services.cart_cache import CartCacheService
 from source.services.profile import ProfileService
 from source.services.profile_cache import ProfileCacheService
+from source.services.order_cache import OrderCacheService
 from source.services.redis import RedisService
 
 router = APIRouter(tags=["profile"], dependencies=[Depends(select_store_context)])
@@ -456,6 +457,10 @@ async def update_profile_address(
         await _invalidate_address_views_after_commit(
             redis_service=redis_service, profile_cache_service=profile_cache_service, user_id=current_user.id,
         )
+        if body.model_fields_set - {"is_default"}:
+            order_cache_service = OrderCacheService()
+            await order_cache_service.invalidate_detail(redis_service=redis_service, user_id=current_user.id)
+            await order_cache_service.invalidate_admin_detail(redis_service=redis_service)
         return response
     except EmptyUserProfileUpdateError as error:
         await commiter.rollback()
