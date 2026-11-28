@@ -118,6 +118,22 @@ async def test_get_me_from_postgresql_success() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verified", [True, False])
+async def test_auth_me_verification_matches_phone_state_on_database_and_cache_reads(verified):
+    user = build_user()
+    user.is_phone_verified = verified
+    session = FakeSession(execute_results=[user])
+    redis_service = FakeRedisService()
+    for _ in range(2):
+        response = await AuthMeInteractor().execute(
+            session=session, auth_service=AuthService(),
+            redis_service=redis_service, user_id=user.id,
+        )
+        assert response.is_verified is verified
+    assert session.executed_count == 1
+
+
+@pytest.mark.asyncio
 async def test_get_me_from_redis_cache_success() -> None:
     cached_response = CurrentUserResponse(
         id=1,

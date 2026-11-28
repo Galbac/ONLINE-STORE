@@ -30,3 +30,5 @@ class AdminAuthCacheService:
 
     async def invalidate_me(self, *, redis_service: RedisService, user_id: int) -> None:
         await redis_service.delete(self._me_key(user_id=user_id))
+        await redis_service.delete(f"auth:me:user:{user_id}")
+        await redis_service.delete(f"users:me:{user_id}")

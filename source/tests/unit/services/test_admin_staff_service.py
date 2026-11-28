@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -14,6 +15,7 @@ from source.errors.auth import (
     AdminStaffInvalidRoleError,
     AdminStaffNotFoundError,
     EmptyAdminStaffUpdateError,
+    InactiveUserError,
     LastActiveAdminDeleteError,
     LastActiveAdminDeactivationError,
     LastActiveAdminRoleChangeError,
@@ -30,9 +32,12 @@ from source.schemas.pydantic.admin_staff import (
 from source.repositories.role import RoleRepository
 from source.services.admin_auth import AuditLogService, PermissionService
 from source.services.admin_auth_cache import AdminAuthCacheService
+from source.services.auth import AuthService
 from source.services.admin_staff import AdminStaffService
 from source.services.admin_staff_cache import AdminStaffCacheService
 from source.services.refresh_token import RefreshTokenService
+from source.services.user import UserService
+from source.services.user_cache import UserCacheService
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
 
@@ -980,3 +985,45 @@ async def test_admin_change_staff_role_audit_log_created() -> None:
         "new_role": "content_manager",
         "revoked_tokens_count": 2,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("profile", ["auth", "users"])
+@pytest.mark.parametrize("mutation", ["name", "role", "deactivate", "delete"])
+async def test_staff_mutations_refresh_warmed_self_profiles(profile, mutation):
+    staff = build_user(user_id=1)
+    redis = FakeRedisService()
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: staff)
+
+    async def read_profile():
+        if profile == "auth":
+            return await AuthService().get_current_user_profile(
+                session=session, redis_service=redis, user_id=staff.id,
+            )
+        return await UserService().get_current_user_profile(
+            session=session, redis_service=redis, user_id=staff.id,
+            user_cache_service=UserCacheService(),
+        )
+
+    original = await read_profile()
+    assert original.name == "Менеджер"
+    redis.values["auth:me:user:99"] = "unrelated profile"
+    if mutation == "delete":
+        await delete_staff(users=[staff], redis_service=redis)
+    elif mutation == "role":
+        await change_staff_role(users=[staff], redis_service=redis)
+    else:
+        await update_staff(
+            users=[staff], redis_service=redis,
+            data=AdminStaffUpdateRequest(name="Новое имя") if mutation == "name" else AdminStaffUpdateRequest(is_active=False),
+        )
+
+    if mutation in {"deactivate", "delete"}:
+        with pytest.raises(InactiveUserError):
+            await read_profile()
+    else:
+        current = await read_profile()
+        assert current.name == staff.name
+        assert current.role == staff.role
+    assert redis.values["auth:me:user:99"] == "unrelated profile"

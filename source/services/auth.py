@@ -698,7 +698,7 @@ class AuthService:
             role=user.role,
             permissions=self._get_permissions_for_role(user.role),
             is_active=user.is_active,
-            is_verified=False,
+            is_verified=bool(getattr(user, "is_phone_verified", False)),
             created_at=user.created_date,
         )
 
