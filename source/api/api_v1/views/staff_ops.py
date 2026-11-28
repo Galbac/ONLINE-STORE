@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
+from source.config.settings import settings
 from source.db.models.order import Order
 from source.db.models.address import Address
 from source.db.models.order_status_history import OrderStatusHistory
@@ -37,6 +38,15 @@ from source.services.redis import RedisService
 from source.services.stock import StockService
 
 router = APIRouter(prefix="/admin", tags=["admin-operations"])
+
+
+def _csv_text(value: str | None) -> str:
+    if value and (
+        value.startswith(("\t", "\r", "\n"))
+        or value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
+    ):
+        return "'" + value
+    return value or ""
 
 
 def _validate_operation(order, user, *, target: str, allowed: set[str]) -> bool:
@@ -388,23 +398,26 @@ async def export_orders_csv(
     orders = list(result.scalars().all())
 
     output = io.StringIO()
-    writer = csv.writer(output, delimiter=";")
+    writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow([
-        "ID", "Номер заказа", "Дата", "Статус", "Оплата", "Тип доставки",
+        "ID", "Номер заказа", "Дата (МСК)", "Статус", "Оплата", "Тип доставки",
         "Сумма", "Клиент", "Телефон", "Email"
     ])
     for o in orders:
+        created_date = o.created_date
+        if created_date is not None:
+            created_date = created_date.astimezone(settings.tz) if created_date.tzinfo else created_date.replace(tzinfo=settings.tz)
         writer.writerow([
             o.id,
-            o.order_number,
-            o.created_date.strftime("%Y-%m-%d %H:%M:%S") if o.created_date else "",
-            o.status,
-            o.payment_status,
-            o.delivery_type,
+            _csv_text(o.order_number),
+            created_date.strftime("%Y-%m-%d %H:%M:%S") if created_date else "",
+            _csv_text(o.status),
+            _csv_text(o.payment_status),
+            _csv_text(o.delivery_type),
             str(o.final_price),
-            o.customer_name,
-            o.customer_phone,
-            o.customer_email or "",
+            _csv_text(o.customer_name),
+            _csv_text(o.customer_phone),
+            _csv_text(o.customer_email),
         ])
 
     csv_data = output.getvalue().encode("utf-8-sig")
@@ -426,7 +439,7 @@ async def export_products_csv(
     products = list(result.scalars().all())
 
     output = io.StringIO()
-    writer = csv.writer(output, delimiter=";")
+    writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
     writer.writerow([
         "ID", "Название", "Slug", "Цена", "Старая цена", "Остаток", "Ед. изм.",
         "Активен", "1С Код"
@@ -434,14 +447,14 @@ async def export_products_csv(
     for p in products:
         writer.writerow([
             p.id,
-            p.name,
-            p.slug,
+            _csv_text(p.name),
+            _csv_text(p.slug),
             str(p.price),
             str(p.old_price) if p.old_price else "",
             str(p.stock_quantity),
-            p.unit,
+            _csv_text(p.unit),
             "Да" if p.is_active else "Нет",
-            p.external_1c_id or "",
+            _csv_text(p.external_1c_id),
         ])
 
     csv_data = output.getvalue().encode("utf-8-sig")
