@@ -29,6 +29,9 @@ from source.schemas.pydantic.user import (
     UserMeUpdateRequest,
 )
 from source.repositories.user import UserRepository
+from source.services.admin_auth import STAFF_ROLES
+from source.services.admin_auth_cache import AdminAuthCacheService
+from source.services.admin_staff_cache import AdminStaffCacheService
 from source.services.auth import AuthService
 from source.services.auth_cache import AuthCacheService
 from source.services.profile_cache import ProfileCacheService
@@ -37,6 +40,12 @@ from source.services.user import UserService
 from source.services.user_cache import UserCacheService
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+async def _invalidate_identity_views_after_commit(*, redis_service: RedisService, user: User) -> None:
+    await AdminAuthCacheService().invalidate_me(redis_service=redis_service, user_id=user.id)
+    if getattr(user, "role", None) in STAFF_ROLES:
+        await AdminStaffCacheService().invalidate_all(redis_service=redis_service)
 
 
 @router.get(
@@ -135,6 +144,7 @@ async def update_user_me(
             data=body,
         )
         await commiter.commit()
+        await _invalidate_identity_views_after_commit(redis_service=redis_service, user=current_user)
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
         return response
@@ -222,6 +232,7 @@ async def delete_user_me(
             access_token=access_token or None,
         )
         await commiter.commit()
+        await _invalidate_identity_views_after_commit(redis_service=redis_service, user=current_user)
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
         await redis_service.delete("admin:dashboard:summary")
@@ -328,6 +339,7 @@ async def verify_phone_otp(
             otp_code=body.otp_code,
         )
         await commiter.commit()
+        await _invalidate_identity_views_after_commit(redis_service=redis_service, user=current_user)
         return response
     except PhoneVerificationUnavailableError as error:
         await commiter.rollback()
@@ -379,6 +391,7 @@ async def update_marketing_consent(
         ip_address=client_ip,
     )
     await commiter.commit()
+    await _invalidate_identity_views_after_commit(redis_service=redis_service, user=current_user)
     await redis_service.delete_by_pattern("admin:users:list:*")
     await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
     return response
