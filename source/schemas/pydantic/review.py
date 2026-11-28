@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ReviewResponse(BaseModel):
@@ -24,6 +24,11 @@ class ReviewCreateRequest(BaseModel):
     pros: str | None = Field(default=None, max_length=500)
     cons: str | None = Field(default=None, max_length=500)
     image_url: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def normalize_text(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
 
 
 class ReviewModerateRequest(BaseModel):
