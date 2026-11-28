@@ -314,8 +314,10 @@ async def refund_payment(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка провайдера") from error
 
 
-@router.api_route("/payments/webhook", methods=["GET", "POST"], response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
-                  responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
+@router.get("/payments/webhook", response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
+            responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
+@router.post("/payments/webhook", response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
+             responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
 @inject
 async def process_payment_webhook(
     request: Request,

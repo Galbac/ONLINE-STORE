@@ -2,7 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 from dishka.integrations import fastapi as fastapi_integration
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -190,9 +190,11 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/metrics")
+@app.get("/metrics", response_class=Response, responses={
+    200: {"description": "Метрики Prometheus",
+          "content": {"text/plain": {"schema": {"type": "string"}}}},
+})
 async def get_prometheus_metrics():
-    from fastapi import Response
     from source.utils.metrics import metrics_collector
     return Response(
         content=metrics_collector.export_prometheus(),

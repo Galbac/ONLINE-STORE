@@ -387,7 +387,10 @@ async def mark_order_delivered(
     )
 
 
-@router.get("/orders/export")
+@router.get("/orders/export", response_class=Response, responses={
+    200: {"description": "CSV в UTF-8 с BOM, даты по Москве; не более 1000 заказов",
+          "content": {"text/csv": {"schema": {"type": "string", "format": "binary"}}}},
+})
 @inject
 async def export_orders_csv(
     current_user: User = Depends(require_permission("admin:orders:read")),
@@ -428,7 +431,10 @@ async def export_orders_csv(
     )
 
 
-@router.get("/products/export")
+@router.get("/products/export", response_class=Response, responses={
+    200: {"description": "CSV в UTF-8 с BOM; не более 5000 товаров",
+          "content": {"text/csv": {"schema": {"type": "string", "format": "binary"}}}},
+})
 @inject
 async def export_products_csv(
     current_user: User = Depends(require_permission("admin:products:read")),
