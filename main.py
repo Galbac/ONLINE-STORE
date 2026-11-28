@@ -98,15 +98,22 @@ def create_app() -> FastAPI:
         import time
         from source.utils.metrics import metrics_collector
         start = time.perf_counter()
-        response = await call_next(request)
-        duration = time.perf_counter() - start
-        metrics_collector.record_request(
-            method=request.method,
-            endpoint=request.url.path,
-            status_code=response.status_code,
-            duration=duration,
-        )
-        return response
+        status_code = None
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        except Exception:
+            status_code = 500
+            raise
+        finally:
+            if status_code is not None:
+                metrics_collector.record_request(
+                    method=request.method,
+                    endpoint=getattr(request.scope.get("route"), "path", None) or "unmatched",
+                    status_code=status_code,
+                    duration=time.perf_counter() - start,
+                )
 
     return app
 
