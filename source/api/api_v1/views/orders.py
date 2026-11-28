@@ -411,7 +411,19 @@ async def cancel_order(
         ) from error
 
 
-@router.post("/orders", response_model=OrderCreateResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/orders",
+    response_model=OrderCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {
+        "description": "Изменение корзины, недействительный промокод или конфликт ключа оформления",
+        "content": {"application/json": {"examples": {
+            "invalidPromo": {"summary": "Недействительный промокод", "value": {
+                "code": "PROMO_CODE_INVALID", "detail": "Промокод больше недействителен",
+            }},
+        }}},
+    }},
+)
 @inject
 async def create_order(
     request: Request,
@@ -622,11 +634,11 @@ async def create_order(
             status_code=status.HTTP_409_CONFLICT,
             detail="Состав или сумма корзины изменились. Обновите корзину и подтвердите заказ заново",
         ) from error
-    except OrderPromoCodeInvalidError as error:
-        raise HTTPException(
+    except OrderPromoCodeInvalidError:
+        return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Промокод больше недействителен",
-        ) from error
+            content={"code": "PROMO_CODE_INVALID", "detail": "Промокод больше недействителен"},
+        )
     except OrderUnavailableItemsError as error:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,

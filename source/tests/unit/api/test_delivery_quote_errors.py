@@ -73,3 +73,15 @@ async def test_order_snapshot_conflict_explains_that_cart_contents_or_total_chan
         await route(request=Request({'type': 'http', 'headers': [], 'client': None}), body=OrderCreateRequest(delivery_type='pickup', pickup_point_id=1, payment_method='on_delivery', customer_name='Проверка корзины', customer_phone='+79990000003'), idempotency_key=None, current_user=SimpleNamespace(id=3), order_service=service)
     assert error.value.status_code == 409
     assert error.value.detail == 'Состав или сумма корзины изменились. Обновите корзину и подтвердите заказ заново'
+
+
+@pytest.mark.asyncio
+async def test_invalid_order_promo_exposes_a_stable_code_for_checkout_recovery():
+    from source.errors.auth import OrderPromoCodeInvalidError
+
+    service = AsyncMock()
+    service.create_order.side_effect = OrderPromoCodeInvalidError
+    route = getattr(create_order, '__dishka_orig_func__', create_order)
+    response = await route(request=Request({'type': 'http', 'headers': [], 'client': None}), body=OrderCreateRequest(delivery_type='pickup', pickup_point_id=1, payment_method='on_delivery', customer_name='Проверка промокода', customer_phone='+79990000003'), idempotency_key=None, current_user=SimpleNamespace(id=3), order_service=service)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {'code': 'PROMO_CODE_INVALID', 'detail': 'Промокод больше недействителен'}
