@@ -89,14 +89,14 @@ class UserRepository:
 
     async def count_active_admins(self, *, session: AsyncSession) -> int:
         result = await session.execute(
-            select(func.count(User.id)).where(
+            select(User.id).where(
                 User.role == UserRole.ADMIN,
                 User.is_active.is_(True),
                 User.is_deleted.is_(False),
                 User.is_blocked.is_(False),
-            ),
+            ).order_by(User.id).with_for_update(),
         )
-        return int(result.scalar_one())
+        return len(result.scalars().all())
 
     async def get_by_phone(
         self,

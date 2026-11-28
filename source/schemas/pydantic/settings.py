@@ -41,7 +41,8 @@ class DayScheduleUpdateItem(BaseModel):
                 if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
                     raise ValueError(f"{t_name} must be in HH:MM format")
                 h, m = int(parts[0]), int(parts[1])
-                if not (0 <= h <= 24 and 0 <= m <= 59):
+                max_hour = 23 if t_name == "open_time" else 24
+                if not (0 <= h <= max_hour and 0 <= m <= 59) or (h == 24 and m != 0):
                     raise ValueError(f"{t_name} has invalid hour or minute")
         return self
 

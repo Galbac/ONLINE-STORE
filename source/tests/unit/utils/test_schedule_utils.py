@@ -106,3 +106,9 @@ def test_calculate_schedule_status_day_off():
     is_open, text = calculate_schedule_status(schedule, now=sunday_dt)
     assert is_open is False
     assert text == "Сегодня выходной"
+
+
+def test_full_day_schedule_stays_open_through_last_second():
+    schedule = [{"day": day, "open_time": "00:00", "close_time": "24:00"} for day in range(1, 8)]
+    is_open, _ = calculate_schedule_status(schedule, now=datetime(2026, 9, 23, 23, 59, 59, 999999, tzinfo=TZ))
+    assert is_open is True

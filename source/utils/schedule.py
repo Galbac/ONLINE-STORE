@@ -181,15 +181,13 @@ def calculate_schedule_status(
         close_parts = [int(p) for p in close_time_str.split(":")]
         open_t = time(open_parts[0], open_parts[1])
 
-        # Handle 24:00 as 23:59:59
-        if close_parts[0] >= 24:
-            close_t = time(23, 59, 59)
-        else:
-            close_t = time(close_parts[0], close_parts[1])
-
+        close_minutes = close_parts[0] * 60 + close_parts[1]
+        if close_minutes != 24 * 60:
+            time(close_parts[0], close_parts[1])
         now_t = now.time()
+        now_minutes = now_t.hour * 60 + now_t.minute
 
-        if open_t <= now_t < close_t:
+        if open_t <= now_t and now_minutes < close_minutes:
             return True, f"Открыто до {close_time_str}"
         elif now_t < open_t:
             return False, f"Закрыто (откроется в {open_time_str})"

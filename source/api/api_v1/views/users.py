@@ -11,6 +11,7 @@ from source.errors.auth import (
     EmptyUserProfileUpdateError,
     InvalidCurrentPasswordError,
     InactiveUserError,
+    LastActiveAdminDeleteError,
     PhoneOtpExpiredError,
     PhoneOtpInvalidError,
     PhoneOtpRateLimitError,
@@ -202,6 +203,7 @@ async def delete_user_me(
     auth_cache_service: FromDishka[AuthCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
     auth_service: FromDishka[AuthService] = None,
+    user_repository: FromDishka[UserRepository] = None,
 ) -> MessageResponse:
     try:
         _, _, access_token = (authorization or "").partition(" ")
@@ -212,6 +214,7 @@ async def delete_user_me(
             auth_cache_service=auth_cache_service,
             profile_cache_service=profile_cache_service,
             auth_service=auth_service,
+            user_repository=user_repository,
             user_id=current_user.id,
             data=body,
             access_token=access_token or None,
@@ -241,6 +244,12 @@ async def delete_user_me(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Пользователь не найден",
+        ) from error
+    except LastActiveAdminDeleteError as error:
+        await commiter.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Нельзя удалить последнего активного администратора",
         ) from error
     except ActiveOrdersExistError as error:
         await commiter.rollback()

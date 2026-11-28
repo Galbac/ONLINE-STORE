@@ -15,6 +15,7 @@ from source.errors.auth import (
     ActiveOrdersExistError,
     InvalidCurrentPasswordError,
     InactiveUserError,
+    LastActiveAdminDeleteError,
     UserDeleteConfirmationRequiredError,
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
@@ -177,6 +178,7 @@ async def execute_delete_current_user_account(
         auth_cache_service=AuthCacheService(),
         profile_cache_service=ProfileCacheService(),
         auth_service=auth_service or AuthService(),
+        user_repository=UserRepository(),
         user_id=1,
         data=data or UserMeDeleteRequest(password="StrongPassword123", confirm=True),
         access_token=access_token,
@@ -685,3 +687,29 @@ async def test_delete_user_me_blacklists_current_access_token_when_enabled(monke
     blacklist_key = f"auth:blacklist:access:{payload['jti']}"
     assert redis_service.values[blacklist_key] == "revoked"
     assert redis_service.ttls[blacklist_key] > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('active_admins', [1, 2])
+async def test_self_deletion_respects_last_active_admin_guard(monkeypatch, active_admins):
+    auth_service = AuthService()
+    user = build_user(password_hash=auth_service.hash_password('StrongPassword123'))
+    user.role = UserRole.ADMIN
+    session = FakeSession(execute_results=[user])
+    checked = []
+
+    async def count_active_admins(self, *, session):
+        checked.append(session)
+        return active_admins
+
+    monkeypatch.setattr(UserRepository, 'count_active_admins', count_active_admins)
+    if active_admins == 1:
+        with pytest.raises(LastActiveAdminDeleteError):
+            await execute_delete_current_user_account(session=session, auth_service=auth_service)
+        assert user.is_active is True
+        assert user.is_deleted is False
+        assert session.flush_called is False
+    else:
+        await execute_delete_current_user_account(session=session, auth_service=auth_service)
+        assert user.is_deleted is True
+    assert checked == [session]

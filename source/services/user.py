@@ -9,12 +9,14 @@ from source.config.settings import settings
 from source.db.models.order import Order
 from source.db.models.refresh_token import RefreshToken
 from source.db.models.user import User
+from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
     ActiveOrdersExistError,
     CurrentUserNotFoundError,
     EmptyUserProfileUpdateError,
     InvalidCurrentPasswordError,
     InactiveUserError,
+    LastActiveAdminDeleteError,
     PhoneOtpExpiredError,
     PhoneOtpInvalidError,
     PhoneOtpRateLimitError,
@@ -147,6 +149,7 @@ class UserService:
         auth_cache_service: AuthCacheService,
         profile_cache_service: ProfileCacheService,
         auth_service: AuthService,
+        user_repository: UserRepository,
         user_id: int,
         data: UserMeDeleteRequest,
         access_token: str | None,
@@ -163,6 +166,9 @@ class UserService:
             raise InvalidCurrentPasswordError
         if await self._has_active_orders(session=session, user_id=user.id):
             raise ActiveOrdersExistError
+        if user.role == UserRole.ADMIN:
+            if await user_repository.count_active_admins(session=session) <= 1:
+                raise LastActiveAdminDeleteError
 
         now = datetime.now(settings.tz)
         user.is_active = False
