@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from source.config.settings import settings
 from source.schemas.pydantic.constraints import PaginationPage
 from source.schemas.pydantic.product import ProductType
 
@@ -207,8 +208,8 @@ class AdminOneCLogsQueryParams(BaseModel):
     direction: OneCLogDirection | None = None
     entity_type: OneCLogEntityType | None = None
     status: OneCLogStatus | None = None
-    date_from: datetime | None = None
-    date_to: datetime | None = None
+    date_from: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
+    date_to: datetime | None = Field(default=None, description="Без часового пояса используется Europe/Moscow")
     q: str | None = Field(default=None, max_length=255)
 
     @field_validator("q", mode="before")
@@ -218,6 +219,13 @@ class AdminOneCLogsQueryParams(BaseModel):
             return value
         normalized_value = " ".join(value.strip().split())
         return normalized_value or None
+
+    @field_validator("date_from", "date_to")
+    @classmethod
+    def normalize_date_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=settings.tz)
+        return value
 
     @model_validator(mode="after")
     def validate_date_range(self) -> "AdminOneCLogsQueryParams":

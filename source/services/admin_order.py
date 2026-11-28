@@ -197,7 +197,7 @@ class AdminOrderService:
             redis_service=redis_service,
             order_id=order_id,
         )
-        if cached_order is not None:
+        if cached_order is not None and "internal_comment" in cached_order.model_fields_set:
             return cached_order
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
@@ -233,6 +233,7 @@ class AdminOrderService:
             payment=self._build_payment_response(payment),
             status_history=[self._build_status_history_response(item) for item in status_history],
             comment=order.comment,
+            internal_comment=getattr(order, "internal_comment", None),
             cancel_reason=order.cancel_reason,
             subtotal=order.subtotal,
             discount_amount=order.discount_amount,

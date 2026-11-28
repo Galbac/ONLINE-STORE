@@ -9,6 +9,7 @@ from source.api.dependencies import require_admin_or_manager
 from source.config.settings import MediaSettings, settings
 from source.db.models.choises.enum import UserRole
 from source.errors.upload import (
+    UploadAccessDeniedError,
     UploadFileMissingError,
     UploadFileTooLargeError,
     UploadInUseError,
@@ -378,11 +379,43 @@ async def test_get_file_detail_from_cache() -> None:
         session=object(),
         redis_service=redis_service,
         upload_cache_service=UploadCacheService(),
-        upload_repository=FakeUploadRepository(),
+        upload_repository=FakeUploadRepository(build_upload()),
         file_id=1001,
     )
 
     assert response == cached
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario,expected_error", [
+    ("missing", UploadNotFoundError),
+    ("deleted", UploadNotFoundError),
+    ("private_guest", UploadPrivateAccessRequiredError),
+    ("private_other_user", UploadAccessDeniedError),
+])
+async def test_cached_upload_rechecks_existence_and_access(scenario, expected_error) -> None:
+    redis_service = FakeRedisService()
+    upload = build_upload()
+    repository = FakeUploadRepository(upload)
+    service = UploadService()
+    kwargs = dict(
+        session=object(), redis_service=redis_service,
+        upload_cache_service=UploadCacheService(), upload_repository=repository, file_id=1001,
+    )
+    await service.get_file_detail(**kwargs)
+    assert "uploads:detail:1001" in redis_service.values
+    user = None
+    if scenario == "missing":
+        repository.upload = None
+    elif scenario == "deleted":
+        upload.is_deleted = True
+    else:
+        upload.is_public = False
+        if scenario == "private_other_user":
+            user = build_user(user_id=2, role=UserRole.CUSTOMER)
+
+    with pytest.raises(expected_error):
+        await service.get_file_detail(**kwargs, user=user)
 
 
 @pytest.mark.asyncio

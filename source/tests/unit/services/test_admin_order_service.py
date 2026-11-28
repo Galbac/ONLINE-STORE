@@ -866,6 +866,22 @@ async def test_admin_get_order_detail_success() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_cache", [False, True])
+async def test_admin_order_detail_preserves_internal_comment(legacy_cache) -> None:
+    order = build_order(order_id=101, order_number="ORD-000101")
+    order.internal_comment = "Служебная информация"
+    redis_service = FakeRedisService()
+    if legacy_cache:
+        cached_response = await get_order_detail(orders=[order])
+        redis_service.values["admin:orders:detail:101"] = cached_response.model_dump_json(exclude={"internal_comment"})
+
+    response = await get_order_detail(orders=[order], redis_service=redis_service)
+
+    assert response.internal_comment == order.internal_comment
+    assert "internal_comment" in response.model_fields_set
+
+
+@pytest.mark.asyncio
 async def test_admin_get_order_detail_not_found_error() -> None:
     with pytest.raises(OrderNotFoundError):
         await get_order_detail(orders=[], repository=FakeOrderRepository([]))

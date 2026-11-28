@@ -334,7 +334,10 @@ class AdminProductService:
             redis_service=redis_service,
             product_id=product_id,
         )
-        if cached_product is not None:
+        if cached_product is not None and all(
+            image.product_id is not None and image.is_main is not None
+            for image in cached_product.images
+        ):
             return cached_product
 
         row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
@@ -342,7 +345,7 @@ class AdminProductService:
             raise ProductNotFoundError
         product, _category = row
 
-        images = await product_image_repository.get_by_product_id(session=session, product_id=product.id)
+        images = await product_image_repository.get_active_models_by_product_id(session=session, product_id=product.id)
         await discount_repository.get_by_product_id(session=session, product_id=product.id)
         response = AdminProductDetailResponse(
             id=product.id,
@@ -368,8 +371,12 @@ class AdminProductService:
             images=[
                 AdminProductImageResponse(
                     id=image.id,
+                    product_id=image.product_id,
+                    file_id=image.file_id,
                     url=image.url,
                     sort_order=image.sort_order,
+                    is_main=image.is_main,
+                    created_at=image.created_date,
                 )
                 for image in images
             ],

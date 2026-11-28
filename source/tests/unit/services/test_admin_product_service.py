@@ -358,12 +358,12 @@ class FakeProductImageRepository:
         self.images.append(image)
         return image
 
-    async def get_by_product_id(self, *, session, product_id: int):
+    async def get_active_models_by_product_id(self, *, session, product_id: int):
         self.called = True
         if self.images:
             return self.images
         return [
-            SimpleNamespace(id=1, url="/media/apple.jpg", sort_order=0),
+            SimpleNamespace(id=1, product_id=product_id, file_id=1001, url="/media/apple.jpg", sort_order=0, is_main=True, created_date=datetime(2026, 5, 12, 10)),
         ]
 
     async def get_by_id(self, *, session, image_id: int):
@@ -954,8 +954,30 @@ async def test_admin_product_detail_success() -> None:
     assert response.external_1c_id == "1c-abc-123"
     assert response.sync_status == "synced"
     assert response.images[0].url == "/media/apple.jpg"
+    assert response.images[0].product_id == 1
+    assert response.images[0].file_id == 1001
+    assert response.images[0].is_main is True
+    assert response.images[0].created_at == datetime(2026, 5, 12, 10)
     assert image_repository.called is True
     assert discount_repository.called is True
+
+
+@pytest.mark.asyncio
+async def test_admin_product_detail_replaces_legacy_image_cache() -> None:
+    redis_service = FakeRedisService()
+    response = await get_product_detail(redis_service=redis_service)
+    legacy_image = response.images[0].model_copy(update={"product_id": None, "file_id": None, "is_main": None})
+    legacy_response = response.model_copy(update={"images": [legacy_image]})
+    redis_service.values["admin:products:detail:1"] = legacy_response.model_dump_json()
+    image_repository = FakeProductImageRepository()
+
+    result = await get_product_detail(redis_service=redis_service, product_image_repository=image_repository)
+
+    assert image_repository.called is True
+    assert result.images[0].file_id == 1001
+    assert result.images[0].is_main is True
+    assert result.images[0].product_id == 1
+    assert '"file_id":1001' in redis_service.values["admin:products:detail:1"]
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -367,7 +367,7 @@ def build_integration_log(
         error_message=error_message,
         request_payload=request_payload,
         response_payload=response_payload,
-        created_date=created_date or datetime(2026, 5, 12, 10, 0, 0) + timedelta(minutes=log_id),
+        created_date=created_date or datetime(2026, 5, 12, 10, 0, 0, tzinfo=settings.tz) + timedelta(minutes=log_id),
     )
 
 
@@ -962,6 +962,33 @@ async def test_admin_one_c_get_logs_filters_date_range() -> None:
 
     assert response.total == 1
     assert response.items[0].id == 2
+
+
+def test_one_c_log_dates_without_timezone_use_store_timezone() -> None:
+    query = AdminOneCLogsQueryParams(
+        date_from=datetime(2026, 11, 28),
+        date_to=datetime(2026, 11, 28, 23, 59, 59, 999999),
+    )
+    assert query.date_from.astimezone(UTC) == datetime(2026, 11, 27, 21, tzinfo=UTC)
+    assert query.date_to.astimezone(UTC) == datetime(2026, 11, 28, 20, 59, 59, 999999, tzinfo=UTC)
+
+
+def test_one_c_log_dates_preserve_explicit_timezone() -> None:
+    query = AdminOneCLogsQueryParams(date_from=datetime(2026, 11, 28, tzinfo=UTC))
+    assert query.date_from.utcoffset() == timedelta(0)
+
+
+def test_one_c_log_dates_compare_mixed_timezones_after_normalizing() -> None:
+    query = AdminOneCLogsQueryParams(
+        date_from=datetime(2026, 11, 28),
+        date_to=datetime(2026, 11, 27, 22, tzinfo=UTC),
+    )
+    assert query.date_to - query.date_from == timedelta(hours=1)
+    with pytest.raises(ValueError):
+        AdminOneCLogsQueryParams(
+            date_from=datetime(2026, 11, 28),
+            date_to=datetime(2026, 11, 27, 20, tzinfo=UTC),
+        )
 
 
 @pytest.mark.asyncio

@@ -301,6 +301,7 @@ class AdminOrderDetailResponse(BaseModel):
     payment: AdminOrderPaymentResponse | None = None
     status_history: list[AdminOrderStatusHistoryItemResponse] = Field(default_factory=list)
     comment: str | None = None
+    internal_comment: str | None = None
     cancel_reason: str | None = None
     subtotal: Decimal
     discount_amount: Decimal

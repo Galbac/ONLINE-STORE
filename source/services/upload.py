@@ -95,10 +95,6 @@ class UploadService:
         file_id: int,
         user=None,
     ) -> UploadFileResponse:
-        cached = await upload_cache_service.get_detail(redis_service=redis_service, file_id=file_id)
-        if cached is not None:
-            return cached
-
         upload = await upload_repository.get_by_id(session=session, file_id=file_id)
         if upload is None or upload.is_deleted:
             raise UploadNotFoundError
@@ -106,6 +102,10 @@ class UploadService:
             raise UploadPrivateAccessRequiredError
         if not upload.is_public and user.id != upload.uploaded_by and user.role not in {UserRole.ADMIN, UserRole.MANAGER}:
             raise UploadAccessDeniedError
+
+        cached = await upload_cache_service.get_detail(redis_service=redis_service, file_id=file_id)
+        if cached is not None and upload.is_public:
+            return cached
 
         response = self._build_response(upload)
         if upload.is_public:
