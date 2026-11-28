@@ -116,7 +116,10 @@ async def create_payment(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка создания платежа у провайдера") from error
 
 
-@router.get("/payments/{payment_id:int}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/payments/{payment_id:int}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK,
+    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"}},
+)
 @inject
 async def get_payment_detail(
     payment_id: DatabaseId,
@@ -154,6 +157,8 @@ async def get_payment_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Платёж не найден") from error
     except PaymentAccessDeniedError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Платёж принадлежит другому пользователю") from error
+    except PaymentProviderCreateError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось проверить платёж у провайдера") from error
 
 
 @router.post("/payments/{payment_id}/confirm", response_model=PaymentConfirmResponse, status_code=status.HTTP_200_OK)

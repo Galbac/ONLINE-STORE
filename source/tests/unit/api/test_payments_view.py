@@ -19,6 +19,7 @@ from source.db.models.user import User
 from source.errors.auth import (
     InvalidPaymentWebhookSignatureError,
     PaymentNotFoundError,
+    PaymentProviderCreateError,
 )
 from source.schemas.pydantic.payment import (
     PaymentCancelPaymentResponse,
@@ -173,6 +174,22 @@ async def test_get_payment_detail_not_found(active_user):
             order_repository=AsyncMock(),
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_get_payment_detail_maps_provider_outage_to_service_unavailable(active_user):
+    service = AsyncMock()
+    service.get_payment_detail.side_effect = PaymentProviderCreateError("private provider diagnostics")
+    with pytest.raises(HTTPException) as caught:
+        await unwrap(get_payment_detail)(
+            payment_id=1,
+            current_user=active_user,
+            session=AsyncMock(),
+            payment_service=service,
+        )
+    assert caught.value.status_code == 503
+    assert caught.value.detail == "Не удалось проверить платёж у провайдера"
+    assert "private" not in caught.value.detail
 
 
 # ---------------------------------------------------------
