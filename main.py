@@ -200,3 +200,24 @@ async def get_prometheus_metrics():
         content=metrics_collector.export_prometheus(),
         media_type="text/plain; version=0.0.4",
     )
+
+
+_framework_openapi = app.openapi
+
+
+def _openapi_with_validation_responses() -> dict:
+    """Обработчик RequestValidationError возвращает 400 вместо стандартного 422."""
+    schema = _framework_openapi()
+    for path in schema.get("paths", {}).values():
+        for operation in path.values():
+            if not isinstance(operation, dict):
+                continue
+            responses = operation.get("responses", {})
+            validation_schema = responses.get("422", {}).get("content", {}).get("application/json", {}).get("schema", {})
+            if validation_schema.get("$ref") == "#/components/schemas/HTTPValidationError":
+                responses.pop("422")
+                responses.setdefault("400", {"description": "Некорректные данные запроса"})
+    return schema
+
+
+app.openapi = _openapi_with_validation_responses
