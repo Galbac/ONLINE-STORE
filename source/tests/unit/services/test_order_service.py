@@ -1623,3 +1623,28 @@ async def test_order_detail_preserves_selected_delivery_date_and_interval(label,
     assert response.delivery_date == order.delivery_date
     assert response.delivery_time_slot_id == 22
     assert response.delivery_time_slot_label == expected
+
+
+@pytest.mark.asyncio
+async def test_order_rejects_zone_minimum_before_reserving_stock() -> None:
+    from source.errors.delivery import DeliveryMinOrderAmountError
+
+    product = build_product()
+    stock_before = (product.stock_quantity, product.reserved_quantity)
+    zone = SimpleNamespace(id=1, name="Центральная зона", city="Москва", price=Decimal("37.25"), min_order_amount=Decimal("1000"), free_delivery_from=None)
+
+    with pytest.raises(DeliveryMinOrderAmountError) as error:
+        await execute_create_order(product=product, delivery_zone_repository=FakeDeliveryZoneRepository(zone))
+
+    assert error.value.min_amount == Decimal("1000")
+    assert (product.stock_quantity, product.reserved_quantity) == stock_before
+
+
+@pytest.mark.asyncio
+async def test_order_uses_zone_free_delivery_threshold_in_its_saved_totals() -> None:
+    zone = SimpleNamespace(id=1, name="Центральная зона", city="Москва", price=Decimal("37.25"), min_order_amount=Decimal("0"), free_delivery_from=Decimal("100"))
+
+    result = await execute_create_order(delivery_zone_repository=FakeDeliveryZoneRepository(zone))
+
+    assert result.response.delivery_price == Decimal("0")
+    assert result.response.final_price == result.response.subtotal - result.response.discount_amount - result.response.promo_discount_amount

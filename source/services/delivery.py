@@ -274,7 +274,14 @@ class DeliveryService:
         zone: DeliveryZone,
         order_amount: Decimal,
     ) -> DeliveryCalculateResponse:
-        free_from_amount = delivery_settings.free_from_amount
+        min_order_amount = max(
+            delivery_settings.min_order_amount,
+            getattr(zone, "min_order_amount", None) or Decimal("0"),
+        )
+        if Decimal("0") < order_amount < min_order_amount:
+            raise DeliveryMinOrderAmountError(min_amount=min_order_amount, current_amount=order_amount)
+        zone_free_from_amount = getattr(zone, "free_delivery_from", None)
+        free_from_amount = zone_free_from_amount if zone_free_from_amount is not None else delivery_settings.free_from_amount
         amount_left_for_free_delivery = None
         delivery_price = zone.price if zone.price is not None else delivery_settings.base_price
         if free_from_amount is not None:
@@ -287,7 +294,7 @@ class DeliveryService:
             delivery_price=delivery_price,
             free_delivery_from=free_from_amount,
             amount_left_for_free_delivery=amount_left_for_free_delivery,
-            min_order_amount=delivery_settings.min_order_amount,
+            min_order_amount=min_order_amount,
             zone=DeliveryZoneShortResponse(
                 id=zone.id,
                 name=zone.name,

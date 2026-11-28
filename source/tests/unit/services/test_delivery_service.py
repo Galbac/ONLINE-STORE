@@ -435,7 +435,7 @@ async def test_calculate_delivery_success() -> None:
     assert response.zone.name == "Центральная зона"
     assert response.message == "Доставка доступна"
     assert redis_service.ttls[
-        "delivery:calculate:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v2:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] == settings.delivery_calculate.cache_ttl_seconds
 
 
@@ -528,7 +528,7 @@ async def test_calculate_delivery_returns_cached_response() -> None:
         message="Доставка доступна",
     )
     redis_service.values[
-        "delivery:calculate:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v2:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] = cached_response.model_dump_json()
 
     response = await execute_calculate(
@@ -836,3 +836,55 @@ def test_slot_time_window_uses_full_moscow_datetimes(monkeypatch, now_value, day
     assert DeliveryTimeSlotService().is_slot_available_on_date(
         slot=slot, date_=now.date() + timedelta(days=day_offset),
     ) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zone_minimum,amount,expected_minimum", [("2000", "1500", "2000"), ("500", "750", "1000")])
+async def test_zone_minimum_cannot_be_bypassed_or_reduce_the_global_floor(zone_minimum, amount, expected_minimum) -> None:
+    zone = SimpleNamespace(id=1, name="Центральная зона", city="Москва", price=Decimal("250"), min_order_amount=Decimal(zone_minimum))
+
+    with pytest.raises(DeliveryMinOrderAmountError) as error:
+        await execute_calculate(
+            data=DeliveryCalculateRequest(city="Москва", street="Тверская", house="10", order_amount=Decimal(amount)),
+            delivery_zone_repository=FakeDeliveryZoneRepository(zone),
+        )
+
+    assert error.value.min_amount == Decimal(expected_minimum)
+    assert error.value.current_amount == Decimal(amount)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("global_free,zone_free,expected_price,expected_free,expected_left", [
+    ("3000", "2000", "0", "2000", "0"),
+    ("3000", None, "250", "3000", "500"),
+    ("3000", "0", "0", "0", "0"),
+    (None, "2000", "0", "2000", "0"),
+    ("2000", "4000", "250", "4000", "1500"),
+    (None, None, "250", None, None),
+])
+async def test_zone_free_delivery_threshold_overrides_global_with_null_inheritance(global_free, zone_free, expected_price, expected_free, expected_left) -> None:
+    delivery_settings = build_delivery_settings()
+    delivery_settings.free_from_amount = Decimal(global_free) if global_free is not None else None
+    zone = SimpleNamespace(id=1, name="Центральная зона", city="Москва", price=Decimal("250"), min_order_amount=Decimal("0"), free_delivery_from=Decimal(zone_free) if zone_free is not None else None)
+
+    response = await execute_calculate(
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings),
+        delivery_zone_repository=FakeDeliveryZoneRepository(zone),
+    )
+
+    assert response.delivery_price == Decimal(expected_price)
+    assert response.free_delivery_from == (Decimal(expected_free) if expected_free is not None else None)
+    assert response.amount_left_for_free_delivery == (Decimal(expected_left) if expected_left is not None else None)
+    assert response.min_order_amount == Decimal("1000")
+
+
+@pytest.mark.asyncio
+async def test_legacy_calculation_cache_is_not_reused_after_zone_rules_change() -> None:
+    redis_service = FakeRedisService()
+    legacy = DeliveryCalculateResponse(available=True, delivery_price=Decimal("111"), message="Old quote")
+    redis_service.values["delivery:calculate:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"] = legacy.model_dump_json()
+
+    response = await execute_calculate(redis_service=redis_service)
+
+    assert response.delivery_price == Decimal("250")
+    assert any(key.startswith("delivery:calculate:v2:") for key in redis_service.values)
