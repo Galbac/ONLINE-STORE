@@ -52,6 +52,7 @@ from source.errors.auth import (
     OrderAlreadyCancelledError,
     OrderAlreadySyncedError,
     OrderCompletedCancellationError,
+    OrderActivePaymentCancellationError,
     OrderConfirmNotAllowedError,
     OrderFieldNotEditableError,
     OrderInvalidStatusError,
@@ -3020,7 +3021,8 @@ async def confirm_admin_order(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Проблемы с остатками") from error
 
 
-@router.post("/orders/{order_id}/cancel", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK)
+@router.post("/orders/{order_id}/cancel", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK,
+    responses={409: {"description": "Перед отменой заказа необходимо отменить активный платёж"}})
 @inject
 async def cancel_admin_order(
     payload: AdminOrderCancelRequest = Body(...),
@@ -3103,6 +3105,11 @@ async def cancel_admin_order(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Заказ уже отменён") from error
     except OrderCompletedCancellationError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Завершённый заказ нельзя отменить") from error
+    except OrderActivePaymentCancellationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Сначала отмените активный платёж, затем отмените заказ",
+        ) from error
 
 
 @router.post("/orders/{order_id}/sync-1c", response_model=AdminOrderSync1CResponse, status_code=status.HTTP_200_OK)

@@ -339,6 +339,10 @@ class OrderPaidCancellationRequiresManagerError(Exception):
     pass
 
 
+class OrderActivePaymentCancellationError(Exception):
+    pass
+
+
 class OrderPaymentMethodNotOnlineError(Exception):
     pass
 

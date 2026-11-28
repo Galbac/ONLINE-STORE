@@ -41,6 +41,7 @@ from source.errors.auth import (
     OrderPickupPointNotFoundError,
     OrderPromoCodeInvalidError,
     OrderPaidCancellationRequiresManagerError,
+    OrderActivePaymentCancellationError,
     OrderUnavailableItemsError,
     OrderItemsNotFoundError,
     RepeatOrderUnavailableError,
@@ -332,7 +333,8 @@ async def get_order_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
 
 
-@router.post("/orders/{order_id}/cancel", response_model=OrderCancelResponse, status_code=status.HTTP_200_OK)
+@router.post("/orders/{order_id}/cancel", response_model=OrderCancelResponse, status_code=status.HTTP_200_OK,
+    responses={409: {"description": "Сначала отмените активный платёж либо оформите возврат через менеджера"}})
 @inject
 async def cancel_order(
     order_id: DatabaseId,
@@ -412,6 +414,11 @@ async def cancel_order(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Заказ оплачен, требуется возврат через менеджера",
+        ) from error
+    except OrderActivePaymentCancellationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Сначала отмените активный платёж, затем отмените заказ",
         ) from error
 
 

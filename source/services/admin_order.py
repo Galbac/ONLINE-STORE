@@ -11,6 +11,7 @@ from source.errors.auth import (
     OrderAlreadyCancelledError,
     OrderAlreadySyncedError,
     OrderCompletedCancellationError,
+    OrderActivePaymentCancellationError,
     OrderConfirmNotAllowedError,
     OrderFieldNotEditableError,
     OrderItemsNotFoundError,
@@ -570,6 +571,10 @@ class AdminOrderService:
             raise OrderCompletedCancellationError
 
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        if (
+            payment is not None and getattr(payment, "status", None) in {"pending", "waiting_for_capture", "authorized"}
+        ) or order.payment_status in {"waiting_for_capture", "authorized"}:
+            raise OrderActivePaymentCancellationError
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
         products_by_id = {}
         if data.release_stock:

@@ -24,7 +24,7 @@ from source.tests.api.test_profile_address_concurrency import address_database
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["online", "sbp"])
-@pytest.mark.parametrize("payment_status", ["paid", "partial_refunded"])
+@pytest.mark.parametrize("payment_status", ["paid", "partial_refunded", "pending", "waiting_for_capture", "authorized"])
 @pytest.mark.parametrize("actor", ["customer", "admin"])
 async def test_customer_cancel_preserves_captured_payment_and_reserved_stock(address_database, method, payment_status, actor):
     api = os.environ.get("GROCERY_AUDIT_API_URL")
@@ -70,7 +70,8 @@ async def test_customer_cancel_preserves_captured_payment_and_reserved_stock(add
             session.add(OrderItem(order_id=order.id, product_id=product.id, product_name=product.name,
                 product_slug=product.slug, unit="шт", product_type="piece", price=5000, quantity=1,
                 total_price=5000, discount_amount=0, final_price=5000))
-            payment = Payment(order_id=order.id, amount=5000, status="succeeded", provider="yookassa",
+            active_payment = payment_status in {"pending", "waiting_for_capture", "authorized"}
+            payment = Payment(order_id=order.id, amount=5000, status=payment_status if active_payment else "succeeded", provider="yookassa",
                 provider_payment_id="audit-captured-" + run,
                 refund_status="partial_refunded" if payment_status == "partial_refunded" else None)
             session.add(payment)
@@ -84,24 +85,27 @@ async def test_customer_cancel_preserves_captured_payment_and_reserved_stock(add
         status, body = await call(f"/{'admin/' if actor == 'admin' else ''}orders/{order.id}/cancel",
             {"reason": "Контроль возврата", **({"notify_customer": False, "release_stock": True} if actor == "admin" else {})},
             login["access_token"])
-        assert status == (200 if actor == "admin" else 409), body
-        if actor == "customer":
+        allowed = actor == "admin" and not active_payment
+        assert status == (200 if allowed else 409), body
+        if active_payment:
+            assert body["detail"] == "Сначала отмените активный платёж, затем отмените заказ"
+        elif actor == "customer":
             assert body["detail"] == "Заказ оплачен, требуется возврат через менеджера"
         async with factory() as session:
             saved = await session.get(Order, order.id)
             saved_payment = await session.get(Payment, payment.id)
             saved_stock = await session.scalar(select(ProductStock).where(ProductStock.product_id == product.id))
             refunds = (await session.scalars(select(Refund).where(Refund.payment_id == payment.id))).all()
-            assert saved.status == ("cancelled" if actor == "admin" else "confirmed")
+            assert saved.status == ("cancelled" if allowed else "confirmed")
             assert saved.payment_status == payment_status
-            if actor == "customer":
+            if not allowed:
                 assert saved.cancelled_at is None and saved.cancel_reason is None
             else:
                 assert saved.cancelled_at is not None and saved.cancel_reason == "Контроль возврата"
                 assert saved_payment.refund_status == "pending"
-            assert saved_stock.stock_quantity == (10 if actor == "admin" else 9)
-            assert saved_stock.reserved_quantity == (0 if actor == "admin" else 1)
-            assert saved_payment.status == "succeeded"
+            assert saved_stock.stock_quantity == (10 if allowed else 9)
+            assert saved_stock.reserved_quantity == (0 if allowed else 1)
+            assert saved_payment.status == (payment_status if active_payment else "succeeded")
             assert len(refunds) == (1 if payment_status == "partial_refunded" else 0)
     finally:
         if owned:

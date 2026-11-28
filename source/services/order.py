@@ -24,6 +24,7 @@ from source.errors.auth import (
     OrderCancellationNotAllowedError,
     OrderNotFoundError,
     OrderPaidCancellationRequiresManagerError,
+    OrderActivePaymentCancellationError,
     OrderPickupPointInactiveError,
     OrderPickupPointNotFoundError,
     OrderPromoCodeInvalidError,
@@ -330,6 +331,10 @@ class OrderService:
             raise OrderCancellationNotAllowedError
 
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        if (
+            payment is not None and getattr(payment, "status", None) in {"pending", "waiting_for_capture", "authorized"}
+        ) or order.payment_status in {"waiting_for_capture", "authorized"}:
+            raise OrderActivePaymentCancellationError
         requires_refund = order.payment_status in {"paid", "partial_refunded"}
         if requires_refund and (
             not settings.payments.auto_refund_enabled

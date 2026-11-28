@@ -5,10 +5,25 @@ from unittest.mock import AsyncMock
 import pytest
 
 from source.config.settings import settings
-from source.errors.auth import OrderPaidCancellationRequiresManagerError
+from source.errors.auth import OrderActivePaymentCancellationError, OrderPaidCancellationRequiresManagerError
+from source.tests.unit.services.test_admin_order_service import build_order, cancel_order as cancel_admin_order
 from source.repositories.refund import RefundRepository
 from source.services.payment import PaymentProviderService, PaymentService
 from source.tests.unit.services.test_order_service import build_order_detail, execute_cancel_order
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pending", "waiting_for_capture", "authorized"])
+@pytest.mark.parametrize("actor", ["customer", "admin"])
+async def test_order_cancellation_requires_active_payment_to_be_voided_first(status, actor):
+    order = build_order_detail() if actor == "customer" else build_order(order_id=101, order_number="ORD-000101", status="confirmed")
+    order.status = "confirmed"
+    order.payment_status = "unpaid" if status == "pending" else "authorized"
+    payment = SimpleNamespace(id=9, status=status, provider="yookassa")
+    cancel = execute_cancel_order if actor == "customer" else cancel_admin_order
+    with pytest.raises(OrderActivePaymentCancellationError):
+        await cancel(order=order, payment=payment)
+    assert order.status == "confirmed"
 
 
 @pytest.mark.asyncio
