@@ -870,11 +870,12 @@ async def test_one_c_import_categories_links_parent_from_same_batch() -> None:
 
 
 @pytest.mark.asyncio
-async def test_verify_one_c_token_invalid_returns_401(monkeypatch) -> None:
+@pytest.mark.parametrize("token", ["wrong", "é", "секрет"])
+async def test_verify_one_c_token_invalid_returns_401(monkeypatch, token) -> None:
     monkeypatch.setattr(settings.one_c, "api_token", "secret")
 
     with pytest.raises(HTTPException) as exc_info:
-        await verify_one_c_token(authorization="Bearer wrong")
+        await verify_one_c_token(authorization="Bearer " + token)
 
     assert exc_info.value.status_code == 401
 

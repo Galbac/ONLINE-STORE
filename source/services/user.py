@@ -262,7 +262,7 @@ class UserService:
             raise PhoneOtpExpiredError
 
         stored_str = stored_code.decode("utf-8") if isinstance(stored_code, bytes) else str(stored_code)
-        if not secrets.compare_digest(stored_str, otp_code.strip()):
+        if not secrets.compare_digest(stored_str.encode("utf-8"), otp_code.strip().encode("utf-8")):
             attempts_key = f"phone_otp:attempts:{user.phone}"
             attempts = await redis_service.incr(attempts_key)
             await redis_service.expire(attempts_key, 300)

@@ -991,3 +991,9 @@ async def test_poll_rechecks_locked_payment_to_preserve_concurrent_success(monke
     assert order.payment_status == "paid"
     result.history_repository.create.assert_not_awaited()
     assert result.payment_repository.updated_status is None
+
+
+@pytest.mark.parametrize("signature", ["é", "подпись"])
+def test_yookassa_signature_rejects_non_ascii_without_comparison_error(monkeypatch, signature):
+    monkeypatch.setattr(settings.payments, "provider_webhook_secret", "test-only-secret")
+    assert PaymentProviderService().verify_webhook_signature(raw_body=b"{}", signature=signature) is False

@@ -240,7 +240,7 @@ async def verify_one_c_token(authorization: str | None = Header(default=None)) -
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise_integration_unauthorized()
-    if not settings.one_c.api_token or not compare_digest(token, settings.one_c.api_token):
+    if not settings.one_c.api_token or not compare_digest(token.encode("utf-8"), settings.one_c.api_token.encode("utf-8")):
         raise_integration_unauthorized()
 
 

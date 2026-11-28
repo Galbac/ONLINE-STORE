@@ -53,8 +53,9 @@ async def test_real_sms_otp_is_random_and_matches_stored_code(monkeypatch, confi
 
 
 @pytest.mark.asyncio
-async def test_five_wrong_codes_invalidate_otp(configured):
+@pytest.mark.parametrize("code", ["0000", "١٢٣٤", "код!"])
+async def test_five_wrong_codes_invalidate_otp(configured, code):
     redis=AsyncMock();redis.get.return_value="9876";redis.incr.return_value=5
     user=SimpleNamespace(phone="+79990000003",is_active=True,is_deleted=False)
-    with pytest.raises(PhoneOtpInvalidError): await UserService().verify_phone_otp(session=AsyncMock(),redis_service=redis,user_cache_service=AsyncMock(),auth_cache_service=AsyncMock(),profile_cache_service=AsyncMock(),user=user,otp_code="0000")
+    with pytest.raises(PhoneOtpInvalidError): await UserService().verify_phone_otp(session=AsyncMock(),redis_service=redis,user_cache_service=AsyncMock(),auth_cache_service=AsyncMock(),profile_cache_service=AsyncMock(),user=user,otp_code=code)
     redis.delete.assert_awaited_with("phone_otp:code:"+user.phone)

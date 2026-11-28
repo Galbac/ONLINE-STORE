@@ -390,7 +390,7 @@ class PaymentProviderService:
             raw_body,
             hashlib.sha256,
         ).hexdigest()
-        return hmac.compare_digest(signature, expected_signature)
+        return hmac.compare_digest(signature, expected_signature) if signature.isascii() else False
 
     def parse_webhook_event(self, *, raw_body: bytes) -> ProviderWebhookEvent:
         try:
