@@ -66,6 +66,12 @@ class FakeCommiter:
 
 
 class FakeCategoryRepository:
+    async def lock_tree(self, *, session) -> None:
+        pass
+
+    async def get_all_active_for_tree(self, *, session):
+        return self.categories
+
     def __init__(self, categories=None) -> None:
         self.categories = categories or []
         self.next_id = max([category.id for category in self.categories], default=0) + 1

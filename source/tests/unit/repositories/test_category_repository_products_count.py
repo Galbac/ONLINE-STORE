@@ -1,4 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
+from types import SimpleNamespace
+
+from source.errors.category import CategoryCycleError
 
 import pytest
 
@@ -59,3 +62,27 @@ async def test_product_repository_count_active_grouped_by_category_filters() -> 
     assert "products.stock_quantity >" in sql_str
     assert "products.is_deleted IS false" in sql_str
     assert "products.is_active IS true" in sql_str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('parents', [{1: 1}, {1: 2, 2: 1}, {1: 2, 2: 3, 3: 1}, {1: 2, 2: 3, 3: 2}])
+async def test_public_breadcrumbs_reject_corrupt_cycles_instead_of_looping(parents):
+
+    session = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [SimpleNamespace(id=id, parent_id=parent, name=str(id), slug=str(id)) for id, parent in parents.items()]
+    session.execute.return_value = result
+    with pytest.raises(CategoryCycleError):
+        await CategoryRepository().get_parent_chain(session=session, category_id=1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('parents', 'start', 'expected'), [({1: None, 2: 1, 3: 2}, 3, [1, 2, 3]), ({1: None}, 1, [1]), ({}, 99, [])])
+async def test_public_breadcrumbs_preserve_valid_paths(parents, start, expected):
+
+    session = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = [SimpleNamespace(id=id, parent_id=parent, name=str(id), slug=str(id)) for id, parent in parents.items()]
+    session.execute.return_value = result
+    response = await CategoryRepository().get_parent_chain(session=session, category_id=start)
+    assert [item.id for item in response] == expected

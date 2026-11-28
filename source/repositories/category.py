@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.db.models.product_stock import ProductStock
 from source.db.models.category import Category
 from source.db.models.product import Product
+from source.errors.category import CategoryCycleError
 from source.schemas.pydantic.category import (
     CategoryBreadcrumbResponse,
     CategoryDetailResponse,
@@ -478,8 +479,12 @@ class CategoryRepository:
             for category in result.scalars().all()
         }
         breadcrumbs: list[CategoryBreadcrumbResponse] = []
+        visited_ids: set[int] = set()
         current_category = categories_by_id.get(category_id)
         while current_category is not None:
+            if current_category.id in visited_ids:
+                raise CategoryCycleError
+            visited_ids.add(current_category.id)
             breadcrumbs.append(
                 CategoryBreadcrumbResponse(
                     id=current_category.id,

@@ -20,7 +20,7 @@ class OneCCategoryImportItem(BaseModel):
     slug: str | None = Field(default=None, max_length=255)
     parent_external_1c_id: str | None = Field(default=None, max_length=100)
     is_active: bool = True
-    sort_order: int = 0
+    sort_order: int = Field(default=0, ge=0, le=2**31 - 1)
 
     @field_validator("external_1c_id", "name", "slug", "parent_external_1c_id", mode="before")
     @classmethod

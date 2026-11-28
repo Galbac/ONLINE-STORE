@@ -6,6 +6,7 @@ from source.schemas.pydantic.constraints import DatabaseId
 from source.api.dependencies import require_permission, verify_one_c_token
 from source.common.commiter import Commiter
 from source.config.settings import Settings
+from source.errors.category import CategoryCycleError
 from source.repositories.category import CategoryRepository
 from source.repositories.address import AddressRepository
 from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
@@ -549,6 +550,9 @@ async def import_one_c_categories(
             admin_category_cache_service=admin_category_cache_service,
             product_cache_service=product_cache_service,
         )
+    except CategoryCycleError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Циклическая вложенность запрещена") from error
     except Exception:
         await commiter.rollback()
         raise

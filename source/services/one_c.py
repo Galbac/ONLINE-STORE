@@ -51,6 +51,7 @@ from source.schemas.pydantic.one_c import (
     OneCImportResultResponse,
 )
 from source.services.admin_auth import STAFF_ROLES
+from source.services.admin_category import CategoryTreeService
 from source.utils.query_hash import build_query_hash
 from source.utils.upload import (
     convert_image_to_webp,
@@ -533,6 +534,7 @@ class CategorySyncService:
         data: OneCCategoryImportRequest,
         category_repository,
     ) -> OneCImportResultResponse:
+        await category_repository.lock_tree(session=session)
         now = datetime.now(settings.tz)
         external_ids = {item.external_1c_id for item in data.items}
         parent_external_ids = {
@@ -628,7 +630,7 @@ class CategorySyncService:
         for category in created_categories:
             categories_by_external_id[category.external_1c_id] = category
 
-        parent_updates = []
+        updates_by_id = {}
         for item in process_items:
             category = categories_by_external_id[item.external_1c_id]
             parent_id = None
@@ -636,7 +638,18 @@ class CategorySyncService:
                 parent = categories_by_external_id.get(item.parent_external_1c_id)
                 parent_id = parent.id if parent is not None else None
             if category.parent_id != parent_id:
-                category.parent_id = parent_id
+                updates_by_id[category.id] = {"parent_id": parent_id}
+
+        if updates_by_id:
+            await CategoryTreeService().validate_no_cycles(
+                session=session,
+                category_repository=category_repository,
+                updates_by_id=updates_by_id,
+            )
+        parent_updates = []
+        for category in categories_by_external_id.values():
+            if category.id in updates_by_id:
+                category.parent_id = updates_by_id[category.id]["parent_id"]
                 parent_updates.append(category)
 
         categories_to_update = list({category.id: category for category in update_categories + parent_updates if category.id is not None}.values())
