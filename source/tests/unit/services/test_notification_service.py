@@ -273,7 +273,8 @@ async def test_mark_as_read_success() -> None:
 
     assert response.is_read is True
     assert response.read_at == datetime(2026, 5, 12, 11)
-    assert redis_service.deleted_patterns == ["notifications:1:*"]
+    assert redis_service.deleted_patterns == []
+    assert redis_service.values["notifications:1:test"] == "{}"
 
 
 @pytest.mark.asyncio

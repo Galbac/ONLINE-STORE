@@ -293,6 +293,7 @@ async def mark_notification_as_read(
             notification_cache_service=notification_cache_service,
         )
         await commiter.commit()
+        await notification_cache_service.invalidate_user(redis_service=redis_service, user_id=current_user.id)
         return response
     except NotificationNotFoundError as error:
         await commiter.rollback()

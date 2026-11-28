@@ -395,7 +395,6 @@ class NotificationService:
             raise NotificationAccessDeniedError
 
         notification = await notification_repository.mark_as_read(session=session, notification=notification)
-        await notification_cache_service.invalidate_user(redis_service=redis_service, user_id=user.id)
         return NotificationResponse(
             id=notification.id,
             type=notification.type,
