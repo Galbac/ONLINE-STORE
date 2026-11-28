@@ -1,8 +1,10 @@
 from typing import Any
 from secrets import compare_digest
+from json import JSONDecodeError
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import Depends, Header, HTTPException, Query, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
+from starlette.datastructures import UploadFile
 from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,8 +14,42 @@ from source.config.settings import settings
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.services.admin_auth import PermissionService, STAFF_ROLES
+from source.utils.validation import validate_no_null_characters
 from source.services.redis import RedisService
 from source.db.models.pickup_point import PickupPoint
+
+
+def _reject_null_text(value: Any) -> None:
+    try:
+        validate_no_null_characters(value)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+async def validate_text_input(request: Request):
+    _reject_null_text((request.query_params.multi_items(), request.path_params))
+    if getattr(request.scope.get("route"), "body_field", None) is None:
+        yield
+        return
+    form = None
+    try:
+        media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if media_type == "application/json" or media_type.endswith("+json"):
+            try:
+                body = await request.json() if await request.body() else None
+            except (JSONDecodeError, UnicodeDecodeError) as error:
+                raise HTTPException(status_code=400, detail="Некорректный JSON") from error
+            _reject_null_text(body)
+        elif media_type in {"application/x-www-form-urlencoded", "multipart/form-data"}:
+            form = await request.form()
+            _reject_null_text([
+                (key, (value.filename, value.content_type) if isinstance(value, UploadFile) else value)
+                for key, value in form.multi_items()
+            ])
+        yield
+    finally:
+        if form is not None:
+            await form.close()
 
 
 @inject

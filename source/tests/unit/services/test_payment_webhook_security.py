@@ -140,3 +140,12 @@ async def test_bad_signature_cannot_mark_payment_paid(monkeypatch):
             notification_service=AsyncMock(), email_service=None, telegram_service=None, one_c_integration_service=AsyncMock(),
         )
     repo.update_status.assert_not_awaited()
+
+
+@pytest.mark.parametrize('body', [
+    b'{"event":"payment.succeeded","object":{"id":"payment-id","metadata":{"note":"\\u0000"}}}',
+    b'OutSum=10&InvId=500&SignatureValue=signature&Shp_comment=%00',
+])
+def test_webhooks_reject_null_characters_before_provider_lookup_or_database(body):
+    with pytest.raises(InvalidPaymentWebhookPayloadError):
+        PaymentProviderService().parse_webhook_event(raw_body=body)

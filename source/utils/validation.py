@@ -1,4 +1,5 @@
 import re
+from typing import Any
 from pydantic import ValidationError
 
 FIELD_NAMES_RU: dict[str, str] = {
@@ -101,3 +102,17 @@ def format_pydantic_validation_error(error: ValidationError) -> str:
         return f"Поле {field_title}: {formatted}"
 
     return formatted
+
+
+def validate_no_null_characters(value: Any) -> None:
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                raise ValueError("Текстовые параметры не должны содержать нулевой символ")
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)

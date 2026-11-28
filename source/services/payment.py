@@ -12,6 +12,7 @@ from uuid import uuid5, NAMESPACE_URL
 from source.repositories.settings import SettingsRepository
 
 from source.config.settings import settings
+from source.utils.validation import validate_no_null_characters
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
     InactiveUserError,
@@ -84,6 +85,10 @@ class PaymentProviderService:
         if any(len(values) != 1 for values in params.values()):
             raise InvalidPaymentWebhookPayloadError
         result = {key: values[0] for key, values in params.items()}
+        try:
+            validate_no_null_characters(result)
+        except ValueError as error:
+            raise InvalidPaymentWebhookPayloadError from error
         if any(not result.get(key) for key in ("OutSum", "InvId", "SignatureValue")):
             raise InvalidPaymentWebhookPayloadError
         if not result["InvId"].isascii() or not result["InvId"].isdigit():
@@ -435,7 +440,8 @@ class PaymentProviderService:
 
         try:
             payload = json.loads(raw_str, object_pairs_hook=unique_object)
-        except (json.JSONDecodeError, RecursionError) as error:
+            validate_no_null_characters(payload)
+        except (ValueError, RecursionError) as error:
             raise InvalidPaymentWebhookPayloadError from error
 
         if not isinstance(payload, dict):

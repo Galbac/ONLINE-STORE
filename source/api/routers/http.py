@@ -1,4 +1,5 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from source.api.dependencies import validate_text_input
 from source.api.api_v1.views.admin_auth import router as admin_auth_router
 from source.api.api_v1.views.admin_dashboard import router as admin_dashboard_router
 from source.api.api_v1.views.auth import router as auth_router
@@ -30,6 +31,7 @@ from source.config.settings import settings
 
 router = APIRouter(
     prefix=settings.api.prefix,
+    dependencies=[Depends(validate_text_input)],
 )
 
 router.include_router(auth_router)
