@@ -126,6 +126,11 @@ class AdminOrderPrintService:
             result = ", ".join(part for part in parts if part)
             if getattr(address, "apartment", None):
                 result = f"{result}, кв. {address.apartment}"
+            for field, label in [("entrance", "подъезд"), ("floor", "этаж"), ("intercom", "домофон")]:
+                if value := getattr(address, field, None):
+                    result = f"{result}, {label} {value}"
+            if getattr(address, "comment", None):
+                result = f"{result}. {address.comment}"
             return result
         if delivery_type == "pickup" and pickup_point is not None:
             return ", ".join(part for part in [pickup_point.city, pickup_point.address] if part)

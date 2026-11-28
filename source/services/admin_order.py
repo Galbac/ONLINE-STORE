@@ -198,7 +198,11 @@ class AdminOrderService:
             redis_service=redis_service,
             order_id=order_id,
         )
-        if cached_order is not None and {"internal_comment", "delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set):
+        if (
+            cached_order is not None
+            and {"internal_comment", "delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set)
+            and (cached_order.address is None or {"building", "entrance", "floor", "intercom", "comment"}.issubset(cached_order.address.model_fields_set))
+        ):
             return cached_order
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
@@ -855,6 +859,11 @@ class AdminOrderService:
             street=address.street,
             house=address.house,
             apartment=address.apartment,
+            building=getattr(address, "building", None),
+            entrance=getattr(address, "entrance", None),
+            floor=getattr(address, "floor", None),
+            intercom=getattr(address, "intercom", None),
+            comment=getattr(address, "comment", None),
         )
 
     def _build_pickup_point_response(self, pickup_point) -> AdminOrderPickupPointResponse | None:

@@ -442,7 +442,11 @@ class OrderService:
             user_id=user.id,
             order_id=order_id,
         )
-        if cached_order is not None and {"delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set):
+        if (
+            cached_order is not None
+            and {"delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set)
+            and (cached_order.address is None or {"building", "entrance", "floor", "intercom"}.issubset(cached_order.address.model_fields_set))
+        ):
             return cached_order
 
         order = await order_repository.get_by_id(session=session, order_id=order_id)
@@ -469,6 +473,10 @@ class OrderService:
                     street=stored_address.street,
                     house=stored_address.house,
                     apartment=stored_address.apartment,
+                    building=getattr(stored_address, "building", None),
+                    entrance=getattr(stored_address, "entrance", None),
+                    floor=getattr(stored_address, "floor", None),
+                    intercom=getattr(stored_address, "intercom", None),
                     comment=stored_address.comment,
                 )
         elif order.delivery_type == "pickup" and order.pickup_point_id is not None:

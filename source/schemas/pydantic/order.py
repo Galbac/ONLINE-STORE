@@ -236,6 +236,11 @@ class AdminOrderAddressResponse(BaseModel):
     street: str
     house: str
     apartment: str | None = None
+    building: str | None = None
+    entrance: str | None = None
+    floor: str | None = None
+    intercom: str | None = None
+    comment: str | None = None
 
 
 class CourierOrderAddressResponse(AdminOrderAddressResponse):
@@ -495,6 +500,10 @@ class OrderAddressResponse(BaseModel):
     street: str
     house: str
     apartment: str | None = None
+    building: str | None = None
+    entrance: str | None = None
+    floor: str | None = None
+    intercom: str | None = None
     comment: str | None = None
 
 

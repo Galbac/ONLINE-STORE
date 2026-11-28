@@ -318,7 +318,7 @@ def build_payment():
     )
 
 
-async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN, repository=None, time_slot=None):
+async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN, repository=None, time_slot=None, address=None):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderService().get_order_detail(
         session=None,
@@ -328,7 +328,7 @@ async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=No
         permission_service=PermissionService(),
         order_repository=repository,
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
-        address_repository=FakeAddressRepository(),
+        address_repository=FakeAddressRepository(address),
         pickup_point_repository=FakePickupPointRepository(),
         payment_repository=FakePaymentRepository(build_payment()),
         order_status_history_repository=FakeOrderStatusHistoryRepository(),
@@ -716,7 +716,7 @@ async def sync_order_1c(
     )
 
 
-async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None, time_slot=None):
+async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None, time_slot=None, address=None):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderPrintService().get_print_data(
         session=None,
@@ -725,7 +725,7 @@ async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADM
         permission_service=PermissionService(),
         order_repository=repository,
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
-        address_repository=FakeAddressRepository(),
+        address_repository=FakeAddressRepository(address),
         pickup_point_repository=FakePickupPointRepository(),
         delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
     )
@@ -1381,3 +1381,28 @@ async def test_order_print_uses_moscow_time_localized_receiving_method_and_ruble
     assert "Итого: 1 234,50 ₽" in html
     assert 'name="viewport"' in html
     assert "overflow-wrap:anywhere" in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_cache", [False, True])
+async def test_admin_order_detail_keeps_complete_address_and_refreshes_legacy_cache(legacy_cache):
+    address = SimpleNamespace(city="Москва", street="Тверская", house="10", apartment="15",
+                              building="Б", entrance="3", floor="4", intercom="99", comment="Зелёная дверь")
+    redis = FakeRedisService()
+    if legacy_cache:
+        cached = await get_order_detail(address=address)
+        redis.values["admin:orders:detail:101"] = cached.model_dump_json(exclude={"address": {"building", "entrance", "floor", "intercom", "comment"}})
+    response = await get_order_detail(address=address, redis_service=redis)
+    assert response.address.model_dump() == vars(address)
+
+
+@pytest.mark.asyncio
+async def test_order_print_preserves_complete_delivery_instructions_and_escapes_html():
+    address = SimpleNamespace(city="Москва", street="Тверская", house="10", apartment="15",
+                              building="Б", entrance="3", floor="4", intercom="99", comment="Зелёная дверь <&>")
+    response = await get_order_print(address=address)
+    for value in ["корп. Б", "подъезд 3", "этаж 4", "домофон 99", address.comment]:
+        assert value in response.address
+    html = AdminOrderPrintService().render_html(data=response)
+    assert "Зелёная дверь &lt;&amp;&gt;" in html
+    assert address.comment not in html

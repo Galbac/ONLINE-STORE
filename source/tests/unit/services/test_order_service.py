@@ -670,6 +670,7 @@ async def execute_get_order_detail(
     order_repository=None,
     product_repository=None,
     time_slot=None,
+    address=None,
 ):
     return await OrderService().get_order_detail(
         session=SimpleNamespace(info={}),
@@ -679,7 +680,7 @@ async def execute_get_order_detail(
         order_repository=order_repository or FakeOrderDetailRepository(order or build_order_detail()),
         order_item_repository=FakeOrderDetailItemRepository(),
         address_repository=FakeAddressRepository(
-            SimpleNamespace(
+            address or SimpleNamespace(
                 id=5,
                 city="Москва",
                 street="Тверская",
@@ -1667,3 +1668,16 @@ async def test_order_uses_zone_free_delivery_threshold_in_its_saved_totals() -> 
 
     assert result.response.delivery_price == Decimal("0")
     assert result.response.final_price == result.response.subtotal - result.response.discount_amount - result.response.promo_discount_amount
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_cache", [False, True])
+async def test_customer_order_detail_keeps_complete_address_and_refreshes_legacy_cache(legacy_cache):
+    address = SimpleNamespace(id=5, city="Москва", street="Тверская", house="10", apartment="15",
+                              building="Б", entrance="3", floor="4", intercom="99", comment="Зелёная дверь")
+    cache = FakeOrderCacheService()
+    if legacy_cache:
+        cached = await execute_get_order_detail(address=address)
+        cache.values["orders:detail:1:101"] = cached.model_dump_json(exclude={"address": {"building", "entrance", "floor", "intercom"}})
+    response = await execute_get_order_detail(address=address, order_cache_service=cache)
+    assert response.address.model_dump() == vars(address)
