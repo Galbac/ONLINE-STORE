@@ -147,9 +147,14 @@ async def get_one_c_health(
 @router.get("/health/redis")
 @inject
 async def get_redis_health(
+    authorization: str | None = Header(default=None),
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+    config: FromDishka[Settings] = None,
     redis_service: FromDishka[RedisService] = None,
 ):
     import time
+
+    verify_internal_health_token(config=config, authorization=authorization, x_internal_token=x_internal_token)
     if redis_service is None:
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis service not available"})
     try:
@@ -160,8 +165,8 @@ async def get_redis_health(
         if val in ("ok", b"ok"):
             return {"status": "ok", "service": "redis", "latency_ms": latency}
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis invalid response"})
-    except Exception as e:
-        return JSONResponse(status_code=503, content={"status": "error", "message": str(e)})
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "error", "message": "Redis unavailable"})
 
 
 def verify_internal_health_token(
@@ -178,5 +183,5 @@ def verify_internal_health_token(
         scheme, _, value = authorization.partition(" ")
         if scheme.lower() == "bearer":
             token = value
-    if not expected_token or not token or not compare_digest(token, expected_token):
+    if not expected_token or not token or not compare_digest(token.encode("utf-8"), expected_token.encode("utf-8")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")

@@ -1,11 +1,13 @@
+import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from source.api.api_v1.views.health import get_db_health, verify_internal_health_token
-from source.api.api_v1.views.health import get_one_c_health, get_storage_health
+from source.api.api_v1.views.health import get_one_c_health, get_storage_health, get_redis_health
 from source.config.settings import settings
 from source.config.settings import MediaSettings
 from source.services.health import HealthService
@@ -409,3 +411,60 @@ async def test_health_one_c_timeout_returns_503() -> None:
     )
 
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization,internal_token", [(None, None), ("Bearer wrong", None), ("Basic secret", None), (None, "wrong")])
+async def test_redis_health_enforces_internal_endpoint_protection_before_accessing_redis(authorization, internal_token):
+
+    redis = SimpleNamespace(set=AsyncMock(), get=AsyncMock())
+    with pytest.raises(HTTPException) as raised:
+        await get_redis_health.__dishka_orig_func__(
+            authorization=authorization, x_internal_token=internal_token,
+            config=build_config(protect=True), redis_service=redis,
+        )
+    assert raised.value.status_code == 401
+    redis.set.assert_not_awaited()
+    redis.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["ok", b"ok"])
+@pytest.mark.parametrize("protect,authorization,internal_token", [(False, None, None), (True, "Bearer secret", None), (True, "Bearer wrong", "secret")])
+async def test_redis_health_accepts_configured_internal_credentials_and_reports_round_trip(value, protect, authorization, internal_token):
+
+    redis = SimpleNamespace(set=AsyncMock(), get=AsyncMock(return_value=value))
+    response = await get_redis_health.__dishka_orig_func__(
+        authorization=authorization, x_internal_token=internal_token,
+        config=build_config(protect=protect), redis_service=redis,
+    )
+    assert response["status"] == "ok"
+    assert response["service"] == "redis"
+    assert response["latency_ms"] >= 0
+    redis.set.assert_awaited_once_with("healthcheck_ping", "ok", ttl_seconds=5)
+    redis.get.assert_awaited_once_with("healthcheck_ping")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed_operation", ["get", "set"])
+async def test_redis_health_does_not_expose_exception_text(failed_operation):
+
+    redis = SimpleNamespace(set=AsyncMock(), get=AsyncMock(return_value="ok"))
+    getattr(redis, failed_operation).side_effect = RuntimeError("redis://private-password@internal-host:6379")
+    response = await get_redis_health.__dishka_orig_func__(
+        authorization=None, x_internal_token=None, config=build_config(), redis_service=redis,
+    )
+    assert response.status_code == 503
+    assert json.loads(response.body) == {"status": "error", "message": "Redis unavailable"}
+    assert b"private-password" not in response.body
+    assert b"internal-host" not in response.body
+
+
+@pytest.mark.parametrize("token", ["é", "секрет"])
+@pytest.mark.parametrize("header", ["authorization", "x_internal_token"])
+def test_internal_health_non_ascii_tokens_are_rejected_without_server_error(token, header):
+    kwargs = {"authorization": None, "x_internal_token": None}
+    kwargs[header] = "Bearer " + token if header == "authorization" else token
+    with pytest.raises(HTTPException) as raised:
+        verify_internal_health_token(config=build_config(protect=True), **kwargs)
+    assert raised.value.status_code == 401

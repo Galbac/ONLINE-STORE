@@ -33,7 +33,10 @@ async def test_redis_health_accepts_decoded_and_binary_values(value):
     redis = AsyncMock()
     redis.get.return_value = value
     fn = getattr(get_redis_health, "__dishka_orig_func__", get_redis_health)
-    response = await fn(redis_service=redis)
+    response = await fn(
+        redis_service=redis, authorization=None, x_internal_token=None,
+        config=SimpleNamespace(app=SimpleNamespace(health_protect_internal_endpoints=False)),
+    )
     assert response["status"] == "ok"
 
 
