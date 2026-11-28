@@ -588,6 +588,27 @@ async def test_admin_create_promo_code_already_exists_error() -> None:
         await create_promo_code(promo_code_repository=FakePromoCodeRepository())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["product", "category", "unrestricted"])
+async def test_create_promo_response_includes_actual_restrictions(target):
+    product_repository = FakePromoCodeProductRepository()
+    category_repository = FakePromoCodeCategoryRepository()
+    product_repository.products = [SimpleNamespace(id=55, name="Первый товар", price=Decimal("150")), SimpleNamespace(id=56, name="Второй товар", price=Decimal("200"))] if target == "product" else []
+    category_repository.categories = [SimpleNamespace(id=2, name="Первая категория"), SimpleNamespace(id=3, name="Вторая категория")] if target == "category" else []
+    product_ids = [p.id for p in product_repository.products]
+    category_ids = [c.id for c in category_repository.categories]
+    result = await create_promo_code(
+        data=AdminPromoCodeCreateRequest(code="RELATIONS", name="Связи в ответе создания", discount_type="percent", discount_value="20", product_ids=product_ids, category_ids=category_ids),
+        promo_code_product_repository=product_repository,
+        promo_code_category_repository=category_repository,
+        product_repository=FakeProductRepository(product_ids=product_ids),
+        category_repository=FakeCategoryRepository(category_ids=category_ids),
+    )
+    assert [(p.id, p.name, p.price) for p in result.response.products] == [(p.id, p.name, p.price) for p in product_repository.products]
+    assert [(c.id, c.name) for c in result.response.categories] == [(c.id, c.name) for c in category_repository.categories]
+    assert result.commiter.committed is True
+
+
 def test_admin_create_promo_code_percent_above_100_error() -> None:
     with pytest.raises(ValidationError):
         AdminPromoCodeCreateRequest(

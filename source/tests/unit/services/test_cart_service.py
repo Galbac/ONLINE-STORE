@@ -1145,6 +1145,74 @@ async def test_get_cart_summary_empty_cart() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["inactive", "expired", "future", "deleted", "minimum", "product", "category", "discounted", "global_limit", "user_limit"])
+async def test_recalculated_cart_drops_ineligible_promo_discount(invalid, monkeypatch):
+    promo = build_promo_code()
+    product = build_product(price=Decimal("100"), old_price=None)
+    now = datetime.now(settings.tz)
+    if invalid == "inactive":
+        promo.is_active = False
+    elif invalid == "expired":
+        promo.ends_at = now - timedelta(seconds=1)
+    elif invalid == "future":
+        promo.starts_at = now + timedelta(days=1)
+    elif invalid == "deleted":
+        promo.is_deleted = True
+    elif invalid == "minimum":
+        promo.min_order_amount = Decimal("101")
+    elif invalid == "product":
+        promo.applicable_product_id = 999
+    elif invalid == "category":
+        promo.applicable_category_id = 999
+    elif invalid == "discounted":
+        promo.allow_discounted_products = False
+        product.old_price = Decimal("150")
+    elif invalid == "global_limit":
+        promo.usage_limit = 1
+    elif invalid == "user_limit":
+        promo.per_user_usage_limit = 1
+    monkeypatch.setattr("source.services.cart.PromoCodeUsageRepository", lambda: FakePromoCodeUsageRepository(total_count=1, user_count=1))
+    response = await CartService().recalculate_current_cart(
+        session=SimpleNamespace(info={}),
+        cart_item_repository=FakeCartItemRepository({10: [build_cart_item(quantity=Decimal("1"))]}),
+        product_repository=FakeProductRepository([product]),
+        promo_code_repository=FakePromoCodeRepository([promo]),
+        cart_calculator_service=CartCalculatorService(),
+        cart=SimpleNamespace(id=10, user_id=1, promo_code_id=promo.id, store_id=None),
+    )
+    assert response.promo_discount_amount == Decimal("0")
+    assert response.final_price == Decimal("100")
+    assert response.promo_code is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("summary", [False, True])
+@pytest.mark.parametrize("stale", [False, True])
+async def test_promo_cart_cache_cannot_preserve_discount_beyond_eligibility(summary, stale):
+    promo = build_promo_code(ends_at=datetime.now(settings.tz) - timedelta(seconds=1) if stale else None)
+    product = build_product(price=Decimal("100"), old_price=None)
+    item = build_cart_item(quantity=Decimal("1"))
+    calculator = CartCalculatorService()
+    cached = calculator.calculate(cart_id=10, cart_items=[item], products_by_id={55: product}, promo_code=promo, promo_discount_amount=Decimal("10"))
+    redis = FakeRedisService()
+    key = "cart:summary:1" if summary else "cart:1"
+    if stale:
+        redis.values[key] = (calculator.calculate_summary(cart=cached) if summary else cached).model_dump_json()
+    repository = FakeCartRepository()
+    repository.carts_by_user_id[1].promo_code_id = promo.id
+    response = await getattr(CartService(), "get_cart_summary" if summary else "get_current_cart")(
+        session=SimpleNamespace(info={}), redis_service=redis, cart_cache_service=CartCacheService(),
+        cart_repository=repository, cart_item_repository=FakeCartItemRepository({10: [item]}),
+        product_repository=FakeProductRepository([product]), promo_code_repository=FakePromoCodeRepository([promo]),
+        cart_calculator_service=calculator, user=build_user(),
+    )
+    assert response.final_price == Decimal("100" if stale else "90")
+    assert response.promo_discount_amount == Decimal("0" if stale else "10")
+    if not stale:
+        assert key not in redis.values
+
+
+@pytest.mark.asyncio
 async def test_get_cart_summary_with_promo_code() -> None:
     cart_repository = FakeCartRepository()
     cart_repository.carts_by_user_id[1].promo_code_id = 1

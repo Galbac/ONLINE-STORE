@@ -797,7 +797,7 @@ class OrderService:
                     cart=cart,
                     cart_items=cart_items,
                     products_by_id=products_by_id,
-                    subtotal=preliminary_cart.subtotal,
+                    subtotal=preliminary_cart.final_price,
                     total_usage_count=total_usage_count,
                     user_usage_count=user_usage_count,
                 )

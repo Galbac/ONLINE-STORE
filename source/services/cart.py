@@ -1,4 +1,3 @@
-from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +11,11 @@ from source.errors.auth import (
     CartItemAccessDeniedError,
     CartItemNotFoundError,
     CartPromoCodeNotFoundError,
+    CartPromoCodeExpiredError,
+    CartPromoCodeInactiveError,
+    CartPromoCodeLimitExceededError,
+    CartPromoCodeMinAmountError,
+    CartPromoCodeNotApplicableError,
     CartProductNotFoundError,
     CartProductUnavailableError,
     InactiveUserError,
@@ -178,8 +182,9 @@ class CartService:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
+        # Срок и лимиты промокода меняются независимо от записей в корзине.
         cached_summary = await cart_cache_service.get_summary(redis_service=redis_service, user_id=user.id, store_id=session.info.get("store_id"))
-        if cached_summary is not None:
+        if cached_summary is not None and cached_summary.promo_code is None:
             return cached_summary
 
         response = await self.recalculate_cart_summary(
@@ -191,7 +196,11 @@ class CartService:
             cart_calculator_service=cart_calculator_service,
             user_id=user.id,
         )
-        if response.items_count > 0:
+        can_cache = response.items_count > 0 and response.promo_code is None
+        if can_cache and response.has_warnings:
+            cart = await cart_repository.get_by_user_id(session=session, user_id=user.id, for_update=True)
+            can_cache = cart is not None and cart.promo_code_id is None
+        if can_cache:
             await cart_cache_service.set_summary(
                 store_id=session.info.get("store_id"),
                 redis_service=redis_service,
@@ -226,15 +235,8 @@ class CartService:
             cart=cart,
         )
         invalid_promo_warning = 0
-        if cart.promo_code_id is not None:
-            promo_code = await promo_code_repository.get_by_id(session=session, promo_code_id=cart.promo_code_id)
-            now = datetime.now(settings.tz)
-            if promo_code is None or not promo_code.is_active or (
-                promo_code.starts_at is not None and promo_code.starts_at > now
-            ) or (
-                promo_code.ends_at is not None and promo_code.ends_at < now
-            ):
-                invalid_promo_warning = 1
+        if cart.promo_code_id is not None and detailed_cart.promo_code is None:
+            invalid_promo_warning = 1
         return cart_calculator_service.calculate_summary(
             cart=detailed_cart,
             extra_warnings_count=invalid_promo_warning,
@@ -475,7 +477,7 @@ class CartService:
             raise InactiveUserError
 
         cached_cart = await cart_cache_service.get_cart(redis_service=redis_service, user_id=user.id, store_id=session.info.get("store_id"))
-        if cached_cart is not None:
+        if cached_cart is not None and cached_cart.promo_code is None:
             return cached_cart
 
         cart = await cart_repository.get_by_user_id(session=session, user_id=user.id, for_update=True)
@@ -489,13 +491,14 @@ class CartService:
             cart_calculator_service=cart_calculator_service,
             cart=cart,
         )
-        await cart_cache_service.set_cart(
-            store_id=session.info.get("store_id"),
-            redis_service=redis_service,
-            user_id=user.id,
-            response=response,
-            ttl_seconds=settings.cart.cache_ttl_seconds,
-        )
+        if cart.promo_code_id is None:
+            await cart_cache_service.set_cart(
+                store_id=session.info.get("store_id"),
+                redis_service=redis_service,
+                user_id=user.id,
+                response=response,
+                ttl_seconds=settings.cart.cache_ttl_seconds,
+            )
         return response
 
     async def get_or_create_cart(
@@ -691,10 +694,27 @@ class CartService:
                     cart_items=cart_items,
                     products_by_id={product.id: product for product in products},
                 )
-                promo_discount_amount = PromoCodeService().calculate_discount(
-                    promo_code=promo_code,
-                    amount=subtotal_response.final_price,
-                )
+                service = PromoCodeService()
+                usage_repository = PromoCodeUsageRepository()
+                total_usage_count = await usage_repository.count_by_code(session=session, promo_code_id=promo_code.id) if promo_code.usage_limit is not None else 0
+                user_usage_count = await usage_repository.count_by_user_and_code(session=session, user_id=cart.user_id, promo_code_id=promo_code.id) if promo_code.per_user_usage_limit is not None else 0
+                try:
+                    service.validate_for_order(
+                        promo_code=promo_code,
+                        cart=cart,
+                        cart_items=cart_items,
+                        products_by_id={product.id: product for product in products},
+                        subtotal=subtotal_response.final_price,
+                        total_usage_count=total_usage_count,
+                        user_usage_count=user_usage_count,
+                    )
+                except (CartPromoCodeInactiveError, CartPromoCodeExpiredError, CartPromoCodeLimitExceededError, CartPromoCodeMinAmountError, CartPromoCodeNotApplicableError):
+                    promo_code = None
+                else:
+                    promo_discount_amount = service.calculate_discount(
+                        promo_code=promo_code,
+                        amount=subtotal_response.final_price,
+                    )
 
         return cart_calculator_service.calculate(
             cart_id=cart.id,

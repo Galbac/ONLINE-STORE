@@ -3,7 +3,7 @@ from fastapi import APIRouter, Body, Header, HTTPException, Depends, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.api.dependencies import get_current_user, resolve_current_user
+from source.api.dependencies import get_current_user, resolve_current_user, select_store_context
 from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.errors.auth import (
@@ -78,7 +78,7 @@ async def check_promo_code(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.post("/promo-codes/apply", response_model=PromoCodeApplyResponse, status_code=status.HTTP_200_OK)
+@router.post("/promo-codes/apply", response_model=PromoCodeApplyResponse, status_code=status.HTTP_200_OK, dependencies=[Depends(select_store_context)])
 @inject
 async def apply_promo_code(
     body: PromoCodeApplyRequest = Body(),

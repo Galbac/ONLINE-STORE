@@ -900,6 +900,25 @@ async def test_create_order_invalid_promo_code_error() -> None:
 
 
 @pytest.mark.asyncio
+async def test_order_promo_minimum_uses_current_total_after_product_discounts():
+    promo = build_promo_code()
+    promo.min_order_amount = Decimal("330")
+    with pytest.raises(OrderPromoCodeInvalidError):
+        await execute_create_order(promo_code=promo)
+
+
+@pytest.mark.asyncio
+async def test_order_accepts_promo_at_exact_net_minimum_and_respects_maximum():
+    promo = build_promo_code()
+    promo.min_order_amount = Decimal("300")
+    promo.discount_value = Decimal("50")
+    promo.max_discount_amount = Decimal("20")
+    result = await execute_create_order(promo_code=promo)
+    assert result.response.promo_discount_amount == Decimal("20")
+    assert result.response.final_price == result.response.subtotal - result.response.discount_amount - result.response.promo_discount_amount + result.response.delivery_price
+
+
+@pytest.mark.asyncio
 async def test_create_order_items_snapshot_current_product_values() -> None:
     result = await execute_create_order()
     order_item = result.order_item_repository.items[0]

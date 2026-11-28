@@ -2,7 +2,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from source.db.models.base import Base
 from source.db.models.mixins.create_update import CreateUpdateMixin
@@ -28,6 +28,8 @@ class PromoCode(IdBigIntPkMixin, CreateUpdateMixin, Base):
     deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    product_links: Mapped[list["PromoCodeProduct"]] = relationship(lazy="selectin", viewonly=True)
+    category_links: Mapped[list["PromoCodeCategory"]] = relationship(lazy="selectin", viewonly=True)
 
 
 class PromoCodeUsage(IdBigIntPkMixin, CreateUpdateMixin, Base):

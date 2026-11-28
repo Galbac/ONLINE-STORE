@@ -218,6 +218,9 @@ class AdminPromoCodeService:
                 category_ids=data.category_ids,
             )
 
+        products = await promo_code_product_repository.get_products(session=session, promo_code_id=created_promo_code.id)
+        categories = await promo_code_category_repository.get_categories(session=session, promo_code_id=created_promo_code.id)
+
         await audit_log_service.log_action(
             session=session,
             audit_log_repository=admin_audit_log_repository,
@@ -239,7 +242,7 @@ class AdminPromoCodeService:
 
         await redis_service.delete_by_pattern("admin:promo_codes:*")
 
-        return self._build_detail_response(promo_code=created_promo_code)
+        return self._build_detail_response(promo_code=created_promo_code, products=products, categories=categories)
 
     async def update_promo_code(
         self,

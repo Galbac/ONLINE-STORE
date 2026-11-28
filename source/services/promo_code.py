@@ -30,7 +30,7 @@ class PromoCodeService:
             raise CartPromoCodeNotFoundError
 
         now = datetime.now(settings.tz)
-        if not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
+        if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
         if promo_code.ends_at is not None and promo_code.ends_at < now:
             raise CartPromoCodeExpiredError
@@ -77,6 +77,7 @@ class PromoCodeService:
             discount_type=promo_code.discount_type,
             discount_value=promo_code.discount_value,
             amount=cart_total,
+            max_discount_amount=getattr(promo_code, "max_discount_amount", None),
         )
 
     def validate_for_cart(
@@ -99,7 +100,7 @@ class PromoCodeService:
         now = datetime.now(settings.tz)
         if cart.promo_code_id == promo_code.id:
             raise CartPromoCodeAlreadyAppliedError
-        if not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
+        if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
         if promo_code.ends_at is not None and promo_code.ends_at < now:
             raise CartPromoCodeExpiredError
@@ -109,14 +110,20 @@ class PromoCodeService:
             raise CartPromoCodeLimitExceededError
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
             raise CartPromoCodeMinAmountError
-        if promo_code.applicable_product_id is not None and not any(
-            item.product_id == promo_code.applicable_product_id
+        product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}
+        category_ids = {link.category_id for link in getattr(promo_code, "category_links", [])}
+        if promo_code.applicable_product_id is not None:
+            product_ids.add(promo_code.applicable_product_id)
+        if promo_code.applicable_category_id is not None:
+            category_ids.add(promo_code.applicable_category_id)
+        if product_ids and not any(
+            item.product_id in product_ids
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError
-        if promo_code.applicable_category_id is not None and not any(
+        if category_ids and not any(
             products_by_id.get(item.product_id) is not None
-            and products_by_id[item.product_id].category_id == promo_code.applicable_category_id
+            and products_by_id[item.product_id].category_id in category_ids
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError
@@ -129,9 +136,12 @@ class PromoCodeService:
             raise CartPromoCodeNotApplicableError
 
     def calculate_discount(self, *, promo_code, amount: Decimal) -> Decimal:
-        if promo_code.discount_type == "percent":
-            return amount * promo_code.discount_value / Decimal("100")
-        return min(promo_code.discount_value, amount)
+        return calculate_promo_discount(
+            discount_type=promo_code.discount_type,
+            discount_value=promo_code.discount_value,
+            amount=amount,
+            max_discount_amount=getattr(promo_code, "max_discount_amount", None),
+        )
 
     def validate_for_order(
         self,
@@ -145,7 +155,7 @@ class PromoCodeService:
         user_usage_count: int,
     ) -> None:
         now = datetime.now(settings.tz)
-        if not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
+        if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
         if promo_code.ends_at is not None and promo_code.ends_at < now:
             raise CartPromoCodeExpiredError
@@ -155,14 +165,20 @@ class PromoCodeService:
             raise CartPromoCodeLimitExceededError
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
             raise CartPromoCodeMinAmountError
-        if promo_code.applicable_product_id is not None and not any(
-            item.product_id == promo_code.applicable_product_id
+        product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}
+        category_ids = {link.category_id for link in getattr(promo_code, "category_links", [])}
+        if promo_code.applicable_product_id is not None:
+            product_ids.add(promo_code.applicable_product_id)
+        if promo_code.applicable_category_id is not None:
+            category_ids.add(promo_code.applicable_category_id)
+        if product_ids and not any(
+            item.product_id in product_ids
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError
-        if promo_code.applicable_category_id is not None and not any(
+        if category_ids and not any(
             products_by_id.get(item.product_id) is not None
-            and products_by_id[item.product_id].category_id == promo_code.applicable_category_id
+            and products_by_id[item.product_id].category_id in category_ids
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError

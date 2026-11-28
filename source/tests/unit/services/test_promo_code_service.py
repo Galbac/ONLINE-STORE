@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from source.config.settings import settings
-from source.errors.auth import CartPromoCodeExpiredError, CartPromoCodeInactiveError, CartPromoCodeLimitExceededError, CartPromoCodeNotFoundError
+from source.errors.auth import CartPromoCodeExpiredError, CartPromoCodeInactiveError, CartPromoCodeLimitExceededError, CartPromoCodeNotApplicableError, CartPromoCodeNotFoundError
 from source.schemas.pydantic.promo_code import PromoCodeCheckRequest
 from source.services.promo_code import PromoCodeService
 
@@ -77,6 +77,54 @@ async def test_check_promo_code_valid() -> None:
     assert response.valid is True
     assert response.code == "PROMO10"
     assert response.discount_amount == Decimal("250.00")
+
+
+@pytest.mark.parametrize("kind,value,amount,cap,expected", [
+    ("percent", "50", "1000", "100", "100"),
+    ("percent", "50", "1000", "0", "0"),
+    ("percent", "50", "1000", None, "500"),
+    ("percent", "50", "1000", "2000", "500"),
+    ("fixed_amount", "1500", "1000", None, "1000"),
+    ("fixed_amount", "1500", "1000", "100", "100"),
+    ("percent", "100", "10", "20", "10"),
+])
+def test_promo_maximum_is_identical_for_preview_cart_and_order_calculation(kind, value, amount, cap, expected):
+    promo_code = build_promo_code()
+    promo_code.discount_type = kind
+    promo_code.discount_value = Decimal(value)
+    promo_code.max_discount_amount = Decimal(cap) if cap is not None else None
+    service = PromoCodeService()
+    assert service.calculate_preview_discount(promo_code=promo_code, cart_total=Decimal(amount)) == Decimal(expected)
+    assert service.calculate_discount(promo_code=promo_code, amount=Decimal(amount)) == Decimal(expected)
+
+
+@pytest.mark.asyncio
+async def test_check_promo_code_respects_maximum_discount():
+    promo_code = build_promo_code(min_order_amount=None)
+    promo_code.discount_value = Decimal("50")
+    promo_code.max_discount_amount = Decimal("100")
+    response = await execute_check(promo_code=promo_code, cart_total=Decimal("1000"))
+    assert response.valid is True
+    assert response.discount_amount == Decimal("100")
+
+
+@pytest.mark.parametrize("target", ["product", "category"])
+@pytest.mark.parametrize("validator", ["validate_promo_code", "validate_for_order"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_promo_restrictions_allow_every_link_and_reject_unrelated_cart(target, validator, legacy):
+    promo = build_promo_code(min_order_amount=None)
+    promo.applicable_product_id = 1 if target == "product" else None
+    promo.applicable_category_id = 1 if target == "category" else None
+    promo.allow_discounted_products = True
+    promo.product_links = [SimpleNamespace(product_id=i) for i in [1, 2]] if target == "product" and not legacy else []
+    promo.category_links = [SimpleNamespace(category_id=i) for i in [1, 2]] if target == "category" and not legacy else []
+    allowed = 1 if legacy else 2
+    service = PromoCodeService()
+    def validate(product_id):
+        return getattr(service, validator)(promo_code=promo, cart=SimpleNamespace(promo_code_id=None), cart_items=[SimpleNamespace(product_id=product_id)], products_by_id={product_id: SimpleNamespace(category_id=product_id, price=Decimal("100"), old_price=None)}, subtotal=Decimal("100"), total_usage_count=0, user_usage_count=0)
+    validate(allowed)
+    with pytest.raises(CartPromoCodeNotApplicableError):
+        validate(3)
 
 
 @pytest.mark.asyncio
