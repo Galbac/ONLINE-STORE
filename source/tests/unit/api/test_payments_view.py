@@ -21,6 +21,8 @@ from source.errors.auth import (
     PaymentNotFoundError,
     PaymentProviderCreateError,
     PaymentProviderCancelError,
+    PaymentProviderConfirmError,
+    PaymentProviderRefundError,
 )
 from source.schemas.pydantic.payment import (
     PaymentCancelPaymentResponse,
@@ -39,6 +41,36 @@ from source.schemas.pydantic.payment import (
 
 def unwrap(fn):
     return getattr(fn, "__dishka_orig_func__", fn)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("view,error,body", [
+    (create_payment, PaymentProviderCreateError, PaymentCreateRequest(order_id=10)),
+    (confirm_payment, PaymentProviderConfirmError, PaymentConfirmRequest()),
+    (refund_payment, PaymentProviderRefundError, PaymentRefundRequest()),
+])
+async def test_payment_provider_action_outage_is_retryable_and_sanitized(view, error, body):
+    service = AsyncMock()
+    method = {create_payment: "create_payment", confirm_payment: "confirm_payment", refund_payment: "refund_payment"}[view]
+    getattr(service, method).side_effect = error("private-provider-error")
+    arguments = {
+        "body": body,
+        "current_user": User(id=1, name="Audit", role=UserRole.ADMIN, is_active=True),
+        "session": AsyncMock(),
+        "commiter": AsyncMock(),
+        "redis_service": AsyncMock(),
+        "payment_service": service,
+    }
+    if view is create_payment:
+        repository = AsyncMock()
+        repository.get_by_id.return_value = SimpleNamespace(id=10, user_id=1)
+        arguments.update(order_repository=repository, order_service=MagicMock())
+    else:
+        arguments["payment_id"] = 1
+    with pytest.raises(HTTPException) as caught:
+        await unwrap(view)(**arguments)
+    assert caught.value.status_code == 503
+    assert "private-provider-error" not in caught.value.detail
 
 
 @pytest.fixture
