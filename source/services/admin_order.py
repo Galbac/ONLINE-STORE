@@ -303,6 +303,14 @@ class AdminOrderService:
         if data.status in {"completed", "delivered"} and order.payment_method != "on_delivery" and order.payment_status != "paid":
             raise OrderStatusTransitionError
 
+        if data.status == order.status:
+            return AdminOrderStatusResponse(
+                id=order.id,
+                order_number=order.order_number,
+                status=order.status,
+                updated_at=order.updated_date,
+            )
+
         old_status = order.status
         order_status_service.validate_transition(current_status=old_status, new_status=data.status)
         sync_status = "pending_status_update" if order_status_service.affects_one_c(status=data.status) else None

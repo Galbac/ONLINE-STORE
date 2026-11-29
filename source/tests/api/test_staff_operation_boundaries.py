@@ -17,8 +17,8 @@ from source.db.models.user import User
 from source.tests.api.test_profile_address_concurrency import address_database
 
 
-def send(api, path, token, body):
-    request = Request(api + path, method="POST", data=json.dumps(body).encode(),
+def send(api, path, token, body, method="POST"):
+    request = Request(api + path, method=method, data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
     try:
         with urlopen(request, timeout=15) as response:
