@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import update
 
 from source.db.models.notification import Notification
 from source.repositories.notification import NotificationRepository
@@ -33,3 +34,33 @@ async def test_notification_pages_have_stable_order_when_timestamps_are_equal(ad
         query = NotificationQueryParams(page=(len(expected) + limit - 1) // limit + 1, limit=limit, unread_only=unread_only)
         assert await repository.get_by_user_id(session=session, user_id=user_id, query=query) == []
         assert await repository.count_by_user_id(session=session, user_id=user_id, query=query) == len(expected)
+
+
+@pytest.mark.asyncio
+async def test_notification_offset_pages_reflect_insertions_and_read_changes(address_database):
+    factory, user_id = address_database
+    timestamp = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
+    repository = NotificationRepository()
+    async with factory() as session:
+        records = [Notification(user_id=user_id, type='order_status', title=f'Paging change {index}', message='Committed paging state', is_read=False, created_date=timestamp) for index in range(21)]
+        session.add_all(records)
+        await session.commit()
+        ids = sorted((row.id for row in records), reverse=True)
+        first = await repository.get_by_user_id(session=session, user_id=user_id, query=NotificationQueryParams())
+        assert [row.id for row in first] == ids[:20]
+    async with factory() as session:
+        inserted = await repository.create(session=session, user_id=user_id, type='order_status', title='New event between page reads', message='New committed state', is_read=False, created_date=timestamp)
+        await session.commit()
+        current_ids = [inserted.id, *ids]
+        second = await repository.get_by_user_id(session=session, user_id=user_id, query=NotificationQueryParams(page=2))
+        assert [row.id for row in second] == current_ids[20:]
+        assert await repository.count_by_user_id(session=session, user_id=user_id) == 22
+        read_ids = [row.id for row in second]
+        await session.execute(update(Notification).where(Notification.id.in_(read_ids)).values(is_read=True, read_at=timestamp))
+        await session.commit()
+    async with factory() as session:
+        query = NotificationQueryParams(page=2, unread_only=True)
+        assert await repository.get_by_user_id(session=session, user_id=user_id, query=query) == []
+        assert await repository.count_by_user_id(session=session, user_id=user_id, query=query) == 20
+        remaining = await repository.get_by_user_id(session=session, user_id=user_id, query=NotificationQueryParams(unread_only=True))
+        assert [row.id for row in remaining] == current_ids[:20]
