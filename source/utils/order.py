@@ -92,6 +92,8 @@ def get_payment_status_label(status: str | None) -> str | None:
         "unpaid": "Не оплачен",
         "pending": "Ожидает оплаты",
         "pending_payment": "Ожидает оплаты",
+        "authorized": "Средства зарезервированы",
+        "waiting_for_capture": "Средства зарезервированы",
         "paid": "Оплачен",
         "refunded": "Возвращён",
         "refund_pending": "Возврат обрабатывается",
