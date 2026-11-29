@@ -61,7 +61,7 @@ class PaymentRepository:
             select(Payment)
             .where(
                 Payment.order_id == order_id,
-                Payment.status.in_(("unpaid", "pending", "waiting_for_capture")),
+                Payment.status.in_(("unpaid", "pending", "waiting_for_capture", "authorized")),
             )
             .order_by(Payment.created_date.desc())
             .limit(1),
