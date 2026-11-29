@@ -339,7 +339,7 @@ class AdminAuthService:
                 details={"reason": "invalid_credentials"},
             )
             raise InvalidCredentialsError
-        if not user.is_active or user.is_deleted:
+        if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             await audit_log_service.log_admin_login(
                 session=session,
                 audit_log_repository=audit_log_repository,
@@ -500,17 +500,10 @@ class AdminAuthService:
         if token_payload.get("token_type") != "access":
             raise InvalidCredentialsError
 
-        cached_user = await admin_auth_cache_service.get_me(
-            redis_service=redis_service,
-            user_id=user_id,
-        )
-        if cached_user is not None:
-            return cached_user
-
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise AdminCurrentUserNotFoundError
-        if not user.is_active or user.is_deleted:
+        if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
         if user.role not in STAFF_ROLES:
             raise AdminAuthAccessDeniedError
@@ -524,6 +517,12 @@ class AdminAuthService:
             permissions=permission_service.get_user_permissions(role=user.role),
             is_active=user.is_active,
         )
+        cached_user = await admin_auth_cache_service.get_me(
+            redis_service=redis_service,
+            user_id=user_id,
+        )
+        if cached_user == response:
+            return cached_user
         await admin_auth_cache_service.set_me(
             redis_service=redis_service,
             user_id=user.id,

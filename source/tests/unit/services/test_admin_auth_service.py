@@ -361,12 +361,12 @@ async def test_admin_get_me_from_redis_cache() -> None:
         email="admin@example.com",
         phone="+79990000000",
         role=UserRole.ADMIN,
-        permissions=["admin:dashboard:read"],
+        permissions=ADMIN_PERMISSIONS_BY_ROLE[UserRole.ADMIN],
         is_active=True,
     )
     redis_service.values["admin:auth:me:1"] = cached_response.model_dump_json()
 
-    response = await get_me(user=None, redis_service=redis_service)
+    response = await get_me(user=build_user(), redis_service=redis_service)
 
     assert response == cached_response
 
@@ -398,3 +398,45 @@ async def test_admin_get_me_response_is_cached() -> None:
 
     assert "admin:auth:me:1" in redis_service.values
     assert redis_service.ttls["admin:auth:me:1"] == settings.admin_auth.me_cache_ttl_seconds
+
+
+@pytest.mark.asyncio
+async def test_blocked_active_admin_cannot_login():
+    user = build_user()
+    user.is_blocked = True
+    with pytest.raises(InactiveUserError):
+        await login(user=user)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["missing", "inactive", "deleted", "blocked", "customer"])
+async def test_cached_admin_cannot_override_current_account_state(change):
+    redis = FakeRedisService()
+    await get_me(redis_service=redis)
+    user = build_user()
+    if change == "missing":
+        user = None
+    elif change == "inactive":
+        user.is_active = False
+    elif change == "deleted":
+        user.is_deleted = True
+    elif change == "blocked":
+        user.is_blocked = True
+    else:
+        user.role = UserRole.CUSTOMER
+    error = AdminCurrentUserNotFoundError if change == "missing" else AdminAuthAccessDeniedError if change == "customer" else InactiveUserError
+    with pytest.raises(error):
+        await get_me(user=user, redis_service=redis)
+
+
+@pytest.mark.asyncio
+async def test_cached_admin_role_and_profile_match_current_identity():
+    redis = FakeRedisService()
+    await get_me(redis_service=redis)
+    user = build_user(role=UserRole.PICKER)
+    user.name = "Обновлённый сотрудник"
+    user.email = "updated-staff@example.com"
+    response = await get_me(user=user, redis_service=redis)
+    assert (response.role, response.name, response.email) == (user.role, user.name, user.email)
+    assert response.permissions == ADMIN_PERMISSIONS_BY_ROLE[UserRole.PICKER]
+    assert "admin:staff:read" not in response.permissions
