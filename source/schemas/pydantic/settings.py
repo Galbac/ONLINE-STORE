@@ -44,6 +44,9 @@ class DayScheduleUpdateItem(BaseModel):
                 max_hour = 23 if t_name == "open_time" else 24
                 if not (0 <= h <= max_hour and 0 <= m <= 59) or (h == 24 and m != 0):
                     raise ValueError(f"{t_name} has invalid hour or minute")
+                setattr(self, t_name, f"{h:02d}:{m:02d}")
+            if self.close_time <= self.open_time:
+                raise ValueError("Время закрытия должно быть позже времени открытия")
         return self
 
 
@@ -153,4 +156,8 @@ class AdminSettingsUpdateRequest(BaseModel):
                 raise ValueError("Неподдерживаемая валюта")
         if self.min_order_amount is not None and self.min_order_amount < 0:
             raise ValueError("min_order_amount не может быть отрицательным")
+        if self.schedule is not None:
+            days = [item.day for item in self.schedule]
+            if len(days) != len(set(days)):
+                raise ValueError("Дни недели в расписании не должны повторяться")
         return self

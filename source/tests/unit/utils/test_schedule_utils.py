@@ -1,6 +1,8 @@
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from source.utils.schedule import (
     calculate_schedule_status,
     format_schedule_summary,
@@ -112,3 +114,24 @@ def test_full_day_schedule_stays_open_through_last_second():
     schedule = [{"day": day, "open_time": "00:00", "close_time": "24:00"} for day in range(1, 8)]
     is_open, _ = calculate_schedule_status(schedule, now=datetime(2026, 9, 23, 23, 59, 59, 999999, tzinfo=TZ))
     assert is_open is True
+
+
+@pytest.mark.parametrize("hour,minute,second", [(12, 0, 0), (23, 59, 0), (23, 59, 59)])
+def test_legacy_full_day_schedule_matches_its_round_clock_summary(hour, minute, second):
+    schedule = [{"day": day, "open_time": "00:00", "close_time": "23:59"} for day in range(1, 8)]
+    assert format_schedule_summary(schedule) == "Круглосуточно (24/7)"
+    is_open, text = calculate_schedule_status(schedule, now=datetime(2026, 9, 23, hour, minute, second, tzinfo=TZ))
+    assert is_open is True
+    assert text == "Открыто до 24:00"
+
+
+def test_regular_schedule_still_closes_at_2359():
+    schedule = [{"day": day, "open_time": "08:00", "close_time": "23:59"} for day in range(1, 8)]
+    is_open, _ = calculate_schedule_status(schedule, now=datetime(2026, 9, 23, 23, 59, 59, tzinfo=TZ))
+    assert is_open is False
+
+
+def test_legacy_round_clock_schedule_honors_maintenance():
+    schedule = [{"day": day, "open_time": "00:00", "close_time": "23:59"} for day in range(1, 8)]
+    is_open, _ = calculate_schedule_status(schedule, now=datetime(2026, 9, 23, 23, 59, 59, tzinfo=TZ), maintenance_mode=True)
+    assert is_open is False

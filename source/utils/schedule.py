@@ -176,6 +176,9 @@ def calculate_schedule_status(
     if not open_time_str or not close_time_str:
         return True, "Открыто"
 
+    if open_time_str == "00:00" and close_time_str == "23:59":
+        close_time_str = "24:00"
+
     try:
         open_parts = [int(p) for p in open_time_str.split(":")]
         close_parts = [int(p) for p in close_time_str.split(":")]
