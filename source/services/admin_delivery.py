@@ -77,6 +77,7 @@ class AdminDeliveryService:
         permission_service,
         admin_delivery_cache_service: AdminDeliveryCacheService,
         delivery_settings_repository,
+        delivery_cache_service: DeliveryCacheService,
     ) -> AdminDeliverySettingsResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
@@ -87,6 +88,8 @@ class AdminDeliveryService:
         delivery_settings, created = await delivery_settings_repository.get_or_create_default(session=session)
         if created:
             await commiter.commit()
+            await delivery_cache_service.invalidate_options(redis_service=redis_service)
+            await delivery_cache_service.invalidate_calculate(redis_service=redis_service)
 
         response = self._build_response(delivery_settings=delivery_settings)
         await admin_delivery_cache_service.set_settings(

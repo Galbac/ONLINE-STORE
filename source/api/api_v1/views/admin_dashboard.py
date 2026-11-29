@@ -300,6 +300,7 @@ async def get_admin_settings(
     permission_service: FromDishka[PermissionService] = None,
     settings_repository: FromDishka[SettingsRepository] = None,
     delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
+    delivery_cache_service: FromDishka[DeliveryCacheService] = None,
 ) -> AdminSettingsResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
@@ -313,6 +314,7 @@ async def get_admin_settings(
             settings_repository=settings_repository,
             delivery_settings_repository=delivery_settings_repository,
             settings_cache_service=settings_cache_service,
+            delivery_cache_service=delivery_cache_service,
         )
     except InvalidCredentialsError as error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован") from error
@@ -898,6 +900,7 @@ async def get_admin_delivery_settings(
     admin_delivery_cache_service: FromDishka[AdminDeliveryCacheService] = None,
     permission_service: FromDishka[PermissionService] = None,
     delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
+    delivery_cache_service: FromDishka[DeliveryCacheService] = None,
 ) -> AdminDeliverySettingsResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
@@ -910,6 +913,7 @@ async def get_admin_delivery_settings(
             permission_service=permission_service,
             admin_delivery_cache_service=admin_delivery_cache_service,
             delivery_settings_repository=delivery_settings_repository,
+            delivery_cache_service=delivery_cache_service,
         )
     except InvalidCredentialsError as error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован") from error

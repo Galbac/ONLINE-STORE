@@ -169,6 +169,7 @@ async def get_settings(
         settings_repository=settings_repository,
         delivery_settings_repository=delivery_settings_repository,
         settings_cache_service=SettingsCacheService(),
+        delivery_cache_service=DeliveryCacheService(),
     )
     return SimpleNamespace(
         response=response,
