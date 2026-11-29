@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from source.config.settings import settings
+from source.services.notifications import customer_notification_enabled
 from source.errors.auth import (
     AdminAuthAccessDeniedError,
     EmptyOrderUpdateError,
@@ -651,7 +652,7 @@ class AdminOrderService:
                     "release_stock": data.release_stock,
                 },
             )
-            if data.notify_customer and notification_repository is not None:
+            if data.notify_customer and notification_repository is not None and await customer_notification_enabled(session=session, event="order_status"):
                 await notification_repository.create(
                     session=session,
                     user_id=order.user_id,

@@ -7,6 +7,11 @@ import pytest
 from source.services.notifications import NotificationService
 
 
+@pytest.fixture(autouse=True)
+def default_notification_policy(monkeypatch):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
+
+
 def order(**changes):
     return SimpleNamespace(**({"id": 51, "user_id": 4, "order_number": "FACT-51", "final_price": Decimal("5000"),
         "customer_email": None, "status": "pending_payment", "payment_status": "unpaid", "delivery_type": "pickup"} | changes))

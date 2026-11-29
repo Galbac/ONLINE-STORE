@@ -29,7 +29,7 @@ from source.schemas.pydantic.order import (
     CourierOrderListResponse,
 )
 from source.services.loyalty import LoyaltyService
-from source.services.notifications import TelegramNotificationService
+from source.services.notifications import TelegramNotificationService, customer_notification_enabled
 from source.services.web_push import WebPushService
 from source.services.order_cache import OrderCacheService
 from source.services.admin_order_cache import AdminOrderCacheService
@@ -140,11 +140,12 @@ async def start_order_assembly(
         comment="Сборщик начал комплектовать заказ",
         changed_by=current_user.id,
     )
-    if notification_repository is not None:
+    notify_customer = await customer_notification_enabled(session=session, event="order_status")
+    if notify_customer and notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=f"Заказ {order.order_number}: сборка началась", message="Собираем ваш заказ.")
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
-    if web_push_service is not None and push_subscription_repository is not None:
+    if notify_customer and web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number}: сборка началась", body="Собираем ваш заказ.", url=f"/profile/orders/{order.id}")
     return AdminOrderStatusResponse(
         id=order.id,
@@ -193,11 +194,12 @@ async def complete_order_assembly(
     )
     title = "Заказ готов к самовывозу" if order.delivery_type == "pickup" else "Заказ собран"
     message = f"Заказ {order.order_number} собран." if order.delivery_type != "pickup" else f"Заказ {order.order_number} собран и ждёт вас в пункте выдачи."
-    if notification_repository is not None:
+    notify_customer = await customer_notification_enabled(session=session, event="order_status")
+    if notify_customer and notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=title, message=message)
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
-    if web_push_service is not None and push_subscription_repository is not None:
+    if notify_customer and web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=title, body=message, url=f"/profile/orders/{order.id}")
     return AdminOrderStatusResponse(
         id=order.id,
@@ -288,14 +290,15 @@ async def take_order_delivery(
         comment=f"Курьер {current_user.name} забрал заказ в доставку",
         changed_by=current_user.id,
     )
-    if notification_repository is not None:
+    notify_customer = await customer_notification_enabled(session=session, event="delivery")
+    if notify_customer and notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Курьер в пути с заказом {order.order_number}", message=f"Курьер {current_user.name} выехал к вам.")
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
-    if web_push_service is not None and push_subscription_repository is not None:
+    if notify_customer and web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Курьер в пути с заказом {order.order_number}", body=f"Курьер {current_user.name} выехал к вам.", url=f"/profile/orders/{order.id}")
 
-    if telegram_service is not None:
+    if notify_customer and telegram_service is not None:
         user = await session.get(User, order.user_id)
         if user and user.telegram_chat_id:
             try:
@@ -364,15 +367,16 @@ async def mark_order_delivered(
     cashback_amount = await loyalty_service.accrue_order_cashback(
         session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
     )
-    if notification_repository is not None:
+    notify_customer = await customer_notification_enabled(session=session, event="delivery")
+    if notify_customer and notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Заказ {order.order_number} доставлен", message=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.")
 
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
-    if web_push_service is not None and push_subscription_repository is not None:
+    if notify_customer and web_push_service is not None and push_subscription_repository is not None:
         await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number} доставлен", body=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.", url=f"/profile/orders/{order.id}")
 
-    if telegram_service is not None:
+    if notify_customer and telegram_service is not None:
         user = await session.get(User, order.user_id)
         if user and user.telegram_chat_id:
             try:

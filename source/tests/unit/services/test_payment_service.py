@@ -1008,6 +1008,7 @@ def test_yookassa_signature_rejects_non_ascii_without_comparison_error(monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize("settlement", ["confirm", "detail"])
 async def test_successful_settlement_survives_external_notification_failure(monkeypatch, settlement):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
     monkeypatch.setattr(settings.payments, "capture_mode", "manual")
     monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
     commiter = FakeCommiter()

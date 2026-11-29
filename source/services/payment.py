@@ -13,6 +13,7 @@ from source.repositories.settings import SettingsRepository
 from source.services.notification_cache import NotificationCacheService
 from source.services.one_c import OneCIntegrationService
 from source.config.logging import logger
+from source.services.notifications import customer_notification_enabled
 
 from source.config.settings import settings
 from source.utils.validation import validate_no_null_characters
@@ -761,7 +762,7 @@ class PaymentService:
                         )
                     if provider_status.status == "paid":
                         await OneCIntegrationService().mark_order_pending_sync(order=order)
-                        if notification_repository is not None:
+                        if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                             await notification_repository.create(
                                 session=session, user_id=order.user_id, type="payment",
                                 title=f"Оплата заказа {order.order_number} прошла",
@@ -883,7 +884,7 @@ class PaymentService:
                         changed_by=user.id,
                     )
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
-                if notification_repository is not None:
+                if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                     await notification_repository.create(
                         session=session, user_id=order.user_id, type="payment",
                         title=f"Оплата заказа {order.order_number} прошла",

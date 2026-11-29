@@ -7,6 +7,7 @@ from email.utils import formataddr
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import URLError
+from typing import Literal
 
 from source.config.logging import logger
 from source.config.settings import settings
@@ -29,6 +30,14 @@ from source.schemas.pydantic.notifications import (
 )
 from source.utils.query_hash import build_query_hash
 from source.utils.order import get_order_status_label
+from source.repositories.notification import NotificationSettingsRepository
+
+
+async def customer_notification_enabled(*, session, event: Literal["order_created", "order_status", "payment", "delivery"]) -> bool:
+    if session is None:
+        return True
+    notification_settings = await NotificationSettingsRepository().get(session=session)
+    return notification_settings is None or bool(getattr(notification_settings, f"notify_customer_{event}"))
 
 
 class EmailService:
@@ -497,6 +506,9 @@ class NotificationService:
         push_subscription_repository=None,
         notification_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="order_created"):
+            await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id)
+            return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
                 session=session, user_id=order.user_id, type="order_status",
@@ -529,6 +541,9 @@ class NotificationService:
         push_subscription_repository=None,
         notification_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="order_status"):
+            await telegram_service.notify_admin_order_cancelled(order_number=order.order_number, user_id=order.user_id)
+            return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
                 session=session, user_id=order.user_id, type="order_status",
@@ -561,6 +576,9 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
     ) -> None:
+        event = "delivery" if order.status in {"delivering", "in_delivery", "delivered"} else "order_status"
+        if not await customer_notification_enabled(session=session, event=event):
+            return
         title = f"Статус заказа {order.order_number} изменён"
         status_label = get_order_status_label(order.status)
         message = f"Новый статус заказа {order.order_number}: {status_label}"
@@ -623,6 +641,8 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="order_status"):
+            return
         title = f"Заказ {order.order_number} подтверждён"
         message = f"Ваш заказ {order.order_number} подтверждён."
         await notification_repository.create(
@@ -661,6 +681,9 @@ class NotificationService:
         push_subscription_repository=None,
         notification_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="payment"):
+            await telegram_service.notify_admin_payment_success(order_number=order.order_number, user_id=order.user_id)
+            return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
                 session=session, user_id=order.user_id, type="payment",
@@ -694,6 +717,9 @@ class NotificationService:
         push_subscription_repository=None,
         notification_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="payment"):
+            await telegram_service.notify_admin_refund_created(order_number=order.order_number, user_id=order.user_id)
+            return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
                 session=session, user_id=order.user_id, type="payment",
@@ -791,6 +817,8 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
     ) -> None:
+        if not await customer_notification_enabled(session=session, event="payment"):
+            return
         if web_push_service is not None and push_subscription_repository is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
             target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"

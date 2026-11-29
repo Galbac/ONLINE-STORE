@@ -10,6 +10,7 @@ from source.errors.auth import InvalidPaymentWebhookPayloadError
 from source.config.settings import settings
 from source.schemas.pydantic.payment import PaymentWebhookResponse
 from source.services.notification_cache import NotificationCacheService
+from source.services.notifications import customer_notification_enabled
 
 
 class PaymentWebhookService:
@@ -325,6 +326,7 @@ class PaymentWebhookService:
         elif (
             event.event_type in {"payment.failed", "payment.canceled"}
             and notification_repository is not None
+            and await customer_notification_enabled(session=session, event="payment")
         ):
             await notification_repository.create(
                 session=session,
@@ -349,6 +351,7 @@ class PaymentWebhookService:
         elif (
             event.event_type == "refund.succeeded"
             and notification_repository is not None
+            and await customer_notification_enabled(session=session, event="payment")
         ):
             await notification_repository.create(
                 session=session,

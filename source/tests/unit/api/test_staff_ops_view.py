@@ -38,7 +38,8 @@ def unwrap(fn):
 
 
 @pytest.mark.asyncio
-async def test_assembly_workflow():
+async def test_assembly_workflow(monkeypatch):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
     session = AsyncMock(spec=AsyncSession)
     session.info = {}
     order_repo = AsyncMock()
@@ -85,7 +86,8 @@ async def test_assembly_workflow():
 
 
 @pytest.mark.asyncio
-async def test_courier_workflow_with_notifications_and_cashback():
+async def test_courier_workflow_with_notifications_and_cashback(monkeypatch):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
     session = AsyncMock(spec=AsyncSession)
     session.info = {}
     order_repo = AsyncMock()
