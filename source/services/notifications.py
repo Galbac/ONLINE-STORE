@@ -239,9 +239,13 @@ class EmailService:
 
 #TODO доделать отправку сообщения по телеграм
 class TelegramNotificationService:
-    async def send_message(self, *, chat_id: str, message: str) -> None:
+    async def send_message(self, *, chat_id: str, message: str, session=None) -> None:
         if not settings.telegram.enabled:
             raise NotificationTelegramDisabledError
+        if session is not None:
+            notification_settings = await NotificationSettingsRepository().get(session=session)
+            if notification_settings is not None and not notification_settings.telegram_enabled:
+                raise NotificationTelegramDisabledError
         if not settings.telegram.bot_token:
             raise NotificationSendError("Токен Telegram-бота не настроен")
 
@@ -274,8 +278,19 @@ class TelegramNotificationService:
             login,
         )
 
-    async def notify_admin_order_created(self, *, order_number: str, user_id: int) -> None:
+    async def notify_admin_order_created(self, *, order_number: str, user_id: int, session=None) -> None:
         logger.info("Order created: order_number=%s user_id=%s", order_number, user_id)
+        if not settings.telegram.enabled:
+            return
+        try:
+            notification_settings = await NotificationSettingsRepository().get(session=session) if session is not None else None
+            if notification_settings is not None and (not notification_settings.telegram_enabled or not notification_settings.notify_admin_new_order):
+                return
+            chat_id = (notification_settings.telegram_admin_chat_id if notification_settings is not None else None) or settings.telegram.admin_chat_id
+            if chat_id:
+                await self.send_message(chat_id=chat_id, message=f"Новый заказ {order_number}", session=session)
+        except Exception as error:
+            logger.warning("Failed to notify admin about new order: %s", type(error).__name__)
 
     async def notify_admin_order_cancelled(self, *, order_number: str, user_id: int) -> None:
         logger.info("Order cancelled: order_number=%s user_id=%s", order_number, user_id)
@@ -404,7 +419,14 @@ class NotificationService:
         subject = data.subject or "Тестовое письмо"
         message = data.message or "Проверка отправки email"
         try:
-            await email_service.send_email(email=str(data.email), subject=subject, message=message)
+            sender_kwargs = {}
+            if session is not None:
+                notification_settings = await NotificationSettingsRepository().get(session=session)
+                if notification_settings is not None:
+                    if not notification_settings.email_enabled:
+                        raise NotificationEmailDisabledError
+                    sender_kwargs = {"from_email": notification_settings.email_from, "sender_name": notification_settings.email_sender_name}
+            await email_service.send_email(email=str(data.email), subject=subject, message=message, **sender_kwargs)
         except Exception as error:
             await notification_log_repository.create(
                 session=session,
@@ -413,7 +435,7 @@ class NotificationService:
                 subject=subject,
                 message=message,
                 status="failed",
-                error_message=str(error),
+                error_message="Email-уведомления отключены" if isinstance(error, NotificationEmailDisabledError) else str(error) or "Ошибка отправки email",
                 created_by=user.id,
             )
             raise
@@ -439,13 +461,14 @@ class NotificationService:
         telegram_service: TelegramNotificationService,
         notification_log_repository,
     ) -> MessageResponse:
-        chat_id = data.chat_id or settings.telegram.admin_chat_id
+        notification_settings = await NotificationSettingsRepository().get(session=session) if session is not None else None
+        chat_id = data.chat_id or (notification_settings.telegram_admin_chat_id if notification_settings is not None else None) or settings.telegram.admin_chat_id
         if not chat_id:
             raise NotificationTelegramChatIdMissingError
 
         message = data.message or "Тестовое уведомление из интернет-магазина"
         try:
-            await telegram_service.send_message(chat_id=chat_id, message=message)
+            await telegram_service.send_message(chat_id=chat_id, message=message, session=session)
         except Exception as error:
             await notification_log_repository.create(
                 session=session,
@@ -454,7 +477,7 @@ class NotificationService:
                 subject=None,
                 message=message,
                 status="failed",
-                error_message=str(error),
+                error_message="Telegram-уведомления отключены" if isinstance(error, NotificationTelegramDisabledError) else str(error) or "Ошибка отправки Telegram",
                 created_by=user.id,
             )
             raise
@@ -483,7 +506,7 @@ class NotificationService:
         notification_repository=None,
     ) -> None:
         if not await customer_notification_enabled(session=session, event="order_created"):
-            await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id)
+            await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
             return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
@@ -493,7 +516,7 @@ class NotificationService:
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_created_email, session=session, email=order.customer_email, order_number=order.order_number)
-        await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id)
+        await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
             target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"

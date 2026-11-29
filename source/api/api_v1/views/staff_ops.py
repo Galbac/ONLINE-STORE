@@ -303,6 +303,7 @@ async def take_order_delivery(
         if user and user.telegram_chat_id:
             try:
                 await telegram_service.send_message(
+                    session=session,
                     chat_id=user.telegram_chat_id,
                     message=f"🚗 Курьер {current_user.name} выехал к вам с заказом #{order.order_number}!",
                 )
@@ -381,6 +382,7 @@ async def mark_order_delivered(
         if user and user.telegram_chat_id:
             try:
                 await telegram_service.send_message(
+                    session=session,
                     chat_id=user.telegram_chat_id,
                     message=f"✅ Заказ #{order.order_number} доставлен! Вам начислено {cashback_amount} бонусов.",
                 )

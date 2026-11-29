@@ -257,7 +257,7 @@ class AdminNotificationService:
             raise NotificationSendError
 
         try:
-            await telegram_service.send_message(chat_id=chat_id, message=message)
+            await telegram_service.send_message(chat_id=chat_id, message=message, session=session)
         except NotificationTelegramDisabledError:
             await self._log_test_telegram(
                 session=session,

@@ -105,7 +105,7 @@ class FakeTelegramService:
         self.fail = fail
         self.sent: list[dict] = []
 
-    async def send_message(self, *, chat_id: str, message: str) -> None:
+    async def send_message(self, *, chat_id: str, message: str, session=None) -> None:
         if self.fail is not None:
             raise self.fail
         self.sent.append({"chat_id": chat_id, "message": message})
