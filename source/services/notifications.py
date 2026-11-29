@@ -514,7 +514,7 @@ class NotificationService:
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
                 title=f"Заказ {order.order_number} оформлен! 🎉",
-                body="Мы начали сборку продуктов. Скоро курьер отправится к вам.",
+                body="Заказ оформлен. Статус оплаты и получения доступен в личном кабинете.",
                 url=target_url,
             )
 
@@ -546,7 +546,7 @@ class NotificationService:
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
                 title=f"Заказ {order.order_number} отменен",
-                body="Заказ отменен. Если средства были списаны, они вернутся в ближайшее время.",
+                body="Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата.",
                 url=target_url,
             )
 
@@ -589,7 +589,7 @@ class NotificationService:
             status_str = str(getattr(order, "status", "")).lower()
             if status_str in {"in_delivery", "delivering"}:
                 push_title = "Курьер уже в пути к вам! 🚴"
-                push_body = f"Курьер везет заказ {order.order_number}. Примерное время прибытия: 20-30 мин."
+                push_body = f"Курьер везёт заказ {order.order_number}. Следите за статусом в личном кабинете."
             elif "deliv" in status_str and "ed" in status_str:
                 push_title = f"Заказ {order.order_number} доставлен! 🍏"
                 push_body = "Приятного аппетита! Будем рады вашей оценке заказа в приложении."
@@ -679,7 +679,7 @@ class NotificationService:
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
                 title="Оплата получена ✅",
-                body=f"Оплата{amount_str} по заказу {order.order_number} успешно завершена. Чек сформирован.",
+                body=f"Оплата{amount_str} по заказу {order.order_number} успешно завершена. Подробности доступны в заказе.",
                 url=target_url,
             )
 
