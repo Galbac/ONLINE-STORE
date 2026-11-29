@@ -24,6 +24,10 @@ async def test_notification_read_invalidates_after_commit_and_preserves_cache_on
     events = []
 
     class Redis:
+        async def set(self, key, value, *, ttl_seconds=None):
+            assert events == ['commit']
+            values[key] = value
+
         async def delete_by_pattern(self, pattern):
             events.append('invalidate')
             for key in list(values):

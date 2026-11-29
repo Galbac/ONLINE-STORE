@@ -69,6 +69,9 @@ async def test_payment_order_change_expires_warmed_customer_history_and_dashboar
     })
     await OrderCacheService().invalidate_order(redis_service=redis, user_id=3, order_id=101)
     assert_dashboard_versions(redis)
+    version = redis.values.pop('notifications:version:3')
+    assert len(version) == 32
+    int(version, 16)
     assert redis.values == {
         "unrelated:settings": "keep",
         "admin:dashboard:low_stock:query": "unchanged stock list",

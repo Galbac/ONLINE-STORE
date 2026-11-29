@@ -30,7 +30,7 @@ class NotificationRepository:
     ) -> list[NotificationResponse]:
         statement = select(Notification).where(Notification.user_id == user_id)
         statement = self._apply_filters(statement, query=query)
-        statement = statement.order_by(desc(Notification.created_date)).limit(query.limit).offset(query.offset)
+        statement = statement.order_by(desc(Notification.created_date), desc(Notification.id)).limit(query.limit).offset(query.offset)
         result = await session.execute(statement)
         return [self._build_response(notification) for notification in result.scalars().all()]
 

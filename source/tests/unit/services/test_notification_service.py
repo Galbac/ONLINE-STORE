@@ -34,7 +34,7 @@ class FakeRedisService:
     async def get(self, key: str):
         return self.values.get(key)
 
-    async def set(self, key: str, value: str, ttl_seconds: int) -> None:
+    async def set(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
         self.values[key] = value
         self.ttls[key] = ttl_seconds
 
@@ -230,7 +230,7 @@ async def test_get_user_notifications_from_redis_cache() -> None:
         limit=20,
         pages=1,
     )
-    redis_service.values[f"notifications:1:{query_hash}"] = cached_response.model_dump_json()
+    redis_service.values[f"notifications:1:v2:0:{query_hash}"] = cached_response.model_dump_json()
 
     response = await get_notifications(redis_service=redis_service, query=query)
 
@@ -245,7 +245,7 @@ async def test_get_user_notifications_response_is_cached_in_redis() -> None:
 
     await get_notifications(redis_service=redis_service, query=query)
 
-    cache_key = f"notifications:1:{query_hash}"
+    cache_key = f"notifications:1:v2:0:{query_hash}"
     assert cache_key in redis_service.values
     assert redis_service.ttls[cache_key] == settings.notifications.cache_ttl_seconds
 

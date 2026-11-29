@@ -337,10 +337,12 @@ class NotificationService:
             raise InactiveUserError
 
         query_hash = build_query_hash(query.model_dump())
+        version = await notification_cache_service.get_version(redis_service=redis_service, user_id=user.id)
         cached_notifications = await notification_cache_service.get(
             redis_service=redis_service,
             user_id=user.id,
             query_hash=query_hash,
+            version=version,
         )
         if cached_notifications is not None:
             return cached_notifications
@@ -374,6 +376,7 @@ class NotificationService:
             query_hash=query_hash,
             response=response,
             ttl_seconds=settings.notifications.cache_ttl_seconds,
+            version=version,
         )
         return response
 
