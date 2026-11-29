@@ -47,7 +47,7 @@ async def test_send_register_otp_generates_and_stores_code():
     )
 
     assert response.email == "test@example.com"
-    assert redis_service.set.call_count >= 2
+    assert redis_service.set_many.await_count == 1
     assert email_service.send_register_otp_email.called
 
 
@@ -73,21 +73,21 @@ async def test_send_register_otp_fails_if_email_exists():
 async def test_verify_register_otp_success():
     auth_service = AuthService()
     redis_service = AsyncMock()
-    redis_service.get.side_effect = lambda key: b"4829" if "code" in key else b"0"
+    redis_service.verify_otp.return_value = 1
 
     await auth_service.verify_register_otp(
         redis_service=redis_service,
         email="test@example.com",
         otp_code="4829",
     )
-    assert redis_service.delete.called
+    redis_service.verify_otp.assert_awaited_once_with(code_key="register_otp:code:test@example.com", attempts_key="register_otp:attempts:test@example.com", code="4829", max_attempts=5)
 
 
 @pytest.mark.asyncio
 async def test_verify_register_otp_expired():
     auth_service = AuthService()
     redis_service = AsyncMock()
-    redis_service.get.return_value = None
+    redis_service.verify_otp.return_value = 0
 
     with pytest.raises(RegisterOtpExpiredError):
         await auth_service.verify_register_otp(
@@ -101,7 +101,7 @@ async def test_verify_register_otp_expired():
 async def test_verify_register_otp_invalid_code():
     auth_service = AuthService()
     redis_service = AsyncMock()
-    redis_service.get.side_effect = lambda key: b"4829" if "code" in key else b"0"
+    redis_service.verify_otp.return_value = -1
 
     with pytest.raises(RegisterOtpInvalidError):
         await auth_service.verify_register_otp(
@@ -109,14 +109,14 @@ async def test_verify_register_otp_invalid_code():
             email="test@example.com",
             otp_code="1111",
         )
-    assert redis_service.incr.called
+    redis_service.verify_otp.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_verify_register_otp_max_attempts():
     auth_service = AuthService()
     redis_service = AsyncMock()
-    redis_service.get.side_effect = lambda key: b"4829" if "code" in key else b"5"
+    redis_service.verify_otp.return_value = -2
 
     with pytest.raises(RegisterOtpMaxAttemptsError):
         await auth_service.verify_register_otp(

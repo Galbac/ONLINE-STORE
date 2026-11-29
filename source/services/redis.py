@@ -17,6 +17,31 @@ class RedisService:
     async def set_if_not_exists(self, key: str, value: str, *, ttl_seconds: int | None = None) -> bool:
         return bool(await self._redis.set(key, value, ex=ttl_seconds, nx=True))
 
+    async def set_many(self, values: dict[str, str], *, ttl_seconds: int) -> None:
+        async with self._redis.pipeline(transaction=True) as pipeline:
+            for key, value in values.items():
+                pipeline.set(key, value, ex=ttl_seconds)
+            await pipeline.execute()
+
+    async def verify_otp(self, *, code_key: str, attempts_key: str, code: str, max_attempts: int) -> int:
+        return int(await self._redis.eval("""
+            local stored = redis.call('GET', KEYS[1])
+            if not stored then return 0 end
+            local attempts = tonumber(redis.call('GET', KEYS[2]) or '0')
+            if attempts >= tonumber(ARGV[2]) then
+                redis.call('DEL', KEYS[1], KEYS[2])
+                return -2
+            end
+            if stored ~= ARGV[1] then
+                redis.call('INCR', KEYS[2])
+                local ttl = redis.call('PTTL', KEYS[1])
+                if ttl > 0 then redis.call('PEXPIRE', KEYS[2], ttl) end
+                return -1
+            end
+            redis.call('DEL', KEYS[1], KEYS[2])
+            return 1
+        """, 2, code_key, attempts_key, code, max_attempts))
+
     async def delete(self, key: str) -> None:
         await self._redis.delete(key)
 

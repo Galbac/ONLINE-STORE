@@ -99,11 +99,13 @@ class AuthService:
             redis_service=redis_service,
             key=email_key,
             limit=settings.register_otp.rate_limit_by_email,
+            window_seconds=settings.register_otp.rate_limit_window_seconds,
         )
         await self._check_password_reset_rate_limit(
             redis_service=redis_service,
             key=ip_key,
             limit=settings.register_otp.rate_limit_by_ip,
+            window_seconds=settings.register_otp.rate_limit_window_seconds,
         )
 
         # Generate 4-digit code (1000 - 9999)
@@ -112,15 +114,8 @@ class AuthService:
         attempts_key = f"register_otp:attempts:{email}"
         ttl = settings.register_otp.otp_ttl_seconds
 
-        await redis_service.set(code_key, code, ttl_seconds=ttl)
-        await redis_service.set(attempts_key, "0", ttl_seconds=ttl)
-
-        try:
-            await email_service.send_register_otp_email(email=email, code=code)
-        except Exception:
-            await redis_service.delete(code_key)
-            await redis_service.delete(attempts_key)
-            raise
+        await email_service.send_register_otp_email(email=email, code=code)
+        await redis_service.set_many({code_key: code, attempts_key: "0"}, ttl_seconds=ttl)
 
         return SendRegisterOtpResponse(
             message="Код подтверждения отправлен на вашу электронную почту",
@@ -140,27 +135,17 @@ class AuthService:
         code_key = f"register_otp:code:{email}"
         attempts_key = f"register_otp:attempts:{email}"
 
-        stored_code = await redis_service.get(code_key)
-        if stored_code is None:
+        result = await redis_service.verify_otp(
+            code_key=code_key, attempts_key=attempts_key, code=otp_code.strip(), max_attempts=5,
+        )
+        if result == 0:
             raise RegisterOtpExpiredError("Срок действия кода подтверждения истёк или код не был запрошен")
-
-        stored_code_str = self._decode_redis_value(stored_code)
-
-        attempts_val = await redis_service.get(attempts_key)
-        attempts = int(self._decode_redis_value(attempts_val)) if attempts_val else 0
-
-        if attempts >= 5:
-            await redis_service.delete(code_key)
-            await redis_service.delete(attempts_key)
+        if result == -2:
             raise RegisterOtpMaxAttemptsError("Превышено максимальное число попыток ввода кода. Запросите новый код")
-
-        if stored_code_str != otp_code.strip():
-            await redis_service.incr(attempts_key)
+        if result == -1:
             raise RegisterOtpInvalidError("Неверный проверочный код. Проверьте почту и повторите ввод")
-
-        # Code is valid, delete from redis to prevent replay
-        await redis_service.delete(code_key)
-        await redis_service.delete(attempts_key)
+        if result != 1:
+            raise RegisterOtpExpiredError("Не удалось подтвердить код. Запросите новый код")
 
     async def register_user(
         self,
@@ -726,10 +711,11 @@ class AuthService:
         redis_service: RedisService,
         key: str,
         limit: int,
+        window_seconds: int | None = None,
     ) -> None:
         requests_count = await redis_service.incr(key)
         if requests_count == 1:
-            await redis_service.expire(key, settings.password_reset.rate_limit_window_seconds)
+            await redis_service.expire(key, settings.password_reset.rate_limit_window_seconds if window_seconds is None else window_seconds)
         if requests_count > limit:
             raise PasswordResetRateLimitExceededError
 

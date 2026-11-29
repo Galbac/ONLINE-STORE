@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
+    RegisterOtpInvalidError,
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
 )
@@ -172,9 +173,9 @@ async def test_register_user_with_invalid_otp_fails() -> None:
     session = FakeSession()
     interactor = AuthRegisterInteractor()
     redis_service = AsyncMock()
-    redis_service.get.side_effect = lambda key: b"9999" if "code" in key else b"0"
+    redis_service.verify_otp.return_value = -1
 
-    with pytest.raises(Exception, match="Неверный проверочный код"):
+    with pytest.raises(RegisterOtpInvalidError, match="Неверный проверочный код"):
         await interactor.execute(
             session=session,
             auth_service=AuthService(),
@@ -189,7 +190,7 @@ async def test_register_user_with_valid_otp_succeeds() -> None:
     session = FakeSession()
     interactor = AuthRegisterInteractor()
     redis_service = AsyncMock()
-    redis_service.get.side_effect = lambda key: b"1234" if "code" in key else b"0"
+    redis_service.verify_otp.return_value = 1
 
     response = await interactor.execute(
         session=session,
