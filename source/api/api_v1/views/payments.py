@@ -84,6 +84,13 @@ async def create_payment(
     payment_provider_service: FromDishka[PaymentProviderService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
     settings_repository: FromDishka[SettingsRepository] = None,
+    order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
+    notification_repository: FromDishka[NotificationRepository] = None,
+    notification_service: FromDishka[NotificationService] = None,
+    email_service: FromDishka[EmailService] = None,
+    telegram_service: FromDishka[TelegramNotificationService] = None,
+    web_push_service: FromDishka[WebPushService] = None,
+    push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
 ) -> PaymentCreateResponse:
     order = await order_repository.get_by_id(session=session, order_id=body.order_id)
     if order is None:
@@ -102,6 +109,13 @@ async def create_payment(
             payment_provider_service=payment_provider_service,
             order_cache_service=order_cache_service,
             settings_repository=settings_repository,
+            order_status_history_repository=order_status_history_repository,
+            notification_repository=notification_repository,
+            notification_service=notification_service,
+            email_service=email_service,
+            telegram_service=telegram_service,
+            web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository,
         )
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error

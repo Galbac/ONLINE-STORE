@@ -53,6 +53,7 @@ class ProviderPayment:
     provider_payment_id: str
     payment_url: str | None
     status: str
+    paid_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -259,6 +260,7 @@ class PaymentProviderService:
             provider_payment_id=data["id"],
             payment_url=data.get("confirmation", {}).get("confirmation_url"),
             status=self.payment_status(data).status,
+            paid_at=self.payment_status(data).paid_at,
         )
 
     async def get_payment_status(
@@ -514,6 +516,13 @@ class PaymentService:
         payment_provider_service: PaymentProviderService | None = None,
         order_cache_service=None,
         settings_repository=None,
+        order_status_history_repository=None,
+        notification_repository=None,
+        notification_service=None,
+        email_service=None,
+        telegram_service=None,
+        web_push_service=None,
+        push_subscription_repository=None,
     ):
         provider = settings.payments.provider
         robokassa_login = getattr(settings.payments, "robokassa_merchant_login", None)
@@ -603,6 +612,21 @@ class PaymentService:
                     order=order,
                     payment_status=provider_payment.status,
                 )
+            if provider_payment.status == "paid":
+                payment.paid_at = getattr(provider_payment, "paid_at", None)
+                if order.status == "pending_payment":
+                    await order_repository.update_status(session=session, order=order, status="new")
+                    await order_status_history_repository.create(
+                        session=session, order_id=order.id, old_status="pending_payment", status="new",
+                        comment="Оплата подтверждена платёжным провайдером", changed_by=None,
+                    )
+                await OneCIntegrationService().mark_order_pending_sync(order=order)
+                if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
+                    await notification_repository.create(
+                        session=session, user_id=order.user_id, type="payment",
+                        title=f"Оплата заказа {order.order_number} прошла",
+                        message=f"Получена оплата {order.final_price} ₽.",
+                    )
             await commiter.commit()
         except Exception as error:
             await commiter.rollback()
@@ -615,6 +639,12 @@ class PaymentService:
             user_id=user.id,
             order_id=order.id,
         )
+        if provider_payment.status == "paid":
+            await self._dispatch_payment_success(
+                session=session, commiter=commiter, order=order, notification_service=notification_service,
+                email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
+                push_subscription_repository=push_subscription_repository,
+            )
         return self._build_response(order=order, payment=payment)
 
     async def create_refund_request(self, *, order, session, payment) -> None:
