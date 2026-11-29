@@ -12,9 +12,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from source.db.models.delivery_settings import DeliverySettings
+from source.db.models.store_settings import StoreSettings
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.repositories.delivery_settings import DeliverySettingsRepository
+from source.repositories.settings import SettingsRepository
 from source.services.admin_auth_cache import AdminAuthCacheService
 from source.services.auth import AuthService
 from source.services.delivery_cache import DeliveryCacheService
@@ -22,7 +24,7 @@ from source.services.redis import RedisService
 
 
 @pytest_asyncio.fixture
-async def defaults_database():
+async def defaults_database(request):
     url = os.environ.get("GROCERY_AUDIT_DEFAULTS_DATABASE_URL")
     if not url:
         pytest.skip("Requires a separately migrated, disposable defaults audit database")
@@ -31,27 +33,33 @@ async def defaults_database():
     assert parsed.database == "grocery_audit_defaults_20261129"
     engine = create_async_engine(url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    model = getattr(request, "param", DeliverySettings)
+    assert model in {DeliverySettings, StoreSettings}
     async with factory() as session:
-        rows = (await session.scalars(select(DeliverySettings))).all()
-        snapshot = [{column.name: getattr(row, column.name) for column in DeliverySettings.__table__.columns} for row in rows]
-        await session.execute(delete(DeliverySettings))
+        rows = (await session.scalars(select(model))).all()
+        snapshot = [{column.name: getattr(row, column.name) for column in model.__table__.columns} for row in rows]
+        await session.execute(delete(model))
         await session.commit()
     try:
         yield factory
     finally:
         async with factory() as session:
-            await session.execute(delete(DeliverySettings))
+            await session.execute(delete(model))
             if snapshot:
-                await session.execute(DeliverySettings.__table__.insert(), snapshot)
+                await session.execute(model.__table__.insert(), snapshot)
             await session.commit()
         await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_parallel_default_initialization_creates_one_settings_row(defaults_database):
-    class DelayedRepository(DeliverySettingsRepository):
-        async def get_settings(self, *, session):
-            result = await super().get_settings(session=session)
+@pytest.mark.parametrize("defaults_database,repository_type,settings_model", [
+    (DeliverySettings, DeliverySettingsRepository, DeliverySettings),
+    (StoreSettings, SettingsRepository, StoreSettings),
+], indirect=["defaults_database"], ids=["delivery", "store"])
+async def test_parallel_default_initialization_creates_one_settings_row(defaults_database, repository_type, settings_model):
+    class DelayedRepository(repository_type):
+        async def get(self, *, session):
+            result = await super().get(session=session)
             if result is None:
                 await asyncio.sleep(0.05)
             return result
@@ -66,7 +74,7 @@ async def test_parallel_default_initialization_creates_one_settings_row(defaults
     assert len({identity for identity, _ in results}) == 1
     assert sum(created for _, created in results) == 1
     async with defaults_database() as session:
-        assert await session.scalar(select(func.count()).select_from(DeliverySettings)) == 1
+        assert await session.scalar(select(func.count()).select_from(settings_model)) == 1
 
 
 @pytest.mark.asyncio
