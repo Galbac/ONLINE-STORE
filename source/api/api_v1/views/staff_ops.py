@@ -129,6 +129,7 @@ async def start_order_assembly(
 
     old_status = order.status
     order.status = "assembling"
+    order.sync_status = "pending_status_update"
     session.add(order)
 
     await order_status_history_repository.create(
@@ -179,6 +180,7 @@ async def complete_order_assembly(
 
     old_status = order.status
     order.status = "assembled"
+    order.sync_status = "pending_status_update"
     session.add(order)
 
     await order_status_history_repository.create(
@@ -275,6 +277,7 @@ async def take_order_delivery(
 
     old_status = order.status
     order.status = "delivering"
+    order.sync_status = "pending_status_update"
     session.add(order)
 
     await order_status_history_repository.create(
@@ -341,6 +344,7 @@ async def mark_order_delivered(
 
     old_status = order.status
     order.status = "delivered"
+    order.sync_status = "pending_status_update"
     if order.payment_method == "on_delivery":
         order.payment_status = "paid"
     session.add(order)
