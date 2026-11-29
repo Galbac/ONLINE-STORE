@@ -73,12 +73,14 @@ class EmailService:
         email: str,
         reset_link: str,
     ) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
+        host = settings.smtp.host or settings.email_notifications.host
+        from_email = settings.smtp.from_email or settings.email_notifications.from_email
+        if not host or not from_email:
             return
 
         message = EmailMessage()
         message["Subject"] = "Восстановление пароля"
-        message["From"] = settings.smtp.from_email
+        message["From"] = from_email
         message["To"] = email
         message.set_content(
             "Для установки нового пароля перейдите по ссылке:\n"
@@ -196,10 +198,12 @@ class EmailService:
             raise NotificationSendError("Не удалось отправить код подтверждения") from err
 
     def _send_message(self, message: EmailMessage) -> None:
-        host = settings.smtp.host or settings.email_notifications.host
-        port = settings.smtp.port or settings.email_notifications.port
-        user = settings.smtp.user or settings.email_notifications.username
-        password = settings.smtp.password or settings.email_notifications.password
+        if settings.smtp.host:
+            host, port = settings.smtp.host, settings.smtp.port
+            user, password = settings.smtp.user, settings.smtp.password
+        else:
+            host, port = settings.email_notifications.host, settings.email_notifications.port
+            user, password = settings.email_notifications.username, settings.email_notifications.password
         use_tls = settings.email_notifications.use_tls
 
         with smtplib.SMTP(host, port, timeout=10) as smtp:
@@ -209,65 +213,29 @@ class EmailService:
                 smtp.login(user, password)
             smtp.send_message(message)
 
-    async def send_order_created_email(self, *, email: str, order_number: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"Заказ {order_number} создан"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"Ваш заказ {order_number} создан.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_order_created_email(self, *, email: str, order_number: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"Заказ {order_number} создан",
+            message=f"Ваш заказ {order_number} создан.", from_email=from_email, sender_name=sender_name)
 
-    async def send_order_cancelled_email(self, *, email: str, order_number: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"Заказ {order_number} отменён"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"Ваш заказ {order_number} отменён.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_order_cancelled_email(self, *, email: str, order_number: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"Заказ {order_number} отменён",
+            message=f"Ваш заказ {order_number} отменён.", from_email=from_email, sender_name=sender_name)
 
-    async def send_order_status_changed_email(self, *, email: str, order_number: str, status: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"Статус заказа {order_number} изменён"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"Статус заказа {order_number}: {status}.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_order_status_changed_email(self, *, email: str, order_number: str, status: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"Статус заказа {order_number} изменён",
+            message=f"Статус заказа {order_number}: {status}.", from_email=from_email, sender_name=sender_name)
 
-    async def send_order_confirmed_email(self, *, email: str, order_number: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"Заказ {order_number} подтверждён"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"Ваш заказ {order_number} подтверждён.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_order_confirmed_email(self, *, email: str, order_number: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"Заказ {order_number} подтверждён",
+            message=f"Ваш заказ {order_number} подтверждён.", from_email=from_email, sender_name=sender_name)
 
-    async def send_payment_success_email(self, *, email: str, order_number: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"Заказ {order_number} оплачен"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"Оплата заказа {order_number} успешно получена.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_payment_success_email(self, *, email: str, order_number: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"Заказ {order_number} оплачен",
+            message=f"Оплата заказа {order_number} успешно получена.", from_email=from_email, sender_name=sender_name)
 
-    async def send_refund_created_email(self, *, email: str, order_number: str) -> None:
-        if not settings.smtp.host or not settings.smtp.from_email:
-            return
-        message = EmailMessage()
-        message["Subject"] = f"По заказу {order_number} создан возврат"
-        message["From"] = settings.smtp.from_email
-        message["To"] = email
-        message.set_content(f"По заказу {order_number} создан возврат.")
-        await asyncio.to_thread(self._send_message, message)
+    async def send_refund_created_email(self, *, email: str, order_number: str, from_email: str | None = None, sender_name: str | None = None) -> None:
+        await self.send_email(email=email, subject=f"По заказу {order_number} создан возврат",
+            message=f"По заказу {order_number} создан возврат.", from_email=from_email, sender_name=sender_name)
 
 #TODO доделать отправку сообщения по телеграм
 class TelegramNotificationService:
@@ -326,8 +294,16 @@ class TelegramNotificationService:
 
 
 class NotificationService:
-    async def _send_email_safely(self, send, **kwargs) -> None:
+    async def _send_email_safely(self, send, *, session=None, **kwargs) -> None:
         try:
+            if not settings.email_notifications.enabled:
+                return
+            if session is not None:
+                notification_settings = await NotificationSettingsRepository().get(session=session)
+                if notification_settings is not None:
+                    if not notification_settings.email_enabled:
+                        return
+                    kwargs.update(from_email=notification_settings.email_from, sender_name=notification_settings.email_sender_name)
             await send(**kwargs)
         except Exception as exc:
             logger.warning("Failed to send customer notification email: %s", exc)
@@ -516,7 +492,7 @@ class NotificationService:
                 message=f"Заказ принят. Сумма: {order.final_price} ₽.",
             )
         if order.customer_email:
-            await self._send_email_safely(email_service.send_order_created_email, email=order.customer_email, order_number=order.order_number)
+            await self._send_email_safely(email_service.send_order_created_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
@@ -551,7 +527,7 @@ class NotificationService:
                 message=(f"Причина: {order.cancel_reason}" if getattr(order, "cancel_reason", None) else "Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата."),
             )
         if order.customer_email:
-            await self._send_email_safely(email_service.send_order_cancelled_email, email=order.customer_email, order_number=order.order_number)
+            await self._send_email_safely(email_service.send_order_cancelled_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_order_cancelled(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
@@ -591,6 +567,7 @@ class NotificationService:
         )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_status_changed_email,
+                session=session,
                 email=order.customer_email,
                 order_number=order.order_number,
                 status=status_label,
@@ -654,6 +631,7 @@ class NotificationService:
         )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_confirmed_email,
+                session=session,
                 email=order.customer_email,
                 order_number=order.order_number,
             )
@@ -691,7 +669,7 @@ class NotificationService:
                 message=f"Получена оплата {order.final_price} ₽.",
             )
         if order.customer_email:
-            await self._send_email_safely(email_service.send_payment_success_email, email=order.customer_email, order_number=order.order_number)
+            await self._send_email_safely(email_service.send_payment_success_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_payment_success(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
@@ -727,7 +705,7 @@ class NotificationService:
                 message="Средства поступят в соответствии со сроками вашего банка.",
             )
         if order.customer_email:
-            await self._send_email_safely(email_service.send_refund_created_email, email=order.customer_email, order_number=order.order_number)
+            await self._send_email_safely(email_service.send_refund_created_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_refund_created(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             order_id = getattr(order, "id", None)
