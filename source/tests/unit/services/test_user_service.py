@@ -67,7 +67,7 @@ class FakeSession:
     async def flush(self) -> None:
         self.flush_called = True
 
-    async def refresh(self, instance) -> None:
+    async def refresh(self, instance, *, with_for_update=None) -> None:
         self.refresh_called = True
 
     async def delete(self, instance) -> None:

@@ -86,6 +86,7 @@ class UserService:
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
+        await session.refresh(user, with_for_update=True)
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
@@ -225,20 +226,17 @@ class UserService:
 
         self._require_phone_delivery()
         rate_key = f"phone_otp:rate:{user.phone}"
-        if await redis_service.exists(rate_key):
-            count = await redis_service.get(rate_key)
-            if count and int(count) >= 3:
-                raise PhoneOtpRateLimitError
-            await redis_service.incr(rate_key)
-        else:
-            await redis_service.set(rate_key, "1", ttl_seconds=60)
+        count = await redis_service.incr(rate_key)
+        if count == 1:
+            await redis_service.expire(rate_key, 60)
+        if count > 3:
+            raise PhoneOtpRateLimitError
 
         code = "1234" if self._phone_test_mode_enabled() else f"{secrets.randbelow(10000):04d}"
         code_key = f"phone_otp:code:{user.phone}"
         if not self._phone_test_mode_enabled():
             await SmsService().send_code(phone=user.phone, code=code)
-        await redis_service.delete(f"phone_otp:attempts:{user.phone}")
-        await redis_service.set(code_key, code, ttl_seconds=300)
+        await redis_service.set_many({code_key: code, f"phone_otp:attempts:{user.phone}": "0"}, ttl_seconds=300)
         return MessageResponse(message=f"Код подтверждения отправлен на номер {user.phone}")
 
     async def verify_phone_otp(
@@ -252,22 +250,19 @@ class UserService:
         user: User,
         otp_code: str,
     ) -> UserMeResponse:
+        await session.refresh(user, with_for_update=True)
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
         self._require_phone_delivery()
         code_key = f"phone_otp:code:{user.phone}"
-        stored_code = await redis_service.get(code_key)
-        if stored_code is None:
+        result = await redis_service.verify_otp(
+            code_key=code_key, attempts_key=f"phone_otp:attempts:{user.phone}",
+            code=otp_code.strip(), max_attempts=5, invalidate_at_limit=True,
+        )
+        if result == 0:
             raise PhoneOtpExpiredError
-
-        stored_str = stored_code.decode("utf-8") if isinstance(stored_code, bytes) else str(stored_code)
-        if not secrets.compare_digest(stored_str.encode("utf-8"), otp_code.strip().encode("utf-8")):
-            attempts_key = f"phone_otp:attempts:{user.phone}"
-            attempts = await redis_service.incr(attempts_key)
-            await redis_service.expire(attempts_key, 300)
-            if int(attempts) >= 5:
-                await redis_service.delete(code_key)
+        if result != 1:
             raise PhoneOtpInvalidError
 
         now = datetime.now(settings.tz)
@@ -277,7 +272,6 @@ class UserService:
         session.add(user)
         await session.flush()
 
-        await redis_service.delete(code_key)
         await user_cache_service.delete_user_me_cache(redis_service=redis_service, user_id=user.id)
         await auth_cache_service.delete_current_user_cache(redis_service=redis_service, user_id=user.id)
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user.id)
