@@ -27,7 +27,7 @@ ACTIVE_ORDER_STATUSES = ("new", "paid", "assembling", "delivering", "in_progress
 CAPTURED_ORDER_PAYMENT_STATUSES = ("paid", "refunded", "partial_refunded")
 DELIVERY_ZONE_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "delivering", "pending_payment")
 PICKUP_POINT_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "ready_for_pickup")
-PENDING_1C_SYNC_STATUSES = ("pending", "pending_update", "pending_cancel")
+PENDING_1C_SYNC_STATUSES = ("pending", "pending_update", "pending_status_update", "pending_cancel")
 EXCLUDED_1C_ORDER_STATUSES = ("draft", "pending_payment")
 
 

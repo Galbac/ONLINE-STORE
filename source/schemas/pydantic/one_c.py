@@ -9,7 +9,7 @@ from source.schemas.pydantic.constraints import PaginationPage
 from source.schemas.pydantic.product import ProductType
 
 
-OneCOrderSyncStatus = Literal["pending", "pending_update", "pending_cancel", "error"]
+OneCOrderSyncStatus = Literal["pending", "pending_update", "pending_status_update", "pending_cancel", "error"]
 
 
 class OneCCategoryImportItem(BaseModel):
