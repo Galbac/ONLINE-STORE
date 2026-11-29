@@ -18,7 +18,7 @@ from source.schemas.pydantic.user import AdminUserOrdersQueryParams
 PROFILE_ORDER_STATUS_GROUPS = {
     "pending_payment": ("pending_payment",),
     "new": ("new", "created", "pending", "pending_payment"),
-    "processing": ("processing", "assembling", "assembled", "ready_for_pickup", "confirmed", "in_delivery", "delivering"),
+    "processing": ("processing", "assembling", "assembled", "ready_for_pickup", "confirmed", "awaiting_confirmation", "in_delivery", "delivering"),
     "completed": ("delivered", "completed", "done"),
     "cancelled": ("cancelled", "canceled"),
 }
