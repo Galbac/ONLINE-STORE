@@ -58,6 +58,7 @@ from source.schemas.pydantic.auth import (
 )
 from source.services.auth import AuthService
 from source.services.notifications import EmailService, TelegramNotificationService
+from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -195,7 +196,7 @@ async def register_user(
         )
         await commiter.commit()
         await redis_service.delete_by_pattern("admin:users:list:*")
-        await redis_service.delete("admin:dashboard:summary")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
         return response
     except RegisterEmailRequiredError as error:
         await commiter.rollback()

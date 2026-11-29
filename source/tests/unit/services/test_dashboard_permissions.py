@@ -37,7 +37,7 @@ async def test_dashboard_summary_scopes_sensitive_fields_without_poisoning_share
         assert response.products.total_active > 0
 
     admin = await get_summary(redis_service=redis)
-    cached = AdminDashboardResponse.model_validate_json(redis.values["admin:dashboard:summary"])
+    cached = AdminDashboardResponse.model_validate_json(redis.values["admin:dashboard:summary:v2:0"])
     assert admin.sales is not None and admin.sales.today_amount == 125000
     assert admin.recent_orders and admin.popular_products
     assert cached == admin

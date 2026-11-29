@@ -11,6 +11,9 @@ class RecordingRedis:
         self.deleted_patterns: list[str] = []
         self.values: dict[str, str] = {}
 
+    async def set(self, key: str, value: str, *, ttl_seconds: int | None = None) -> None:
+        self.values[key] = value
+
     async def delete_by_pattern(self, pattern: str) -> None:
         self.deleted_patterns.append(pattern)
         for key in list(self.values):
@@ -54,6 +57,10 @@ async def test_product_changes_remove_warmed_inventory_dashboard_caches(scope: s
     else:
         await service.invalidate_all(redis_service=redis)
 
+    for section in ['summary', 'low_stock']:
+        version = redis.values.pop(f'admin:dashboard:version:{section}')
+        assert len(version) == 32
+        int(version, 16)
     assert redis.values == {
         "admin:dashboard:sales:month": "unaffected sales",
         "profile:addresses:42": "unaffected customer addresses",

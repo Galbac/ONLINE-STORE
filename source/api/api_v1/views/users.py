@@ -35,6 +35,7 @@ from source.services.admin_staff_cache import AdminStaffCacheService
 from source.services.auth import AuthService
 from source.services.auth_cache import AuthCacheService
 from source.services.profile_cache import ProfileCacheService
+from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
 from source.services.user import UserService
 from source.services.user_cache import UserCacheService
@@ -235,7 +236,7 @@ async def delete_user_me(
         await _invalidate_identity_views_after_commit(redis_service=redis_service, user=current_user)
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
-        await redis_service.delete("admin:dashboard:summary")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
         return MessageResponse(message="Аккаунт успешно удалён")
     except UserDeleteConfirmationRequiredError as error:
         await commiter.rollback()

@@ -1,4 +1,5 @@
 from source.schemas.pydantic.order import AdminOrderListResponse, OrderDetailResponse, OrderMyListResponse, OrderStatusResponse
+from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
 from source.services.profile_cache import ProfileCacheService
 from source.services.notification_cache import NotificationCacheService
@@ -52,8 +53,8 @@ class OrderCacheService:
         await redis_service.delete_by_pattern("admin:promo_codes:*")
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern("admin:users:detail:*")
-        await redis_service.delete("admin:dashboard:summary")
-        await redis_service.delete_by_pattern("admin:dashboard:sales:*")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        await AdminDashboardCacheService().invalidate_sales(redis_service=redis_service)
 
     async def get_admin_detail(
         self,
@@ -100,8 +101,8 @@ class OrderCacheService:
         await redis_service.delete_by_pattern("admin:promo_codes:*")
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern("admin:users:detail:*")
-        await redis_service.delete("admin:dashboard:summary")
-        await redis_service.delete_by_pattern("admin:dashboard:sales:*")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        await AdminDashboardCacheService().invalidate_sales(redis_service=redis_service)
 
     async def get_my_orders(
         self,

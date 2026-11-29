@@ -45,6 +45,10 @@ class FakeRedisService:
     def __init__(self) -> None:
         self.deleted_patterns: list[str] = []
         self.deleted: list[str] = []
+        self.values: dict[str, str] = {}
+
+    async def set(self, key: str, value: str, *, ttl_seconds: int | None = None) -> None:
+        self.values[key] = value
 
     async def delete_by_pattern(self, pattern: str) -> None:
         self.deleted_patterns.append(pattern)

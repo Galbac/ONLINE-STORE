@@ -31,6 +31,10 @@ class MemoryRedis:
         assert self.committed[0]
         self.values.pop(key, None)
 
+    async def set(self, key, value, *, ttl_seconds=None):
+        assert self.committed[0], "Do not invalidate before the database commit"
+        self.values[key] = value
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["profile", "marketing", "delete", "phone"])
@@ -93,4 +97,8 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
             })
         if operation != "delete":
             expected["admin:dashboard:summary"] = "old count"
+        else:
+            version = redis.values.pop('admin:dashboard:version:summary')
+            assert len(version) == 32
+            int(version, 16)
         assert redis.values == expected

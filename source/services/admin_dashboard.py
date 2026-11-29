@@ -87,7 +87,8 @@ class AdminDashboardService:
         if "admin:dashboard:read" not in permissions:
             raise AdminAuthAccessDeniedError
 
-        cached_summary = await admin_dashboard_cache_service.get_summary(redis_service=redis_service)
+        version = await admin_dashboard_cache_service.get_version(redis_service=redis_service, section="summary")
+        cached_summary = await admin_dashboard_cache_service.get_summary(redis_service=redis_service, version=version)
         if cached_summary is not None:
             return self._scope_summary(response=cached_summary, permissions=permissions)
 
@@ -120,6 +121,7 @@ class AdminDashboardService:
             redis_service=redis_service,
             response=response,
             ttl_seconds=settings.admin_dashboard.cache_ttl_seconds,
+            version=version,
         )
         return self._scope_summary(response=response, permissions=permissions)
 
@@ -142,9 +144,11 @@ class AdminDashboardService:
             raise AdminAuthAccessDeniedError
 
         query_hash = build_query_hash(query.model_dump())
+        version = await admin_dashboard_cache_service.get_version(redis_service=redis_service, section="sales")
         cached_sales = await admin_dashboard_cache_service.get_sales(
             redis_service=redis_service,
             query_hash=query_hash,
+            version=version,
         )
         if cached_sales is not None:
             return cached_sales
@@ -155,6 +159,7 @@ class AdminDashboardService:
             query_hash=query_hash,
             response=response,
             ttl_seconds=settings.admin_dashboard.sales_cache_ttl_seconds,
+            version=version,
         )
         return response
 
@@ -177,9 +182,11 @@ class AdminDashboardService:
             raise AdminAuthAccessDeniedError
 
         query_hash = build_query_hash(query.model_dump())
+        version = await admin_dashboard_cache_service.get_version(redis_service=redis_service, section="low_stock")
         cached_low_stock = await admin_dashboard_cache_service.get_low_stock(
             redis_service=redis_service,
             query_hash=query_hash,
+            version=version,
         )
         if cached_low_stock is not None:
             return cached_low_stock
@@ -197,6 +204,7 @@ class AdminDashboardService:
             query_hash=query_hash,
             response=response,
             ttl_seconds=settings.admin_dashboard.low_stock_cache_ttl_seconds,
+            version=version,
         )
         return response
 

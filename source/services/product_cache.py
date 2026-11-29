@@ -8,6 +8,7 @@ from source.schemas.pydantic.product import (
     ProductSearchResponse,
     ProductSimilarResponse,
 )
+from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
 
 
@@ -318,8 +319,8 @@ class ProductCacheService:
     async def invalidate_product(self, *, redis_service: RedisService, product_id: int, slug: str | None = None) -> None:
         await redis_service.delete_by_pattern("favorites:*")
         await redis_service.delete_by_pattern("cart:*")
-        await redis_service.delete("admin:dashboard:summary")
-        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
         await redis_service.delete_by_pattern("products:facets:*")
         await redis_service.delete_by_pattern("categories:*")
         await redis_service.delete_by_pattern("discounts:products:*")
@@ -337,8 +338,8 @@ class ProductCacheService:
     async def invalidate_all(self, *, redis_service: RedisService) -> None:
         await redis_service.delete_by_pattern("favorites:*")
         await redis_service.delete_by_pattern("cart:*")
-        await redis_service.delete("admin:dashboard:summary")
-        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
         await redis_service.delete_by_pattern("products:facets:*")
         await redis_service.delete_by_pattern("categories:*")
         await redis_service.delete_by_pattern("discounts:products:*")
@@ -358,8 +359,8 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("discounts:products:*")
         if not products:
             await self.invalidate_all(redis_service=redis_service)
-            await redis_service.delete("admin:dashboard:summary")
-            await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
+            await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+            await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
             return
         await self.invalidate_popular(redis_service=redis_service)
         for product in products:
@@ -368,5 +369,5 @@ class ProductCacheService:
                 product_id=product.id,
                 slug=getattr(product, "slug", None),
             )
-        await redis_service.delete("admin:dashboard:summary")
-        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
+        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)

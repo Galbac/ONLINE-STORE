@@ -34,6 +34,7 @@ from source.schemas.pydantic.admin_product import (
     ProductStockUpdateRequest,
 )
 from source.services.admin_auth import STAFF_ROLES
+from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
 from source.utils.product import build_stock_display
 from source.utils.query_hash import build_query_hash
@@ -732,7 +733,7 @@ class AdminProductService:
             redis_service=redis_service,
             product_id=updated_product.id,
         )
-        await redis_service.delete_by_pattern("admin:dashboard:low_stock:*")
+        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
         await redis_service.delete_by_pattern("cart:*")
 
         return ProductStockResponse(

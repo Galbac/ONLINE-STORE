@@ -19,6 +19,9 @@ class MemoryRedis:
     async def delete(self, key):
         self.values.pop(key, None)
 
+    async def set(self, key, value, *, ttl_seconds=None):
+        self.values[key] = value
+
     async def delete_by_pattern(self, pattern):
         self.values = {key: value for key, value in self.values.items() if not fnmatch.fnmatchcase(key, pattern)}
 
@@ -28,6 +31,7 @@ class MemoryRedis:
 async def test_order_changes_drop_related_customer_totals_without_clearing_other_data(method):
     redis = MemoryRedis()
     await getattr(OrderCacheService(), method)(redis_service=redis)
+    assert_dashboard_versions(redis)
     assert redis.values == {"unrelated:settings": "keep"}
 
 
@@ -40,6 +44,7 @@ async def test_order_changes_expire_warmed_promo_usage_counts(method):
         "admin:promo_codes:detail:101": "stale usage count",
     })
     await getattr(OrderCacheService(), method)(redis_service=redis)
+    assert_dashboard_versions(redis)
     assert redis.values == {"unrelated:settings": "keep"}
 
 
@@ -63,6 +68,7 @@ async def test_payment_order_change_expires_warmed_customer_history_and_dashboar
         "orders:detail:3:102": "another order details",
     })
     await OrderCacheService().invalidate_order(redis_service=redis, user_id=3, order_id=101)
+    assert_dashboard_versions(redis)
     assert redis.values == {
         "unrelated:settings": "keep",
         "admin:dashboard:low_stock:query": "unchanged stock list",
@@ -70,3 +76,10 @@ async def test_payment_order_change_expires_warmed_customer_history_and_dashboar
         "profile:orders:4:query": "other account history",
         "orders:detail:3:102": "another order details",
     }
+
+
+def assert_dashboard_versions(redis):
+    for section in ['summary', 'sales']:
+        version = redis.values.pop(f'admin:dashboard:version:{section}')
+        assert len(version) == 32
+        int(version, 16)

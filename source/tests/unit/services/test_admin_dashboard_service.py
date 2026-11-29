@@ -265,7 +265,7 @@ async def test_admin_dashboard_from_redis_cache() -> None:
         recent_orders=[],
         popular_products=[],
     )
-    redis_service.values["admin:dashboard:summary"] = cached_response.model_dump_json()
+    redis_service.values["admin:dashboard:summary:v2:0"] = cached_response.model_dump_json()
     order_repository = FakeOrderRepository()
 
     response = await get_summary(redis_service=redis_service, order_repository=order_repository)
@@ -306,8 +306,8 @@ async def test_admin_dashboard_response_is_cached() -> None:
 
     await get_summary(redis_service=redis_service)
 
-    assert "admin:dashboard:summary" in redis_service.values
-    assert redis_service.ttls["admin:dashboard:summary"] == settings.admin_dashboard.cache_ttl_seconds
+    assert "admin:dashboard:summary:v2:0" in redis_service.values
+    assert redis_service.ttls["admin:dashboard:summary:v2:0"] == settings.admin_dashboard.cache_ttl_seconds
 
 
 @pytest.mark.asyncio
@@ -420,7 +420,7 @@ async def test_admin_dashboard_low_stock_from_redis_cache() -> None:
         offset=0,
     )
     query_hash = build_query_hash(query.model_dump())
-    redis_service.values[f"admin:dashboard:low_stock:{query_hash}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:dashboard:low_stock:{query_hash}:v2:0"] = cached_response.model_dump_json()
     product_repository = FakeProductRepository(products=[])
 
     response = await get_low_stock(redis_service=redis_service, product_repository=product_repository, query=query)
@@ -440,7 +440,7 @@ async def test_admin_dashboard_low_stock_response_is_cached() -> None:
         product_repository=FakeProductRepository(products=[build_product(product_id=55, name="Яблоки")]),
     )
 
-    cache_key = f"admin:dashboard:low_stock:{build_query_hash(query.model_dump())}"
+    cache_key = f"admin:dashboard:low_stock:{build_query_hash(query.model_dump())}:v2:0"
     assert cache_key in redis_service.values
     assert redis_service.ttls[cache_key] == settings.admin_dashboard.low_stock_cache_ttl_seconds
 
@@ -466,7 +466,7 @@ async def test_admin_dashboard_sales_cache_works() -> None:
     query = AdminSalesQueryParams(date_from=date(2026, 5, 1), date_to=date(2026, 5, 31))
     from source.utils.query_hash import build_query_hash
 
-    redis_service.values[f"admin:dashboard:sales:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:dashboard:sales:{build_query_hash(query.model_dump())}:v2:0"] = cached_response.model_dump_json()
     order_repository = FakeOrderRepository()
 
     response = await get_sales(redis_service=redis_service, order_repository=order_repository, query=query)
