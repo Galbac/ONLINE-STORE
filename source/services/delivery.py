@@ -91,6 +91,7 @@ class DeliveryService:
                                              min_order_amount=delivery_settings.min_order_amount,
                                              message="Самовывоз из выбранного магазина")
 
+        calculation_version = await delivery_cache_service.get_version(redis_service=redis_service)
         address = await self._resolve_address(
             session=session,
             address_repository=address_repository,
@@ -113,6 +114,7 @@ class DeliveryService:
         cached_response = await delivery_cache_service.get_calculation(
             redis_service=redis_service,
             query_hash=query_hash,
+            version=calculation_version,
         )
         if cached_response is not None:
             return cached_response
@@ -142,6 +144,7 @@ class DeliveryService:
             query_hash=query_hash,
             response=response,
             ttl_seconds=settings.delivery_calculate.cache_ttl_seconds,
+            version=calculation_version,
         )
         return response
 
@@ -154,7 +157,8 @@ class DeliveryService:
         delivery_settings_repository: DeliverySettingsRepository,
         pickup_point_repository: PickupPointRepository,
     ) -> DeliveryOptionsResponse:
-        cached_options = await delivery_cache_service.get_options(redis_service=redis_service)
+        options_version = await delivery_cache_service.get_version(redis_service=redis_service)
+        cached_options = await delivery_cache_service.get_options(redis_service=redis_service, version=options_version)
         if cached_options is not None:
             return cached_options
 
@@ -171,6 +175,7 @@ class DeliveryService:
             redis_service=redis_service,
             response=response,
             ttl_seconds=settings.delivery_options.cache_ttl_seconds,
+            version=options_version,
         )
         return response
 

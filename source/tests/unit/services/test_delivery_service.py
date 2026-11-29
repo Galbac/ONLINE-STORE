@@ -1,4 +1,5 @@
 from datetime import date, time, timedelta
+import asyncio
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -385,7 +386,7 @@ async def test_get_options_returns_cached_response() -> None:
             "has_pickup_points": True,
         },
     )
-    redis_service.values["delivery:options"] = cached_response.model_dump_json()
+    redis_service.values["delivery:options:v2:0"] = cached_response.model_dump_json()
 
     response = await execute_get_options(
         redis_service=redis_service,
@@ -404,8 +405,8 @@ async def test_get_options_caches_response() -> None:
 
     await execute_get_options(redis_service=redis_service)
 
-    assert "delivery:options" in redis_service.values
-    assert redis_service.ttls["delivery:options"] == settings.delivery_options.cache_ttl_seconds
+    assert "delivery:options:v2:0" in redis_service.values
+    assert redis_service.ttls["delivery:options:v2:0"] == settings.delivery_options.cache_ttl_seconds
 
 
 @pytest.mark.asyncio
@@ -417,6 +418,98 @@ async def test_invalidate_options_deletes_cache() -> None:
 
     assert redis_service.deleted == ["delivery:options"]
     assert "delivery:options" not in redis_service.values
+    assert redis_service.values["delivery:configuration:version"] != "0"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["delivery_disabled", "no_pickup_points"])
+@pytest.mark.parametrize("publish_current_first", [False, True])
+async def test_options_old_reader_cannot_restore_invalidated_configuration(monkeypatch, change, publish_current_first):
+    redis_service = FakeRedisService()
+    repository = FakeDeliverySettingsRepository()
+    pickup_points = FakePickupPointRepository()
+    loaded = asyncio.Event()
+    release = asyncio.Event()
+    original_set = DeliveryCacheService.set_options
+    first_publication = True
+
+    async def delayed_set(cache, **kwargs):
+        nonlocal first_publication
+        if first_publication:
+            first_publication = False
+            loaded.set()
+            await release.wait()
+        await original_set(cache, **kwargs)
+
+    monkeypatch.setattr(DeliveryCacheService, "set_options", delayed_set)
+
+    async def read():
+        return await execute_get_options(
+            redis_service=redis_service,
+            delivery_settings_repository=repository,
+            pickup_point_repository=pickup_points,
+        )
+
+    old_reader = asyncio.create_task(read())
+    try:
+        await asyncio.wait_for(loaded.wait(), 2)
+        if change == "delivery_disabled":
+            repository.delivery_settings = build_delivery_settings(delivery_enabled=False)
+        else:
+            pickup_points.has_active_points_value = False
+        await DeliveryCacheService().invalidate_options(redis_service=redis_service)
+        current = await read() if publish_current_first else None
+        release.set()
+        await asyncio.wait_for(old_reader, 2)
+        response = await read()
+        if change == "delivery_disabled":
+            assert response.delivery.enabled is False
+        else:
+            assert response.pickup.has_pickup_points is False
+        if current is not None:
+            assert response == current
+    finally:
+        release.set()
+        await asyncio.gather(old_reader, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("publish_current_first", [False, True])
+async def test_calculation_old_reader_cannot_restore_previous_delivery_price(monkeypatch, publish_current_first):
+    redis_service = FakeRedisService()
+    repository = FakeDeliverySettingsRepository()
+    loaded = asyncio.Event()
+    release = asyncio.Event()
+    original_set = DeliveryCacheService.set_calculation
+    first_publication = True
+
+    async def delayed_set(cache, **kwargs):
+        nonlocal first_publication
+        if first_publication:
+            first_publication = False
+            loaded.set()
+            await release.wait()
+        await original_set(cache, **kwargs)
+
+    monkeypatch.setattr(DeliveryCacheService, "set_calculation", delayed_set)
+
+    async def read():
+        return await execute_calculate(redis_service=redis_service, delivery_settings_repository=repository)
+
+    old_reader = asyncio.create_task(read())
+    try:
+        await asyncio.wait_for(loaded.wait(), 2)
+        repository.delivery_settings = build_delivery_settings()
+        repository.delivery_settings.base_price = Decimal("900.00")
+        await DeliveryCacheService().invalidate_calculate(redis_service=redis_service)
+        if publish_current_first:
+            assert (await read()).delivery_price == Decimal("900.00")
+        release.set()
+        await asyncio.wait_for(old_reader, 2)
+        assert (await read()).delivery_price == Decimal("900.00")
+    finally:
+        release.set()
+        await asyncio.gather(old_reader, return_exceptions=True)
 
 
 @pytest.mark.asyncio
@@ -435,7 +528,7 @@ async def test_calculate_delivery_success() -> None:
     assert response.zone.name == "Центральная зона"
     assert response.message == "Доставка доступна"
     assert redis_service.ttls[
-        "delivery:calculate:v2:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v3:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] == settings.delivery_calculate.cache_ttl_seconds
 
 
@@ -528,7 +621,7 @@ async def test_calculate_delivery_returns_cached_response() -> None:
         message="Доставка доступна",
     )
     redis_service.values[
-        "delivery:calculate:v2:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v3:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] = cached_response.model_dump_json()
 
     response = await execute_calculate(
@@ -887,4 +980,4 @@ async def test_legacy_calculation_cache_is_not_reused_after_zone_rules_change() 
     response = await execute_calculate(redis_service=redis_service)
 
     assert response.delivery_price == Decimal("250")
-    assert any(key.startswith("delivery:calculate:v2:") for key in redis_service.values)
+    assert any(key.startswith("delivery:calculate:v3:") for key in redis_service.values)
