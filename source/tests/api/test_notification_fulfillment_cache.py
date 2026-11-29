@@ -56,7 +56,8 @@ async def test_new_fulfillment_notices_replace_warmed_empty_and_unread_lists(add
         for query in ["", "?unread_only=true"]:
             assert (await get("/api/notifications" + query, token))["items"] == []
         for expected, operation in enumerate(["confirm", "start-assembly", "complete-assembly", "take-delivery", "mark-delivered"], start=1):
-            status, _ = await asyncio.to_thread(send, api, f"/api/admin/orders/{order.id}/{operation}", admin, {})
+            body = {"notify_customer": True} if operation == "confirm" else {}
+            status, _ = await asyncio.to_thread(send, api, f"/api/admin/orders/{order.id}/{operation}", admin, body)
             assert status == 200
             async with factory() as session:
                 assert await session.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == owner_id)) == expected

@@ -330,7 +330,7 @@ class AdminOrderService:
                 comment=data.comment,
                 changed_by=user.id,
             )
-            if old_status != order.status:
+            if old_status != order.status and data.notify_customer:
                 push_kwargs = (
                     {"web_push_service": web_push_service, "push_subscription_repository": push_subscription_repository}
                     if web_push_service is not None and push_subscription_repository is not None else {}
@@ -506,14 +506,15 @@ class AdminOrderService:
                 {"web_push_service": web_push_service, "push_subscription_repository": push_subscription_repository}
                 if web_push_service is not None and push_subscription_repository is not None else {}
             )
-            await notification_service.notify_order_confirmed(
-                session=session,
-                order=order,
-                notification_repository=notification_repository,
-                email_service=email_service,
-                telegram_service=telegram_service,
-                **push_kwargs,
-            )
+            if data.notify_customer:
+                await notification_service.notify_order_confirmed(
+                    session=session,
+                    order=order,
+                    notification_repository=notification_repository,
+                    email_service=email_service,
+                    telegram_service=telegram_service,
+                    **push_kwargs,
+                )
             await commiter.commit()
         except Exception:
             await commiter.rollback()
@@ -650,7 +651,7 @@ class AdminOrderService:
                     "release_stock": data.release_stock,
                 },
             )
-            if notification_repository is not None:
+            if data.notify_customer and notification_repository is not None:
                 await notification_repository.create(
                     session=session,
                     user_id=order.user_id,
@@ -666,12 +667,13 @@ class AdminOrderService:
                 }
                 if web_push_service is not None and push_subscription_repository is not None else {}
             )
-            await notification_service.notify_order_cancelled(
-                email_service=email_service,
-                telegram_service=telegram_service,
-                order=order,
-                **push_kwargs,
-            )
+            if data.notify_customer:
+                await notification_service.notify_order_cancelled(
+                    email_service=email_service,
+                    telegram_service=telegram_service,
+                    order=order,
+                    **push_kwargs,
+                )
             await commiter.commit()
         except Exception:
             await commiter.rollback()

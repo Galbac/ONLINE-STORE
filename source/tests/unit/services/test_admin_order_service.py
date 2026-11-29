@@ -561,6 +561,7 @@ async def confirm_order(
     order=None,
     role=UserRole.ADMIN,
     history_repository=None,
+    notify_customer=True,
 ):
     redis_service = FakeRedisService()
     repository = FakeOrderRepository([] if order is None else [order])
@@ -576,7 +577,7 @@ async def confirm_order(
         redis_service=redis_service,
         user=build_user(role=role),
         order_id=101,
-        data=AdminOrderConfirmRequest(comment="Заказ подтверждён", notify_customer=True),
+        data=AdminOrderConfirmRequest(comment="Заказ подтверждён", notify_customer=notify_customer),
         permission_service=PermissionService(),
         order_repository=repository,
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
@@ -609,6 +610,7 @@ async def cancel_order(
     product=None,
     release_stock: bool = True,
     role=UserRole.ADMIN,
+    notify_customer=True,
 ):
     redis_service = FakeRedisService()
     repository = FakeOrderRepository([] if order is None else [order])
@@ -637,7 +639,7 @@ async def cancel_order(
         order_id=101,
         data=AdminOrderCancelRequest(
             reason="Нет товара на складе",
-            notify_customer=True,
+            notify_customer=notify_customer,
             release_stock=release_stock,
         ),
         permission_service=PermissionService(),
@@ -1431,3 +1433,12 @@ async def test_order_print_preserves_complete_delivery_instructions_and_escapes_
     html = AdminOrderPrintService().render_html(data=response)
     assert "Зелёная дверь &lt;&amp;&gt;" in html
     assert address.comment not in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["confirm", "status", "cancel"])
+async def test_admin_action_does_not_dispatch_customer_notifications_without_consent(operation):
+    order = build_order(order_id=101, order_number="NOTICE-CHOICE", status="new")
+    execute = {"confirm": confirm_order, "status": update_order_status, "cancel": cancel_order}[operation]
+    result = await execute(order=order, notify_customer=False)
+    assert result.notification_service.notified is False
