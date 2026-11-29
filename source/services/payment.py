@@ -10,6 +10,7 @@ import asyncio
 import base64
 from uuid import uuid5, NAMESPACE_URL
 from source.repositories.settings import SettingsRepository
+from source.services.notification_cache import NotificationCacheService
 
 from source.config.settings import settings
 from source.utils.validation import validate_no_null_characters
@@ -1067,6 +1068,7 @@ class PaymentService:
         )
         if notification_repository is not None:
             await commiter.commit()
+            await NotificationCacheService().invalidate_user(redis_service=redis_service, user_id=order.user_id)
         return PaymentRefundResponse(
             message="Возврат создан",
             refund=RefundResponse(

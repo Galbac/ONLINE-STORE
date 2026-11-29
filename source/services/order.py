@@ -7,6 +7,7 @@ logger = logging.getLogger(__name__)
 from source.errors.auth import OrderPriceChangedError
 from source.utils.money import validate_calculated_amount
 from source.services.store_catalog import StoreCatalogService
+from source.services.notification_cache import NotificationCacheService
 from source.config.settings import settings
 from source.errors.auth import (
     CartEmptyError,
@@ -1006,6 +1007,7 @@ class OrderService:
             )
             if notification_repository is not None:
                 await commiter.commit()
+                await NotificationCacheService().invalidate_user(redis_service=redis_service, user_id=user.id)
         except Exception as exc:
             logger.warning("Failed to dispatch order notification: %s", exc)
 

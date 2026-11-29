@@ -9,6 +9,7 @@ from sqlalchemy import text
 from source.errors.auth import InvalidPaymentWebhookPayloadError
 from source.config.settings import settings
 from source.schemas.pydantic.payment import PaymentWebhookResponse
+from source.services.notification_cache import NotificationCacheService
 
 
 class PaymentWebhookService:
@@ -369,4 +370,6 @@ class PaymentWebhookService:
                     body="Платёжная система подтвердила возврат средств.",
                     url=f"/profile/orders/{order.id}",
                 )
+        if notification_repository is not None:
+            await NotificationCacheService().invalidate_user(redis_service=redis_service, user_id=order.user_id)
         return PaymentWebhookResponse(message="Webhook processed")

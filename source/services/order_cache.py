@@ -1,6 +1,7 @@
 from source.schemas.pydantic.order import AdminOrderListResponse, OrderDetailResponse, OrderMyListResponse, OrderStatusResponse
 from source.services.redis import RedisService
 from source.services.profile_cache import ProfileCacheService
+from source.services.notification_cache import NotificationCacheService
 
 
 class OrderCacheService:
@@ -133,6 +134,7 @@ class OrderCacheService:
 
     async def invalidate_my_orders(self, *, redis_service: RedisService, user_id: int) -> None:
         await redis_service.delete_by_pattern(f"orders:my:{user_id}:*")
+        await NotificationCacheService().invalidate_user(redis_service=redis_service, user_id=user_id)
 
     async def get_detail(
         self,
