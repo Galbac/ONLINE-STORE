@@ -1,13 +1,14 @@
 import asyncio
 import json
 import os
+from datetime import timedelta
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 
 from source.db.models.order import Order
 from source.db.models.user import User
@@ -39,10 +40,13 @@ async def test_status_updates_reach_default_and_filtered_one_c_queue(address_dat
     try:
         async with factory() as session:
             owner = await session.get(User, owner_id)
+            earliest = await session.scalar(select(func.min(Order.created_date)))
             order = Order(user_id=owner_id, order_number="ONE-C-STATUS-" + uuid4().hex,
                 status="completed", payment_status="paid", sync_status="pending_status_update",
                 payment_method="online", delivery_type="pickup", customer_name=owner.name,
                 customer_phone=owner.phone, subtotal=5000, final_price=5000, items_count=0)
+            if earliest is not None:
+                order.created_date = earliest - timedelta(seconds=1)
             session.add(order)
             await session.commit()
         for query in ["", "&status=pending_status_update"]:

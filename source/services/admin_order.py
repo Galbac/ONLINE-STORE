@@ -312,6 +312,11 @@ class AdminOrderService:
                 updated_at=order.updated_date,
             )
 
+        if (order.delivery_type == "pickup" and data.status in {"delivering", "delivered"}) or (
+            order.delivery_type == "delivery" and data.status == "ready_for_pickup"
+        ):
+            raise OrderStatusTransitionError
+
         old_status = order.status
         order_status_service.validate_transition(current_status=old_status, new_status=data.status)
         sync_status = "pending_status_update" if order_status_service.affects_one_c(status=data.status) else None
