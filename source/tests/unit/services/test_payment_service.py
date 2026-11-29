@@ -324,7 +324,7 @@ async def execute_create_payment(*, order=None, active_payment=None, provider_fa
     )
 
 
-async def execute_get_payment_detail(*, order=None, payment="default", provider_status="pending", history_repository=None, commiter=None):
+async def execute_get_payment_detail(*, order=None, payment="default", provider_status="pending", history_repository=None, commiter=None, **notification_dependencies):
     order = build_order() if order is None else order
     payment = build_payment() if payment == "default" else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -335,6 +335,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
     commiter = FakeCommiter() if commiter is None else commiter
     history_repository = AsyncMock() if history_repository is None else history_repository
     response = await PaymentService().get_payment_detail(
+        **notification_dependencies,
         session=AsyncMock(),
         order_status_history_repository=history_repository,
         commiter=commiter,
@@ -359,7 +360,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
     )
 
 
-async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None, history_repository=None, commiter=None):
+async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None, history_repository=None, commiter=None, **notification_dependencies):
     order = build_order() if order is None else order
     payment = build_payment(status="waiting_for_capture") if payment is None else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -370,6 +371,7 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     commiter = FakeCommiter() if commiter is None else commiter
     history_repository = AsyncMock() if history_repository is None else history_repository
     response = await PaymentService().confirm_payment(
+        **notification_dependencies,
         order_status_history_repository=history_repository,
         session=AsyncMock(),
         commiter=commiter,
@@ -1001,3 +1003,30 @@ async def test_poll_rechecks_locked_payment_to_preserve_concurrent_success(monke
 def test_yookassa_signature_rejects_non_ascii_without_comparison_error(monkeypatch, signature):
     monkeypatch.setattr(settings.payments, "provider_webhook_secret", "test-only-secret")
     assert PaymentProviderService().verify_webhook_signature(raw_body=b"{}", signature=signature) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settlement", ["confirm", "detail"])
+async def test_successful_settlement_survives_external_notification_failure(monkeypatch, settlement):
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    commiter = FakeCommiter()
+    notices = AsyncMock()
+
+    async def fail_delivery(**kwargs):
+        assert commiter.committed is True
+        assert "notification_repository" not in kwargs
+        notices.create.assert_awaited_once()
+        raise RuntimeError("Synthetic notification outage")
+
+    execute = execute_confirm_payment if settlement == "confirm" else execute_get_payment_detail
+    result = await execute(provider_status="paid", commiter=commiter,
+        notification_repository=notices,
+        notification_service=SimpleNamespace(notify_payment_success=fail_delivery))
+
+    assert result.response.status == "paid"
+    assert result.order_repository.order.payment_status == "paid"
+    assert result.order_repository.order.sync_status == "pending"
+    assert commiter.committed is True
+    assert commiter.rolled_back is True
+    assert notices.create.await_args.kwargs["type"] == "payment"

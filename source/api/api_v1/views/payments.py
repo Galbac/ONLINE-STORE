@@ -135,6 +135,12 @@ async def get_payment_detail(
     payment_provider_service: FromDishka[PaymentProviderService] = None,
     payment_cache_service: FromDishka[PaymentCacheService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
+    notification_service: FromDishka[NotificationService] = None,
+    email_service: FromDishka[EmailService] = None,
+    telegram_service: FromDishka[TelegramNotificationService] = None,
+    notification_repository: FromDishka[NotificationRepository] = None,
+    web_push_service: FromDishka[WebPushService] = None,
+    push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
 ) -> PaymentDetailResponse:
     if payment_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный payment_id")
@@ -151,6 +157,12 @@ async def get_payment_detail(
             payment_provider_service=payment_provider_service,
             payment_cache_service=payment_cache_service,
             order_cache_service=order_cache_service,
+            notification_service=notification_service,
+            email_service=email_service,
+            telegram_service=telegram_service,
+            notification_repository=notification_repository,
+            web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository,
         )
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error
@@ -179,6 +191,12 @@ async def confirm_payment(
     payment_provider_service: FromDishka[PaymentProviderService] = None,
     payment_cache_service: FromDishka[PaymentCacheService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
+    notification_service: FromDishka[NotificationService] = None,
+    email_service: FromDishka[EmailService] = None,
+    telegram_service: FromDishka[TelegramNotificationService] = None,
+    notification_repository: FromDishka[NotificationRepository] = None,
+    web_push_service: FromDishka[WebPushService] = None,
+    push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
 ) -> PaymentConfirmResponse:
     if payment_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный payment_id")
@@ -196,6 +214,12 @@ async def confirm_payment(
             payment_provider_service=payment_provider_service,
             payment_cache_service=payment_cache_service,
             order_cache_service=order_cache_service,
+            notification_service=notification_service,
+            email_service=email_service,
+            telegram_service=telegram_service,
+            notification_repository=notification_repository,
+            web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository,
         )
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error

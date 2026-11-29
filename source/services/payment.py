@@ -11,6 +11,8 @@ import base64
 from uuid import uuid5, NAMESPACE_URL
 from source.repositories.settings import SettingsRepository
 from source.services.notification_cache import NotificationCacheService
+from source.services.one_c import OneCIntegrationService
+from source.config.logging import logger
 
 from source.config.settings import settings
 from source.utils.validation import validate_no_null_characters
@@ -483,6 +485,20 @@ class PaymentProviderService:
 
 
 class PaymentService:
+    async def _dispatch_payment_success(self, *, session, commiter, order, notification_service,
+        email_service, telegram_service, web_push_service, push_subscription_repository) -> None:
+        if notification_service is None:
+            return
+        try:
+            await notification_service.notify_payment_success(
+                session=session, order=order, email_service=email_service, telegram_service=telegram_service,
+                web_push_service=web_push_service, push_subscription_repository=push_subscription_repository,
+            )
+            await commiter.commit()
+        except Exception as error:
+            await commiter.rollback()
+            logger.warning("Failed to dispatch payment notification: %s", type(error).__name__)
+
     async def create_payment(
         self,
         *,
@@ -675,6 +691,12 @@ class PaymentService:
         payment_provider_service: PaymentProviderService,
         payment_cache_service,
         order_cache_service,
+        notification_service=None,
+        email_service=None,
+        telegram_service=None,
+        notification_repository=None,
+        web_push_service=None,
+        push_subscription_repository=None,
     ) -> PaymentDetailResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -700,6 +722,7 @@ class PaymentService:
         if order.user_id != user.id:
             raise PaymentAccessDeniedError
 
+        payment_settled = False
         if (
             settings.payments.status_sync_enabled
             and payment.provider_payment_id
@@ -736,6 +759,15 @@ class PaymentService:
                             comment="Оплата подтверждена платёжным провайдером",
                             changed_by=None,
                         )
+                    if provider_status.status == "paid":
+                        await OneCIntegrationService().mark_order_pending_sync(order=order)
+                        if notification_repository is not None:
+                            await notification_repository.create(
+                                session=session, user_id=order.user_id, type="payment",
+                                title=f"Оплата заказа {order.order_number} прошла",
+                                message=f"Получена оплата {order.final_price} ₽.",
+                            )
+                        payment_settled = True
                     await commiter.commit()
                 except Exception:
                     await commiter.rollback()
@@ -745,6 +777,13 @@ class PaymentService:
                     user_id=user.id,
                     order_id=order.id,
                 )
+
+        if payment_settled:
+            await self._dispatch_payment_success(
+                session=session, commiter=commiter, order=order, notification_service=notification_service,
+                email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
+                push_subscription_repository=push_subscription_repository,
+            )
 
         response = self._build_detail_response(order=order, payment=payment)
         await payment_cache_service.set_detail(
@@ -771,6 +810,12 @@ class PaymentService:
         payment_provider_service: PaymentProviderService,
         payment_cache_service,
         order_cache_service,
+        notification_service=None,
+        email_service=None,
+        telegram_service=None,
+        notification_repository=None,
+        web_push_service=None,
+        push_subscription_repository=None,
     ) -> PaymentConfirmResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -837,6 +882,13 @@ class PaymentService:
                         comment="Оплата подтверждена платёжным провайдером",
                         changed_by=user.id,
                     )
+                await OneCIntegrationService().mark_order_pending_sync(order=order)
+                if notification_repository is not None:
+                    await notification_repository.create(
+                        session=session, user_id=order.user_id, type="payment",
+                        title=f"Оплата заказа {order.order_number} прошла",
+                        message=f"Получена оплата {order.final_price} ₽.",
+                    )
             await commiter.commit()
         except (
             PaymentConfirmationNotSupportedError,
@@ -858,6 +910,12 @@ class PaymentService:
             user_id=user.id,
             payment_id=payment.id,
         )
+        if normalized_status == "paid":
+            await self._dispatch_payment_success(
+                session=session, commiter=commiter, order=order, notification_service=notification_service,
+                email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
+                push_subscription_repository=push_subscription_repository,
+            )
         return PaymentConfirmResponse(
             id=payment.id,
             order_id=order.id,
