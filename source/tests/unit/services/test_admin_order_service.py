@@ -1314,6 +1314,18 @@ async def test_admin_order_print_html_success() -> None:
 
 
 @pytest.mark.asyncio
+async def test_order_print_omits_empty_item_comments_but_preserves_real_escaped_comments() -> None:
+    response = await get_order_print()
+    service = AdminOrderPrintService()
+    assert "<th>Комментарий</th>" not in service.render_html(data=response)
+    response.items[0].comment = '<script>alert("item")</script>'
+    html = service.render_html(data=response)
+    assert "<th>Комментарий</th>" in html
+    assert "&lt;script&gt;alert(&quot;item&quot;)&lt;/script&gt;" in html
+    assert "<script>" not in html
+
+
+@pytest.mark.asyncio
 async def test_admin_order_print_not_found() -> None:
     with pytest.raises(OrderNotFoundError):
         await get_order_print(orders=[], repository=FakeOrderRepository([]))

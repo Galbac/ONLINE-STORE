@@ -82,13 +82,15 @@ class AdminOrderPrintService:
         created_at = data.created_at.astimezone(settings.tz) if data.created_at.tzinfo else data.created_at.replace(tzinfo=settings.tz)
         delivery_type = {"delivery": "Доставка курьером", "pickup": "Самовывоз"}.get(data.delivery_type, data.delivery_type)
         final_price = f"{data.final_price:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+        has_item_comments = any(item.comment for item in data.items)
+        comment_header = "<th>Комментарий</th>" if has_item_comments else ""
         items_html = "\n".join(
             "<tr>"
             f"<td>{escape(item.name)}</td>"
             f"<td>{escape(format(item.quantity.normalize(), 'f').replace('.', ','))}</td>"
             f"<td>{escape(item.unit)}</td>"
-            f"<td>{escape(item.comment or '')}</td>"
-            "</tr>"
+            + (f"<td>{escape(item.comment or '')}</td>" if has_item_comments else "")
+            + "</tr>"
             for item in data.items
         )
         return (
@@ -101,6 +103,7 @@ class AdminOrderPrintService:
             "h1{font-size:22px;margin:0 0 16px;}"
             "table{width:100%;border-collapse:collapse;margin-top:16px;}"
             "th,td{border:1px solid #ccc;padding:8px;text-align:left;overflow-wrap:anywhere;}"
+            "th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){white-space:nowrap;overflow-wrap:normal;width:1%;}"
             ".meta{margin:4px 0;overflow-wrap:anywhere;}"
             "</style></head><body>"
             f"<h1>Заказ {escape(data.order_number)}</h1>"
@@ -112,7 +115,8 @@ class AdminOrderPrintService:
             f"<div class=\"meta\">Получение: {escape(delivery_type)}</div>"
             f"<div class=\"meta\">Адрес: {escape(data.address or '')}</div>"
             f"<div class=\"meta\">Комментарий: {escape(data.comment or '')}</div>"
-            "<table><thead><tr><th>Товар</th><th>Количество</th><th>Ед.</th><th>Комментарий</th></tr></thead>"
+            "<table><thead><tr><th>Товар</th><th>Кол-во</th><th>Ед.</th>"
+            f"{comment_header}</tr></thead>"
             f"<tbody>{items_html}</tbody></table>"
             f"<div class=\"meta\">Итого: {escape(final_price)}</div>"
             "</body></html>"
