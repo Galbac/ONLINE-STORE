@@ -6,6 +6,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, Header, HTTPException, Query, Request, status
 from starlette.datastructures import UploadFile
 from jose import JWTError, jwt
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +18,8 @@ from source.services.admin_auth import PermissionService, STAFF_ROLES
 from source.utils.validation import validate_no_null_characters
 from source.services.redis import RedisService
 from source.db.models.pickup_point import PickupPoint
+
+_DATABASE_ID_ADAPTER = TypeAdapter(DatabaseId)
 
 
 def _reject_null_text(value: Any) -> None:
@@ -166,7 +169,15 @@ async def resolve_access_token(
 
     if payload.get("token_type") != "access":
         raise_unauthorized()
-    if payload.get("user_id") is None:
+    user_id = payload.get("user_id")
+    if isinstance(user_id, str):
+        try:
+            user_id = int(user_id)
+        except ValueError:
+            raise_unauthorized()
+    try:
+        payload["user_id"] = _DATABASE_ID_ADAPTER.validate_python(user_id, strict=True)
+    except ValidationError:
         raise_unauthorized()
     if payload.get("role") is None:
         raise_unauthorized()
