@@ -25,8 +25,10 @@ async def get_my_loyalty(
     session: FromDishka[AsyncSession] = None,
     loyalty_repository: FromDishka[LoyaltyRepository] = None,
     loyalty_service: FromDishka[LoyaltyService] = None,
+    settings_repository: FromDishka[SettingsRepository] = None,
 ) -> LoyaltyResponse:
     return await loyalty_service.get_loyalty_info(
+        settings_repository=settings_repository,
         session=session,
         loyalty_repository=loyalty_repository,
         user=current_user,

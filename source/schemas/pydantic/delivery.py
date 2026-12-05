@@ -106,7 +106,7 @@ class AdminDeliveryZoneCreateRequest(BaseModel):
     free_delivery_from: MoneyAmount | None = None
     min_order_amount: MoneyAmount
     is_active: bool = True
-    sort_order: int = 0
+    sort_order: int = Field(default=0, le=2**31 - 1)
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminDeliveryZoneCreateRequest":
@@ -139,7 +139,7 @@ class AdminDeliveryZoneUpdateRequest(BaseModel):
     free_delivery_from: MoneyAmount | None = None
     min_order_amount: MoneyAmount | None = None
     is_active: bool | None = None
-    sort_order: int | None = None
+    sort_order: int | None = Field(default=None, le=2**31 - 1)
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminDeliveryZoneUpdateRequest":
@@ -240,7 +240,7 @@ class AdminPickupPointCreateRequest(BaseModel):
     latitude: Decimal | None = None
     longitude: Decimal | None = None
     is_active: bool = True
-    sort_order: int = 0
+    sort_order: int = Field(default=0, le=2**31 - 1)
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminPickupPointCreateRequest":
@@ -287,7 +287,7 @@ class AdminPickupPointUpdateRequest(BaseModel):
     latitude: Decimal | None = None
     longitude: Decimal | None = None
     is_active: bool | None = None
-    sort_order: int | None = None
+    sort_order: int | None = Field(default=None, le=2**31 - 1)
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminPickupPointUpdateRequest":

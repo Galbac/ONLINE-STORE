@@ -73,6 +73,7 @@ from source.errors.product import (
     ProductNotFoundError,
     ProductSkuAlreadyExistsError,
     ProductSlugAlreadyExistsError,
+    ProductStoreStockRequiredError,
 )
 from source.errors.promo_code import (
     EmptyPromoCodeUpdateError,
@@ -3199,11 +3200,13 @@ async def update_admin_order_status(
     stock_service: FromDishka[StockService] = None,
     loyalty_service: FromDishka[LoyaltyService] = None,
     loyalty_repository: FromDishka[LoyaltyRepository] = None,
+    settings_repository: FromDishka[SettingsRepository] = None,
 ) -> AdminOrderStatusResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
     try:
         return await admin_order_service.update_status(
+            settings_repository=settings_repository,
             session=session,
             commiter=commiter,
             redis_service=redis_service,
@@ -3340,7 +3343,7 @@ async def add_admin_product_image(
     current_user: User = Depends(get_current_user),
     product_id: int = Path(ge=1, le=2**63 - 1),
     file: UploadFile | None = File(default=None),
-    sort_order: int = Form(default=0),
+    sort_order: int = Form(default=0, ge=0, le=2**31 - 1),
     is_main: bool = Form(default=False),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -3564,6 +3567,9 @@ async def update_admin_product_stock(
             product_cache_service=product_cache_service,
             admin_product_cache_service=admin_product_cache_service,
         )
+    except ProductStoreStockRequiredError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=400, detail="Изменяйте остаток в разделе «Цены и остатки по магазинам». Общий остаток рассчитывается автоматически.") from error
     except ValidationError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверные данные") from error
     except ValueError as error:
@@ -3772,6 +3778,9 @@ async def update_admin_product(
     except ValueError as error:
         detail = "Нет полей для обновления" if str(error) == "No fields to update" else f"Неверные данные: {str(error)}"
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from error
+    except ProductStoreStockRequiredError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=400, detail="Изменяйте остаток в разделе «Цены и остатки по магазинам». Общий остаток рассчитывается автоматически.") from error
     except InvalidCredentialsError as error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован") from error
     except AdminAuthAccessDeniedError as error:

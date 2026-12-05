@@ -141,16 +141,23 @@ class ProductRepository:
         *,
         session: AsyncSession,
         product_id: int,
+        for_update: bool = False,
     ) -> tuple[Product, Category | None] | None:
-        result = await session.execute(
+        statement = (
             select(Product, Category)
             .outerjoin(Category, Product.category_id == Category.id)
             .where(
                 Product.id == product_id,
                 Product.is_deleted.is_(False),
-            ),
+            )
         )
+        if for_update:
+            statement = statement.with_for_update(of=Product)
+        result = await session.execute(statement)
         return result.one_or_none()
+
+    async def has_store_stock(self, *, session: AsyncSession, product_id: int) -> bool:
+        return bool(await session.scalar(select(exists().where(ProductStock.product_id == product_id))))
 
     def _low_stock_statement(self, *, category_id: int | None = None):
         statement = select(Product).where(

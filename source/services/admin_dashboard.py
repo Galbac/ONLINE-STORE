@@ -330,6 +330,8 @@ class AdminDashboardService:
         payment_labels = {
             "sbp": "СБП (в 1 клик)",
             "online": "Банковская карта",
+            "card": "Банковская карта",
+            "cash": "Наличные",
             "on_delivery": "При получении",
         }
         pm_counts: dict[str, int] = {}
@@ -395,11 +397,17 @@ class AdminDashboardService:
         # Status funnel
         status_labels = {
             "new": "Новый",
+            "created": "Создан",
             "pending_payment": "Ожидает оплаты",
+            "awaiting_confirmation": "Ожидает подтверждения",
             "confirmed": "Подтвержден",
             "assembly": "В сборке",
+            "assembling": "Собирается",
+            "assembled": "Собран",
+            "ready_for_pickup": "Готов к выдаче",
             "delivering": "В доставке",
             "delivered": "Доставлен",
+            "completed": "Выполнен",
             "cancelled": "Отменен",
         }
         st_counts: dict[str, int] = {}

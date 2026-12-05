@@ -21,7 +21,10 @@ class CartCacheService:
             return None
         if isinstance(cached_cart, bytes):
             cached_cart = cached_cart.decode("utf-8")
-        return CartResponse.model_validate_json(cached_cart)
+        response = CartResponse.model_validate_json(cached_cart)
+        if any("min_quantity" not in item.model_fields_set for item in response.items):
+            return None
+        return response
 
     async def set_cart(
         self,

@@ -40,7 +40,7 @@ class AdminProductImageService:
     ) -> AdminProductImageResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
 
-        row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
+        row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
         if row is None:
             raise ProductNotFoundError
         product, _category = row
@@ -67,6 +67,9 @@ class AdminProductImageService:
             sort_order=sort_order,
             is_main=should_be_main,
         )
+        if should_be_main:
+            product.preview_image_url = image.url
+            session.add(product)
         await admin_audit_log_repository.create(
             session=session,
             user_id=user.id,
@@ -120,7 +123,7 @@ class AdminProductImageService:
     ) -> MessageResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
 
-        row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
+        row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
         if row is None:
             raise ProductNotFoundError
         product, _category = row
@@ -146,6 +149,8 @@ class AdminProductImageService:
             if next_image is not None:
                 next_image = await product_image_repository.set_main(session=session, image=next_image)
                 new_main_image_id = next_image.id
+            product.preview_image_url = next_image.url if next_image is not None else None
+            session.add(product)
 
         await admin_audit_log_repository.create(
             session=session,
@@ -194,7 +199,7 @@ class AdminProductImageService:
         try:
             self._check_update_permission(user=user, permission_service=permission_service)
 
-            row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
+            row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
             if row is None:
                 raise ProductNotFoundError
             product, _category = row
@@ -222,6 +227,8 @@ class AdminProductImageService:
             if main_item is not None:
                 await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
                 await product_image_repository.set_main(session=session, image=images_by_id[main_item.image_id])
+                product.preview_image_url = images_by_id[main_item.image_id].url
+                session.add(product)
 
             updated_images = await product_image_repository.get_by_ids(session=session, image_ids=image_ids)
             updated_images = sorted(updated_images, key=lambda image: (image.sort_order, image.id))

@@ -40,6 +40,7 @@ from source.db.models import (
     ProductAvailabilityLog,
     ProductImage,
     ProductPriceHistory,
+    ProductStock,
     PromoCode,
     PromoCodeUsage,
     RefreshToken,
@@ -1254,11 +1255,31 @@ async def seed_bulk_customers_and_orders(
     await session.flush()
 
 
-async def seed_bulk_data(session: AsyncSession, users: dict[str, User]) -> None:
+async def seed_bulk_data(session: AsyncSession, users: dict[str, User]) -> dict[str, Product]:
     products = await seed_bulk_catalog(session, users["admin"])
     zones, pickups, slots = await seed_bulk_delivery(session, users["admin"])
     _, promo_codes = await seed_bulk_marketing(session, products)
     await seed_bulk_customers_and_orders(session, users["admin"], products, zones, pickups, slots, promo_codes)
+    return products
+
+
+async def seed_store_stocks(session: AsyncSession, products: list[Product]) -> None:
+    pickup_id = await session.scalar(select(PickupPoint.id).where(
+        PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
+    ).order_by(PickupPoint.sort_order, PickupPoint.id).limit(1))
+    if pickup_id is None or not products:
+        return
+    assigned = set((await session.scalars(select(ProductStock.product_id).where(
+        ProductStock.product_id.in_([product.id for product in products]),
+    ))).all())
+    for product in products:
+        if product.id not in assigned:
+            session.add(ProductStock(
+                product_id=product.id, pickup_point_id=pickup_id,
+                stock_quantity=product.stock_quantity, reserved_quantity=product.reserved_quantity,
+                low_stock_threshold=product.low_stock_threshold, stock_updated_at=product.stock_updated_at,
+            ))
+    await session.flush()
 
 
 async def seed() -> None:
@@ -1272,7 +1293,8 @@ async def seed() -> None:
             _, promo_code = await seed_marketing(session, users["admin"], categories, products)
             order = await seed_customer_flow(session, users, products, promo_code, zone, pickup, slot)
             await seed_payments_and_logs(session, users, order)
-            await seed_bulk_data(session, users)
+            bulk_products = await seed_bulk_data(session, users)
+            await seed_store_stocks(session, [*products.values(), *bulk_products.values()])
             await apply_placeholder_image(session, placeholder)
     await db_helper.dispose()
 

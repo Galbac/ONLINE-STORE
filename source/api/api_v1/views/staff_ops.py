@@ -16,6 +16,7 @@ from source.db.models.order_status_history import OrderStatusHistory
 from source.db.models.product import Product
 from source.db.models.user import User
 from source.repositories.loyalty import LoyaltyRepository
+from source.repositories.settings import SettingsRepository
 from source.repositories.order import OrderRepository
 from source.repositories.order_status_history import OrderStatusHistoryRepository
 from source.repositories.notification import NotificationRepository
@@ -338,6 +339,7 @@ async def mark_order_delivered(
     admin_order_cache_service: FromDishka[AdminOrderCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
     stock_service: FromDishka[StockService] = None,
+    settings_repository: FromDishka[SettingsRepository] = None,
 ) -> AdminOrderStatusResponse:
     order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
     if order is None:
@@ -367,6 +369,7 @@ async def mark_order_delivered(
 
     cashback_amount = await loyalty_service.accrue_order_cashback(
         session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
+        settings_repository=settings_repository,
     )
     notify_customer = await customer_notification_enabled(session=session, event="delivery")
     if notify_customer and notification_repository is not None:

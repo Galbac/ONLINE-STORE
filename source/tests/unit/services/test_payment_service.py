@@ -999,6 +999,18 @@ async def test_poll_rechecks_locked_payment_to_preserve_concurrent_success(monke
     assert result.payment_repository.updated_status is None
 
 
+@pytest.mark.asyncio
+async def test_paid_payment_detail_does_not_depend_on_provider_availability(monkeypatch):
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    provider = AsyncMock(side_effect=RuntimeError("Provider unavailable"))
+    monkeypatch.setattr(FakeProviderService, "get_payment_status", provider)
+    result = await execute_get_payment_detail(payment=build_payment(status="paid"), order=build_order(status="new", payment_status="paid"))
+    assert result.response.status == "paid"
+    provider.assert_not_awaited()
+    result.history_repository.create.assert_not_awaited()
+    assert result.payment_repository.updated_status is None
+
+
 @pytest.mark.parametrize("signature", ["é", "подпись"])
 def test_yookassa_signature_rejects_non_ascii_without_comparison_error(monkeypatch, signature):
     monkeypatch.setattr(settings.payments, "provider_webhook_secret", "test-only-secret")

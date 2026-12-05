@@ -34,6 +34,9 @@ class AdminOrderPrintService:
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
         if order is None:
             raise OrderNotFoundError
+        assigned_store = getattr(user, "assigned_pickup_point_id", None)
+        if assigned_store is not None and order.fulfilling_store_id != assigned_store:
+            raise OrderNotFoundError
 
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
         address = None

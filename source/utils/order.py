@@ -56,7 +56,7 @@ def generate_order_number(*, prefix: str, order_id: int) -> str:
 
 
 def is_order_cancel_allowed(*, status: str, allowed_statuses: set[str]) -> bool:
-    return status in allowed_statuses
+    return status in allowed_statuses or (status == "created" and "new" in allowed_statuses)
 
 
 def normalize_cancel_reason(reason: str | None) -> str | None:

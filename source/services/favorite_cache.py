@@ -4,7 +4,7 @@ from source.services.redis import RedisService
 
 class FavoriteCacheService:
     def _key(self, *, user_id: int, query_hash: str) -> str:
-        return f"favorites:{user_id}:{query_hash}"
+        return f"favorites:{user_id}:v2:{query_hash}"
 
     async def get(self, *, redis_service: RedisService, user_id: int, query_hash: str) -> FavoritesResponse | None:
         cached = await redis_service.get(self._key(user_id=user_id, query_hash=query_hash))

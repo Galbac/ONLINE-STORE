@@ -756,6 +756,7 @@ class PaymentService:
         payment_settled = False
         if (
             settings.payments.status_sync_enabled
+            and payment.status != "paid"
             and payment.provider_payment_id
             and payment.provider != "robokassa"
         ):

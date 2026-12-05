@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -1278,3 +1279,34 @@ async def test_absent_cart_summary_is_not_cached_before_a_concurrent_first_addit
 
     assert response.items_count == 0
     assert redis.values == {}
+
+
+@pytest.mark.parametrize("minimum,step,quantity", [
+    ("3", "1", "3"),
+    ("0.001", "0.1", "0.101"),
+])
+def test_cart_response_exposes_product_minimum_for_ui_quantity_controls(minimum, step, quantity):
+    product = build_product(min_quantity=Decimal(minimum), quantity_step=Decimal(step))
+    response = CartCalculatorService().calculate(
+        cart_id=10,
+        cart_items=[build_cart_item(quantity=Decimal(quantity))],
+        products_by_id={product.id: product},
+    )
+    assert response.items[0].model_dump()["min_quantity"] == Decimal(minimum)
+
+
+@pytest.mark.asyncio
+async def test_old_cart_cache_without_minimum_is_recalculated_from_product_rules():
+    product = build_product(min_quantity=Decimal("3"), quantity_step=Decimal("1"))
+    item = build_cart_item(quantity=Decimal("3"))
+    cached = CartCalculatorService().calculate(cart_id=10, cart_items=[item], products_by_id={product.id: product}).model_dump(mode="json")
+    cached["items"][0].pop("min_quantity")
+    redis_service = FakeRedisService()
+    redis_service.values["cart:1"] = json.dumps(cached)
+    response = await execute_get_current_cart(
+        redis_service=redis_service,
+        cart_item_repository=FakeCartItemRepository({10: [item]}),
+        product_repository=FakeProductRepository([product]),
+    )
+    assert response.items[0].min_quantity == Decimal("3")
+    assert json.loads(redis_service.values["cart:1"])["items"][0]["min_quantity"] == "3"

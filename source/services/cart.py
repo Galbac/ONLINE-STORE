@@ -104,6 +104,7 @@ class CartCalculatorService:
                     unit=product.unit,
                     product_type=product.product_type,
                     quantity_step=product.quantity_step,
+                    min_quantity=product.min_quantity,
                     price=product.price,
                     old_price=old_price,
                     discount_amount=item_discount,

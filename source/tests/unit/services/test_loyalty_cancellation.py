@@ -4,6 +4,32 @@ from unittest.mock import AsyncMock
 import pytest
 
 from source.services.loyalty import LoyaltyService
+from source.errors.auth import OrderLoyaltyProgramDisabledError
+from source.tests.unit.services.test_order_service import execute_create_order
+
+
+@pytest.mark.asyncio
+async def test_disabled_program_does_not_create_account_or_accrual():
+    settings_repository = AsyncMock()
+    settings_repository.get_or_create_default.return_value = (SimpleNamespace(loyalty_program_enabled=False), False)
+    repository = AsyncMock()
+    commiter = AsyncMock()
+    amount = await LoyaltyService().accrue_order_cashback(
+        session=None, loyalty_repository=repository, commiter=commiter,
+        order=SimpleNamespace(), settings_repository=settings_repository,
+    )
+    assert amount == 0
+    assert not repository.mock_calls
+    assert not commiter.mock_calls
+
+
+@pytest.mark.asyncio
+async def test_disabled_program_rejects_spending_before_creating_order():
+    with pytest.raises(OrderLoyaltyProgramDisabledError):
+        await execute_create_order(use_points=50, store_settings=SimpleNamespace(
+            maintenance_mode=False, loyalty_program_enabled=False,
+            online_payment_enabled=True, pay_on_delivery_enabled=True,
+        ))
 
 
 class LoyaltyLedger:

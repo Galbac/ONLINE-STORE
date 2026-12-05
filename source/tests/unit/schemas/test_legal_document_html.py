@@ -50,3 +50,14 @@ def test_reading_legacy_html_is_safe_without_changing_the_database_object():
     response = LegalDocumentResponse.model_validate(stored)
     assert "onload" not in response.content_html
     assert stored.content_html == original
+
+
+@pytest.mark.parametrize('title', [' ', '\t', ' \n '])
+def test_legal_document_rejects_whitespace_only_title(title):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        AdminLegalDocumentUpdateRequest(title=title)
+
+
+def test_legal_document_trims_title_before_validation():
+    assert AdminLegalDocumentUpdateRequest(title='  Условия магазина  ').title == 'Условия магазина'

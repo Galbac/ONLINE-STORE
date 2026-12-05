@@ -35,6 +35,7 @@ from source.errors.auth import (
     OrderPaymentMethodNotOnlineError,
     OrderMaintenanceError,
     OrderPaymentMethodUnavailableError,
+    OrderLoyaltyProgramDisabledError,
     OrderAlreadyPaidError,
     OrderPaymentStatusNotAllowedError,
     PhoneVerificationRequiredError,
@@ -667,6 +668,8 @@ class OrderService:
         store_settings, _ = await settings_repository.get_or_create_default(session=session)
         if store_settings.maintenance_mode:
             raise OrderMaintenanceError
+        if data.use_points > 0 and not getattr(store_settings, "loyalty_program_enabled", True):
+            raise OrderLoyaltyProgramDisabledError
         if (
             data.payment_method in {"online", "sbp"} and not store_settings.online_payment_enabled
         ) or (

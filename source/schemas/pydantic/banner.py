@@ -1,6 +1,9 @@
-from pydantic import model_validator
+from pydantic import model_validator, field_validator
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
+
+
+from source.utils.public_link import validate_public_link
 
 
 class BannerResponse(BaseModel):
@@ -19,24 +22,30 @@ class BannerResponse(BaseModel):
 
 
 class BannerCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    validate_urls = field_validator("link", "image_url")(validate_public_link)
+
     title: str = Field(min_length=1, max_length=255)
     subtitle: str | None = Field(default=None, max_length=255)
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str = Field(default="#059669", max_length=50)
-    sort_order: int = Field(default=0, ge=0)
+    sort_order: int = Field(default=0, ge=0, le=2**31 - 1)
     is_active: bool = True
 
 
 class BannerUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    validate_urls = field_validator("link", "image_url")(validate_public_link)
+
     title: str | None = Field(default=None, min_length=1, max_length=255)
     subtitle: str | None = Field(default=None, max_length=255)
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str | None = Field(default=None, max_length=50)
-    sort_order: int | None = Field(default=None, ge=0)
+    sort_order: int | None = Field(default=None, ge=0, le=2**31 - 1)
     is_active: bool | None = None
 
     @model_validator(mode="after")

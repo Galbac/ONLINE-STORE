@@ -28,7 +28,7 @@ class ProductImageRepository:
                 ProductImage.product_id == product_id,
                 ProductImage.is_deleted.is_(False),
             )
-            .order_by(ProductImage.sort_order.asc(), ProductImage.id.asc()),
+            .order_by(ProductImage.is_main.desc(), ProductImage.sort_order.asc(), ProductImage.id.asc()),
         )
         return [
             ProductImageResponse(

@@ -38,6 +38,11 @@ class AdminLegalDocumentUpdateRequest(BaseModel):
     content_html: str | None = None
     is_active: bool | None = None
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
     @field_validator("content_html")
     @classmethod
     def sanitize_content(cls, value: str | None) -> str | None:

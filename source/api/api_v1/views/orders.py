@@ -48,6 +48,7 @@ from source.errors.auth import (
     PhoneVerificationRequiredError,
     OrderMaintenanceError,
     OrderPaymentMethodUnavailableError,
+    OrderLoyaltyProgramDisabledError,
 )
 from source.errors.delivery import (
     DeliveryMinOrderAmountError,
@@ -599,6 +600,11 @@ async def create_order(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Оформление заказов временно недоступно: технические работы",
+        ) from error
+    except OrderLoyaltyProgramDisabledError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Бонусная программа временно отключена. Оформите заказ без списания баллов",
         ) from error
     except OrderPaymentMethodUnavailableError as error:
         raise HTTPException(

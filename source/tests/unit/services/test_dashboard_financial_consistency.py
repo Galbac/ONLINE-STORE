@@ -141,6 +141,25 @@ async def test_unpaid_orders_do_not_appear_as_received_payments_or_promo_revenue
 
 
 @pytest.mark.asyncio
+async def test_payment_and_fulfillment_labels_are_readable_for_current_and_legacy_values():
+    response = await analytics([
+        order(1, "100", "paid", method="card", status="created"),
+        order(2, "200", "paid", method="cash", status="assembling"),
+        order(3, "300", "paid", status="awaiting_confirmation"),
+        order(4, "400", "paid", status="assembled"),
+        order(5, "500", "paid", status="ready_for_pickup"),
+        order(6, "600", "paid", status="completed"),
+    ])
+    assert {item.method: item.label for item in response.payment_breakdown} == {
+        "card": "Банковская карта", "cash": "Наличные", "online": "Банковская карта",
+    }
+    assert {item.status: item.label for item in response.status_funnel} == {
+        "created": "Создан", "assembling": "Собирается", "awaiting_confirmation": "Ожидает подтверждения",
+        "assembled": "Собран", "ready_for_pickup": "Готов к выдаче", "completed": "Выполнен",
+    }
+
+
+@pytest.mark.asyncio
 async def test_refund_query_failure_is_not_reported_as_zero_refunds():
     with pytest.raises(RuntimeError, match="refund query unavailable"):
         await analytics([order(1, "1000", "paid")], refunds=RuntimeError("refund query unavailable"))

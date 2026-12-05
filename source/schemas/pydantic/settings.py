@@ -1,10 +1,11 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from source.utils.schedule import DAY_NAMES
 from source.utils.user_profile import validate_email, validate_phone
+from source.utils.public_link import validate_public_link
 
 
 class DayScheduleItem(BaseModel):
@@ -105,6 +106,8 @@ class AdminSettingsUpdateRequest(BaseModel):
     robokassa_is_test: bool | None = None
     yookassa_shop_id: str | None = Field(default=None, max_length=255)
     yookassa_secret_key: str | None = Field(default=None, max_length=255)
+
+    validate_document_links = field_validator("privacy_policy_url", "user_agreement_url", "personal_data_consent_url")(validate_public_link)
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminSettingsUpdateRequest":

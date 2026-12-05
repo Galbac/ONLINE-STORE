@@ -5,11 +5,17 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 from pydantic import TypeAdapter
 
 from source.db.models.choises.enum import UserRole
+from source.utils.user_profile import validate_phone
 
 
 class SendRegisterOtpRequest(BaseModel):
     email: EmailStr
     phone: str | None = None
+
+    @field_validator("phone")
+    @classmethod
+    def validate_registration_phone(cls, value: str | None) -> str | None:
+        return validate_phone(value) if value is not None else None
 
 
 class SendRegisterOtpResponse(BaseModel):
@@ -38,6 +44,16 @@ class UserRegisterRequest(BaseModel):
         default=False,
         description="Добровольное согласие на получение рекламных рассылок и акций (38-ФЗ)",
     )
+
+    @field_validator("name", "phone", mode="before")
+    @classmethod
+    def strip_registration_strings(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("phone")
+    @classmethod
+    def validate_registration_phone(cls, value: str) -> str:
+        return validate_phone(value)
 
     @field_validator("agreed_to_privacy")
     @classmethod

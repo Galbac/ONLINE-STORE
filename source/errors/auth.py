@@ -355,6 +355,10 @@ class OrderPaymentMethodUnavailableError(Exception):
     pass
 
 
+class OrderLoyaltyProgramDisabledError(Exception):
+    pass
+
+
 class OrderAlreadyPaidError(Exception):
     pass
 

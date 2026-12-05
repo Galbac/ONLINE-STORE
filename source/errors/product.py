@@ -2,6 +2,10 @@ class ProductNotFoundError(Exception):
     pass
 
 
+class ProductStoreStockRequiredError(Exception):
+    pass
+
+
 class ProductSlugAlreadyExistsError(Exception):
     pass
 

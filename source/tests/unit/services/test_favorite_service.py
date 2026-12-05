@@ -157,7 +157,7 @@ async def test_get_favorites_pagination_and_cache_set() -> None:
     )
 
     assert response.items[0].id == 2
-    assert redis_service.ttls[f"favorites:1:{build_query_hash(query.model_dump())}"] == settings.favorites.cache_ttl_seconds
+    assert redis_service.ttls[f"favorites:1:v2:{build_query_hash(query.model_dump())}"] == settings.favorites.cache_ttl_seconds
 
 
 @pytest.mark.asyncio
@@ -165,7 +165,7 @@ async def test_get_favorites_from_cache() -> None:
     redis_service = FakeRedisService()
     query = FavoritesQueryParams()
     cached = FavoritesResponse.build(items=[], total=0, page=1, limit=24)
-    redis_service.values[f"favorites:1:{build_query_hash(query.model_dump())}"] = cached.model_dump_json()
+    redis_service.values[f"favorites:1:v2:{build_query_hash(query.model_dump())}"] = cached.model_dump_json()
     repository = FakeFavoriteRepository()
 
     response = await FavoriteService().get_favorites(
@@ -354,3 +354,17 @@ async def test_remove_from_favorites_without_access_token() -> None:
         await resolve_access_token(authorization=None, redis_service=FakeRedisService())
 
     assert exc_info.value.status_code == 401
+
+
+@pytest.mark.parametrize('minimum,step', [('3','1'),('0.001','0.1')])
+def test_favorite_response_preserves_actual_product_quantity_rules_and_attributes(minimum, step):
+    from source.db.models.product import Product
+    from source.repositories.favorite import FavoriteRepository
+    product = Product(id=55, name='Favorite attributes', slug='favorite-attributes', article='SKU-55',
+        price=Decimal('100'), unit='кг', product_type='weight', min_quantity=Decimal(minimum), quantity_step=Decimal(step),
+        stock_quantity=Decimal('10'), is_available=True, is_active=True, is_deleted=False, is_halal=True)
+    response = FavoriteRepository()._build_product_response(product=product, category=None)
+    assert response.min_quantity == Decimal(minimum)
+    assert response.quantity_step == Decimal(step)
+    assert response.is_halal is True
+    assert response.article == 'SKU-55'

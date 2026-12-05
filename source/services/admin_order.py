@@ -69,6 +69,8 @@ class AdminOrderService:
         "price",
     }
     _editable_statuses = {
+        "created",
+        "paid",
         "pending_payment",
         "new",
         "confirmed",
@@ -292,6 +294,7 @@ class AdminOrderService:
         stock_service=None,
         loyalty_service=None,
         loyalty_repository=None,
+        settings_repository=None,
     ) -> AdminOrderStatusResponse:
         self._check_update_status_permission(user=user, permission_service=permission_service)
 
@@ -357,6 +360,7 @@ class AdminOrderService:
                 if loyalty_service is not None and loyalty_repository is not None:
                     await loyalty_service.accrue_order_cashback(
                         session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
+                        settings_repository=settings_repository,
                     )
             await commiter.commit()
         except Exception:
@@ -367,6 +371,7 @@ class AdminOrderService:
         await order_cache_service.invalidate_detail(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
         await order_cache_service.invalidate_status(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
         await order_cache_service.invalidate_my_orders(redis_service=redis_service, user_id=order.user_id)
+        await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=order.user_id)
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=order.user_id)
 
         return AdminOrderStatusResponse(
@@ -482,7 +487,7 @@ class AdminOrderService:
             and order.payment_method == "on_delivery"
             and order.payment_status != "paid"
         )
-        if order.status not in {"new", "awaiting_confirmation"} and not can_confirm_unpaid_on_delivery:
+        if order.status not in {"created", "new", "awaiting_confirmation"} and not can_confirm_unpaid_on_delivery:
             raise OrderConfirmNotAllowedError(order.status)
 
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)

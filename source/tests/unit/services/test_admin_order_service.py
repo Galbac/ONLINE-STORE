@@ -997,6 +997,9 @@ async def test_admin_update_order_status_invalidates_cache() -> None:
     assert "orders:detail:1:101" in result.redis_service.deleted
     assert "orders:status:1:101" in result.redis_service.deleted
     assert "profile:summary:1" in result.redis_service.deleted
+    assert "profile:orders:1:*" in result.redis_service.deleted_patterns
+    assert "admin:users:1:orders:*" in result.redis_service.deleted_patterns
+    assert result.profile_cache_service.orders_invalidated is True
     assert result.profile_cache_service.summary_deleted is True
 
 

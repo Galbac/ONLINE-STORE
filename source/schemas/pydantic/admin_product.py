@@ -82,6 +82,8 @@ PORK_FORBIDDEN_KEYWORDS = (
 
 
 class AdminProductCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(min_length=2, max_length=255)
     slug: str = Field(min_length=2, max_length=255)
     description: str | None = None
@@ -141,7 +143,7 @@ class AdminProductCreateRequest(BaseModel):
 
 
 class AdminProductUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str | None = Field(default=None, min_length=2, max_length=255)
     slug: str | None = Field(default=None, min_length=2, max_length=255)
@@ -247,7 +249,7 @@ class AdminProductImageResponse(BaseModel):
 
 class ProductImageSortItemRequest(BaseModel):
     image_id: DatabaseId = Field(gt=0)
-    sort_order: int = Field(gt=0)
+    sort_order: int = Field(gt=0, le=2**31 - 1)
     is_main: bool = False
 
 

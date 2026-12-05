@@ -17,6 +17,7 @@ from source.errors.product import (
     ProductNotFoundError,
     ProductSkuAlreadyExistsError,
     ProductSlugAlreadyExistsError,
+    ProductStoreStockRequiredError,
 )
 from source.schemas.pydantic.admin_product import (
     AdminProductCreateRequest,
@@ -418,6 +419,14 @@ class AdminProductService:
         if not update_fields:
             raise ValueError("Не передано ни одного поля для обновления")
 
+        if "stock_quantity" in update_fields:
+            self._check_stock_update_permission(user=user, permission_service=permission_service)
+            row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
+            if row is None:
+                raise ProductNotFoundError
+            if await product_repository.has_store_stock(session=session, product_id=product_id):
+                raise ProductStoreStockRequiredError
+
         row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
         if row is None:
             raise ProductNotFoundError
@@ -671,10 +680,13 @@ class AdminProductService:
     ) -> ProductStockResponse:
         self._check_stock_update_permission(user=user, permission_service=permission_service)
 
-        row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
+        row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
         if row is None:
             raise ProductNotFoundError
         product, _category = row
+
+        if await product_repository.has_store_stock(session=session, product_id=product_id):
+            raise ProductStoreStockRequiredError
 
         previous_stock_quantity = product.stock_quantity
         stock_service.validate_stock_quantity(product=product, stock_quantity=data.stock_quantity)

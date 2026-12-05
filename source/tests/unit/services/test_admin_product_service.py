@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
@@ -80,7 +81,7 @@ class FakeProductRepository:
     async def admin_count(self, *, session, query: AdminProductListQueryParams):
         return len(self._filter(query=query))
 
-    async def admin_get_by_id(self, *, session, product_id: int):
+    async def admin_get_by_id(self, *, session, product_id: int, for_update: bool = False):
         product = next(
             (item for item in self.products if item.id == product_id and not item.is_deleted),
             None,
@@ -88,6 +89,9 @@ class FakeProductRepository:
         if product is None:
             return None
         return product, product.category
+
+    async def has_store_stock(self, *, session, product_id: int):
+        return False
 
     async def get_by_slug(self, *, session, slug: str):
         return next((product for product in self.products if product.slug == slug), None)
@@ -665,7 +669,7 @@ async def add_image(
     product_id: int = 1,
 ):
     return await AdminProductImageService().add_image(
-        session=None,
+        session=SimpleNamespace(add=Mock()),
         redis_service=redis_service or FakeRedisService(),
         user=user or build_user(),
         product_id=product_id,
@@ -698,7 +702,7 @@ async def delete_image(
     image_id: int = 10,
 ):
     return await AdminProductImageService().delete_image(
-        session=None,
+        session=SimpleNamespace(add=Mock()),
         redis_service=redis_service or FakeRedisService(),
         user=user or build_user(),
         product_id=product_id,
@@ -738,7 +742,7 @@ async def sort_images(
     product_id: int = 1,
 ):
     return await AdminProductImageService().sort_images(
-        session=None,
+        session=SimpleNamespace(add=Mock()),
         redis_service=redis_service or FakeRedisService(),
         user=user or build_user(),
         product_id=product_id,

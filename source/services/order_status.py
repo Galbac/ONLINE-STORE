@@ -34,6 +34,7 @@ class OrderStatusService:
     def validate_transition(self, *, current_status: str, new_status: str) -> None:
         if new_status not in ORDER_STATUSES:
             raise OrderInvalidStatusError
+        current_status = {"created": "new", "paid": "confirmed", "in_delivery": "delivering"}.get(current_status, current_status)
         if current_status == new_status:
             return
         if new_status not in ORDER_STATUS_TRANSITIONS.get(current_status, set()):
