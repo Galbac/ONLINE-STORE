@@ -15,7 +15,7 @@ class SmsService:
             raise PhoneVerificationUnavailableError
 
     async def send_code(self, *, phone: str, code: str) -> None:
-        await self.send_message(phone=phone, message=f"Код подтверждения Grocery Store: {code}")
+        await self.send_message(phone=phone, message=f"Код подтверждения в магазине «Победа» — {code}")
 
     async def send_message(self, *, phone: str, message: str) -> None:
         self.require_configured()

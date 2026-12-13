@@ -8,13 +8,8 @@ def calculate_discount_percent(*, price: Decimal, old_price: Decimal | None) -> 
     return int(discount)
 
 
-def build_stock_display(*, is_available: bool, stock_quantity: Decimal) -> str:
-    if not is_available or stock_quantity <= 0:
-        return "Нет в наличии"
-    if stock_quantity <= 3:
-        normalized_quantity = stock_quantity.normalize()
-        return f"Осталось {normalized_quantity} шт"
-    return "В наличии"
+def build_stock_display(*, is_available: bool, stock_quantity: Decimal, unit: str = "шт") -> str:
+    return build_detailed_stock_display(is_available=is_available, stock_quantity=stock_quantity, unit=unit)
 
 
 def build_detailed_stock_display(*, is_available: bool, stock_quantity: Decimal, unit: str) -> str:

@@ -13,20 +13,25 @@ from source.schemas.pydantic.order import AdminOrderListItemResponse, AdminOrder
 from source.schemas.pydantic.admin_dashboard import AdminRecentOrderResponse, AdminSalesQueryParams, AdminSalesResponse, AdminSalesSeriesItem
 from source.schemas.pydantic.profile import ProfileOrderListQueryParams, ProfileOrderShortResponse
 from source.schemas.pydantic.user import AdminUserOrdersQueryParams
+from source.utils.search import text_matches
 
 
 PROFILE_ORDER_STATUS_GROUPS = {
     "pending_payment": ("pending_payment",),
     "new": ("new", "created", "pending", "pending_payment"),
-    "processing": ("processing", "assembling", "assembled", "ready_for_pickup", "confirmed", "awaiting_confirmation", "in_delivery", "delivering"),
+    "processing": (
+        "processing", "in_progress", "paid", "assembling", "assembled", "ready_for_pickup",
+        "confirmed", "awaiting_confirmation", "in_delivery", "delivering",
+    ),
     "completed": ("delivered", "completed", "done"),
     "cancelled": ("cancelled", "canceled"),
 }
 
-ACTIVE_ORDER_STATUSES = ("new", "paid", "assembling", "delivering", "in_progress")
+ACTIVE_ORDER_STATUSES = (
+    *PROFILE_ORDER_STATUS_GROUPS["new"],
+    *PROFILE_ORDER_STATUS_GROUPS["processing"],
+)
 CAPTURED_ORDER_PAYMENT_STATUSES = ("paid", "refunded", "partial_refunded")
-DELIVERY_ZONE_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "delivering", "pending_payment")
-PICKUP_POINT_ACTIVE_ORDER_STATUSES = ("new", "confirmed", "assembling", "ready_for_pickup")
 PENDING_1C_SYNC_STATUSES = ("pending", "pending_update", "pending_status_update", "pending_cancel")
 EXCLUDED_1C_ORDER_STATUSES = ("draft", "pending_payment")
 
@@ -89,7 +94,7 @@ class OrderRepository:
             select(Order.id)
             .where(
                 Order.delivery_zone_id == delivery_zone_id,
-                Order.status.in_(DELIVERY_ZONE_ACTIVE_ORDER_STATUSES),
+                Order.status.in_(ACTIVE_ORDER_STATUSES),
             )
             .limit(1),
         )
@@ -105,7 +110,7 @@ class OrderRepository:
             select(Order.id)
             .where(
                 Order.pickup_point_id == pickup_point_id,
-                Order.status.in_(PICKUP_POINT_ACTIVE_ORDER_STATUSES),
+                Order.status.in_(ACTIVE_ORDER_STATUSES),
             )
             .limit(1),
         )
@@ -344,15 +349,19 @@ class OrderRepository:
             return {}
         refunds = select(Payment.order_id, func.sum(Refund.amount).label("amount")).select_from(Refund).join(
             Payment, Payment.id == Refund.payment_id,
-        ).where(Refund.status == "succeeded").group_by(Payment.order_id).subquery()
+        ).join(Order, Order.id == Payment.order_id).where(
+            Refund.status == "succeeded", Order.user_id.in_(user_ids),
+        ).group_by(Payment.order_id).subquery()
+        captured = Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES)
         result = await session.execute(
             select(
                 Order.user_id,
-                func.count(Order.id).filter(Order.status != "cancelled"),
+                func.count(Order.id),
+                func.count(Order.id).filter(Order.status.not_in(PROFILE_ORDER_STATUS_GROUPS["cancelled"])),
+                func.count(Order.id).filter(captured),
+                func.coalesce(func.sum(Order.final_price).filter(captured), 0),
                 func.coalesce(
-                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(
-                        Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
-                    ),
+                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(captured),
                     0,
                 ),
             )
@@ -362,10 +371,15 @@ class OrderRepository:
         )
         return {
             int(user_id): SimpleNamespace(
+                all_orders_count=int(all_count),
                 orders_count=int(orders_count),
+                paid_orders_count=int(paid_count),
+                average_order_value=(
+                    (gross / paid_count).quantize(Decimal("0.01")) if paid_count else Decimal("0.00")
+                ),
                 total_spent=Decimal(str(total_spent)),
             )
-            for user_id, orders_count, total_spent in result.all()
+            for user_id, all_count, orders_count, paid_count, gross, total_spent in result.all()
         }
 
     async def get_user_stats(
@@ -374,24 +388,13 @@ class OrderRepository:
         session: AsyncSession,
         user_id: int,
     ) -> SimpleNamespace:
-        refunds = select(Payment.order_id, func.sum(Refund.amount).label("amount")).select_from(Refund).join(
-            Payment, Payment.id == Refund.payment_id,
-        ).where(Refund.status == "succeeded").group_by(Payment.order_id).subquery()
-        result = await session.execute(
-            select(
-                func.count(Order.id).filter(Order.status != "cancelled"),
-                func.coalesce(
-                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(
-                        Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
-                    ),
-                    0,
-                ),
-            ).outerjoin(refunds, refunds.c.order_id == Order.id).where(Order.user_id == user_id),
-        )
-        orders_count, total_spent = result.one()
-        return SimpleNamespace(
-            orders_count=int(orders_count),
-            total_spent=Decimal(str(total_spent)),
+        stats = await self.get_user_stats_grouped(session=session, user_ids=[user_id])
+        return stats.get(user_id) or SimpleNamespace(
+            all_orders_count=0,
+            orders_count=0,
+            paid_orders_count=0,
+            average_order_value=Decimal("0.00"),
+            total_spent=Decimal("0.00"),
         )
 
     async def get_by_user_id(
@@ -506,13 +509,12 @@ class OrderRepository:
 
     def _apply_admin_filters(self, statement, *, query: AdminOrderListQueryParams):
         if query.q is not None:
-            search = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    Order.order_number.ilike(search),
-                    Order.customer_phone.ilike(search),
-                    Order.customer_email.ilike(search),
-                    Order.customer_name.ilike(search),
+                    text_matches(Order.order_number, query.q),
+                    text_matches(Order.customer_phone, query.q),
+                    text_matches(Order.customer_email, query.q),
+                    text_matches(Order.customer_name, query.q),
                 ),
             )
         if query.status is not None:

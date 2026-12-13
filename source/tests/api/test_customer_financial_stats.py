@@ -53,6 +53,12 @@ async def test_customer_totals_with_real_postgres_exclude_unpaid_and_subtract_su
             grouped = await repository.get_user_stats_grouped(session=session, user_ids=[user.id])
             assert single.total_spent == grouped[user.id].total_spent == Decimal("2000")
             assert single.orders_count == grouped[user.id].orders_count == 4
+            assert single.all_orders_count == grouped[user.id].all_orders_count == 5
+            assert single.paid_orders_count == grouped[user.id].paid_orders_count == 4
+            assert single.average_order_value == grouped[user.id].average_order_value == Decimal("700.00")
+            empty = await repository.get_user_stats(session=session, user_id=-1)
+            assert empty.all_orders_count == empty.orders_count == empty.paid_orders_count == 0
+            assert empty.average_order_value == empty.total_spent == Decimal("0.00")
             await session.rollback()
     finally:
         await engine.dispose()

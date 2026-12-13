@@ -59,6 +59,8 @@ def fake_review_response():
 
 @pytest.mark.asyncio
 async def test_get_product_reviews_success(fake_review_response):
+    product_repo = AsyncMock()
+    product_repo.get_active_by_id.return_value = SimpleNamespace(id=5)
     service = AsyncMock()
     service.get_product_reviews.return_value = ReviewListResponse(
         items=[fake_review_response],
@@ -69,6 +71,7 @@ async def test_get_product_reviews_success(fake_review_response):
     response = await unwrap(get_product_reviews)(
         product_id=5,
         session=AsyncMock(),
+        product_repository=product_repo,
         review_repository=AsyncMock(),
         review_service=service,
     )
@@ -84,7 +87,7 @@ async def test_get_product_reviews_success(fake_review_response):
 @pytest.mark.asyncio
 async def test_create_product_review_success(active_user, fake_review_response):
     product_repo = AsyncMock()
-    product_repo.get_by_id.return_value = SimpleNamespace(id=5, name="Яблоки")
+    product_repo.get_active_by_id.return_value = SimpleNamespace(id=5, name="Яблоки")
 
     service = AsyncMock()
     service.create_review.return_value = fake_review_response
@@ -116,7 +119,7 @@ async def test_create_product_review_success(active_user, fake_review_response):
 @pytest.mark.asyncio
 async def test_create_product_review_product_not_found(active_user):
     product_repo = AsyncMock()
-    product_repo.get_by_id.return_value = None
+    product_repo.get_active_by_id.return_value = None
 
     body = ReviewCreateRequest(rating=5, text="Тест")
     with pytest.raises(HTTPException) as exc:

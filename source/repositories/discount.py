@@ -1,15 +1,82 @@
 from datetime import datetime, time
 
-from sqlalchemy import delete, desc, exists, func, or_, select
+from sqlalchemy import case, delete, desc, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.discount import Discount, DiscountCategory, DiscountProduct
 from source.db.models.category import Category
 from source.db.models.product import Product
+from source.db.models.product_stock import ProductStock
 from source.schemas.pydantic.discount import ActiveDiscountsQueryParams, AdminDiscountListQueryParams, DiscountShortResponse
+from source.utils.search import text_matches
 
 
 class DiscountRepository:
+    @staticmethod
+    async def cache_ttl(session: AsyncSession, ttl_seconds: int) -> int:
+        if not hasattr(session, "scalar"):
+            return ttl_seconds
+        # A scheduled transition can happen without an admin edit to clear Redis.
+        now = func.now()
+        boundary = await session.scalar(select(func.min(func.least(
+            case((Discount.starts_at > now, Discount.starts_at)),
+            case((Discount.ends_at >= now, Discount.ends_at)),
+        ))).where(Discount.is_active.is_(True), Discount.is_deleted.is_(False)))
+        if boundary is None:
+            return ttl_seconds
+        remaining = (boundary - datetime.now(boundary.tzinfo)).total_seconds()
+        return min(ttl_seconds, max(0, int(remaining)))
+
+    @staticmethod
+    def active_conditions(now):
+        return (
+            Discount.is_active.is_(True),
+            Discount.is_deleted.is_(False),
+            or_(Discount.starts_at.is_(None), Discount.starts_at <= now),
+            or_(Discount.ends_at.is_(None), Discount.ends_at >= now),
+        )
+
+    @staticmethod
+    def product_price(price, old_price):
+        # Compare offers against the same regular price, including manual markdowns.
+        regular = func.greatest(price, old_price)
+        offer = case(
+            (Discount.discount_type == "percent", func.round(regular * (100 - Discount.discount_value) / 100, 2)),
+            (Discount.discount_type == "fixed_price", Discount.discount_value),
+            (Discount.discount_type.in_(("fixed", "fixed_amount")), regular - Discount.discount_value),
+        )
+        lowest = (
+            select(func.min(offer))
+            .select_from(Discount)
+            .where(
+                *DiscountRepository.active_conditions(func.now()),
+                Discount.type != "cart",
+                or_(
+                    Discount.applicable_product_id == Product.id,
+                    Discount.applicable_category_id == Product.category_id,
+                    exists().where(
+                        DiscountProduct.discount_id == Discount.id,
+                        DiscountProduct.product_id == Product.id,
+                    ).correlate(Discount, Product),
+                    exists().where(
+                        DiscountCategory.discount_id == Discount.id,
+                        DiscountCategory.category_id == Product.category_id,
+                    ).correlate(Discount, Product),
+                ),
+            )
+            .correlate(Product, ProductStock)
+            .scalar_subquery()
+        )
+        return func.greatest(0, func.least(price, lowest))
+
+    async def get_cart_discounts(self, *, session: AsyncSession) -> list[Discount]:
+        if not hasattr(session, "execute"):
+            return []
+        result = await session.execute(select(Discount).where(
+            *self.active_conditions(func.now()), Discount.type == "cart",
+        ))
+        return list(result.scalars().all())
+
     async def create(
         self,
         *,
@@ -196,7 +263,7 @@ class DiscountRepository:
     def _admin_statement(self, *, query: AdminDiscountListQueryParams):
         statement = select(Discount).where(Discount.is_deleted.is_(False))
         if query.q is not None:
-            statement = statement.where(Discount.name.ilike(f"%{query.q}%"))
+            statement = statement.where(text_matches(Discount.name, query.q))
         if query.type is not None:
             statement = statement.where(Discount.type == query.type)
         if query.discount_type is not None:
@@ -226,12 +293,7 @@ class DiscountRepository:
         return list(result.scalars().all())
 
     def _active_statement(self, *, query: ActiveDiscountsQueryParams, now: datetime):
-        statement = select(Discount).where(
-            Discount.is_active.is_(True),
-            Discount.is_deleted.is_(False),
-            or_(Discount.starts_at.is_(None), Discount.starts_at <= now),
-            or_(Discount.ends_at.is_(None), Discount.ends_at >= now),
-        )
+        statement = select(Discount).where(*self.active_conditions(now))
         if query.type is not None:
             statement = statement.where(Discount.type == query.type)
         if query.only_with_products:
@@ -281,9 +343,11 @@ class DiscountProductRepository:
     async def get_products(self, *, session: AsyncSession, discount_id: int) -> list[Product]:
         result = await session.execute(
             select(Product)
-            .join(DiscountProduct, DiscountProduct.product_id == Product.id)
             .where(
-                DiscountProduct.discount_id == discount_id,
+                or_(
+                    Product.id == select(Discount.applicable_product_id).where(Discount.id == discount_id).scalar_subquery(),
+                    Product.id.in_(select(DiscountProduct.product_id).where(DiscountProduct.discount_id == discount_id)),
+                ),
                 Product.is_deleted.is_(False),
             )
             .order_by(Product.name.asc(), Product.id.asc()),
@@ -311,9 +375,11 @@ class DiscountCategoryRepository:
     async def get_categories(self, *, session: AsyncSession, discount_id: int) -> list[Category]:
         result = await session.execute(
             select(Category)
-            .join(DiscountCategory, DiscountCategory.category_id == Category.id)
             .where(
-                DiscountCategory.discount_id == discount_id,
+                or_(
+                    Category.id == select(Discount.applicable_category_id).where(Discount.id == discount_id).scalar_subquery(),
+                    Category.id.in_(select(DiscountCategory.category_id).where(DiscountCategory.discount_id == discount_id)),
+                ),
                 Category.is_deleted.is_(False),
             )
             .order_by(Category.name.asc(), Category.id.asc()),

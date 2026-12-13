@@ -39,6 +39,7 @@ class CartResponse(BaseModel):
     id: int
     items: list[CartItemResponse]
     promo_code: CartPromoCodeResponse | None = None
+    promo_code_invalid: bool = False
     items_count: int
     total_quantity: Decimal
     subtotal: Decimal

@@ -34,7 +34,7 @@ async def get_product_review_eligibility(
     product_repository: FromDishka[ProductRepository] = None,
     order_item_repository: FromDishka[OrderItemRepository] = None,
 ) -> ReviewEligibilityResponse:
-    product = await product_repository.get_by_id(session=session, product_id=product_id)
+    product = await product_repository.get_active_by_id(session=session, product_id=product_id)
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
@@ -51,9 +51,14 @@ async def get_product_review_eligibility(
 async def get_product_reviews(
     product_id: DatabaseId,
     session: FromDishka[AsyncSession] = None,
+    product_repository: FromDishka[ProductRepository] = None,
     review_repository: FromDishka[ProductReviewRepository] = None,
     review_service: FromDishka[ReviewService] = None,
 ) -> ReviewListResponse:
+    product = await product_repository.get_active_by_id(session=session, product_id=product_id)
+    if product is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
+
     return await review_service.get_product_reviews(
         session=session,
         review_repository=review_repository,
@@ -74,7 +79,7 @@ async def create_product_review(
     review_service: FromDishka[ReviewService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> ReviewResponse:
-    product = await product_repository.get_by_id(session=session, product_id=product_id)
+    product = await product_repository.get_active_by_id(session=session, product_id=product_id)
     if product is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 

@@ -100,7 +100,7 @@ class EmailService:
         host = settings.smtp.host or settings.email_notifications.host
 
         message = EmailMessage()
-        message["Subject"] = f"{code} — ваш код подтверждения в Grocery Store"
+        message["Subject"] = f"{code} — ваш код подтверждения в магазине «Победа»"
         message["From"] = from_email
         message["To"] = email
         ttl_seconds = settings.register_otp.otp_ttl_seconds
@@ -108,9 +108,9 @@ class EmailService:
 
         plain_text = (
             f"Здравствуйте!\n\n"
-            f"Ваш проверочный код для регистрации в Grocery Store: {code}\n\n"
+            f"Ваш проверочный код для регистрации в магазине «Победа» — {code}\n\n"
             f"Код действителен в течение {lifetime} Никому не сообщайте его.\n\n"
-            f"С уважением,\nКоманда Grocery Store"
+            f"С уважением,\nКоманда магазина «Победа»"
         )
         message.set_content(plain_text)
 
@@ -131,7 +131,7 @@ class EmailService:
               <div style="display: inline-block; background-color: rgba(255, 255, 255, 0.2); border-radius: 14px; padding: 10px 14px; margin-bottom: 10px; font-size: 28px; line-height: 1;">
                 🛒
               </div>
-              <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: -0.3px;">Grocery Store</h1>
+              <h1 style="margin: 0; color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: -0.3px;">Победа</h1>
               <p style="margin: 4px 0 0; color: #d1fae5; font-size: 13px; font-weight: 500;">Свежие продукты к вашему столу</p>
             </td>
           </tr>
@@ -172,10 +172,10 @@ class EmailService:
           <tr>
             <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 30px; text-align: center;">
               <p style="margin: 0 0 3px; font-size: 12px; font-weight: 600; color: #64748b;">
-                Команда Grocery Store
+                Команда магазина «Победа»
               </p>
               <p style="margin: 0; font-size: 11px; color: #94a3b8;">
-                © 2026 Grocery Store. Все права защищены.
+                © 2026 «Победа». Все права защищены.
               </p>
             </td>
           </tr>

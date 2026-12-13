@@ -21,6 +21,9 @@ class ProfileUserResponse(BaseModel):
 class ProfileStatsResponse(BaseModel):
     orders_count: int
     addresses_count: int
+    paid_orders_count: int
+    total_spent: Decimal
+    average_order_value: Decimal
 
 
 class ProfileAddressShortResponse(BaseModel):
@@ -218,6 +221,8 @@ class RepeatOrderWarningResponse(BaseModel):
     product_id: int
     product_name: str
     reason: str
+    requested_quantity: Decimal | None = None
+    added_quantity: Decimal | None = None
 
 
 class RepeatOrderResponse(BaseModel):

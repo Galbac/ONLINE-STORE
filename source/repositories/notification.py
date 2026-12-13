@@ -4,7 +4,6 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
-from source.config.settings import settings
 from source.db.models.notification import Notification, NotificationLog, NotificationSettings
 from source.schemas.pydantic.notifications import NotificationQueryParams, NotificationResponse
 
@@ -64,12 +63,15 @@ class NotificationRepository:
             await session.refresh(notification)
         return notification
 
-    async def mark_all_as_read(self, *, session: AsyncSession, user_id: int) -> int:
-        result = await session.execute(
-            update(Notification)
-            .where(Notification.user_id == user_id, Notification.is_read.is_(False))
-            .values(is_read=True, read_at=datetime.now(settings.tz))
+    async def mark_all_as_read(
+        self, *, session: AsyncSession, user_id: int, notification_ids: list[int] | None = None,
+    ) -> int:
+        statement = update(Notification).where(
+            Notification.user_id == user_id, Notification.is_read.is_(False),
         )
+        if notification_ids is not None:
+            statement = statement.where(Notification.id.in_(notification_ids))
+        result = await session.execute(statement.values(is_read=True, read_at=datetime.now(settings.tz)))
         return int(result.rowcount or 0)
 
     def _apply_filters(self, statement, *, query: NotificationQueryParams | None):

@@ -336,13 +336,13 @@ class AdminDiscountService:
             current_type=discount.type,
             product_ids=product_ids,
             category_ids=category_ids,
-            next_product_ids=next_product_ids,
-            next_category_ids=next_category_ids,
         )
         if next_type == "product" and not next_product_ids:
-            raise ValueError("Скидка на товары должна содержать список product_ids")
+            raise ValueError("Выберите хотя бы один товар")
         if next_type == "category" and not next_category_ids:
-            raise ValueError("Скидка на категории должна содержать список category_ids")
+            raise ValueError("Выберите хотя бы одну категорию")
+        if next_type == "catalog" and not (next_product_ids or next_category_ids):
+            raise ValueError("Выберите товар или категорию")
         if next_type == "cart":
             next_product_ids = []
             next_category_ids = []
@@ -373,8 +373,8 @@ class AdminDiscountService:
         repository_data = {
             **update_fields,
             "type": next_type,
-            "applicable_product_id": next_product_ids[0] if next_type == "product" and next_product_ids else None,
-            "applicable_category_id": next_category_ids[0] if next_type == "category" and next_category_ids else None,
+            "applicable_product_id": next_product_ids[0] if next_type in ("product", "catalog") and next_product_ids else None,
+            "applicable_category_id": next_category_ids[0] if next_type in ("category", "catalog") and next_category_ids else None,
         }
         before = {
             field: getattr(discount, field)
@@ -385,17 +385,17 @@ class AdminDiscountService:
             discount=discount,
             data=repository_data,
         )
-        if product_ids is not None or next_type != "product":
+        if product_ids is not None or next_type not in ("product", "catalog"):
             await discount_product_repository.replace_products(
                 session=session,
                 discount_id=updated_discount.id,
-                product_ids=next_product_ids if next_type == "product" else [],
+                product_ids=next_product_ids if next_type in ("product", "catalog") else [],
             )
-        if category_ids is not None or next_type != "category":
+        if category_ids is not None or next_type not in ("category", "catalog"):
             await discount_category_repository.replace_categories(
                 session=session,
                 discount_id=updated_discount.id,
-                category_ids=next_category_ids if next_type == "category" else [],
+                category_ids=next_category_ids if next_type in ("category", "catalog") else [],
             )
 
         products = await discount_product_repository.get_products(session=session, discount_id=updated_discount.id)
@@ -639,19 +639,15 @@ class AdminDiscountService:
         current_type: str,
         product_ids: list[int] | None,
         category_ids: list[int] | None,
-        next_product_ids: list[int],
-        next_category_ids: list[int],
     ) -> str:
-        if product_ids is not None and product_ids:
+        if current_type == "catalog":
+            return current_type
+        if product_ids and category_ids:
+            raise ValueError("Выберите либо товары, либо категории")
+        if product_ids:
             return "product"
-        if category_ids is not None and category_ids:
+        if category_ids:
             return "category"
-        if product_ids == [] and category_ids == []:
-            return "cart"
-        if current_type == "product" and product_ids == []:
-            return "cart" if not next_category_ids else "category"
-        if current_type == "category" and category_ids == []:
-            return "cart" if not next_product_ids else "product"
         return current_type
 
     async def _invalidate_discount_cache(self, *, redis_service: RedisService, admin_discount_cache_service) -> None:
@@ -661,6 +657,12 @@ class AdminDiscountService:
         await redis_service.delete_by_pattern("products:detail:*")
         await redis_service.delete_by_pattern("products:slug:*")
         await redis_service.delete_by_pattern("products:discounted:*")
+        await redis_service.delete_by_pattern("products:facets:*")
+        await redis_service.delete_by_pattern("products:search:*")
+        await redis_service.delete_by_pattern("products:popular:*")
+        await redis_service.delete_by_pattern("products:new:*")
+        await redis_service.delete_by_pattern("products:similar:*")
+        await redis_service.delete_by_pattern("favorites:*")
         await redis_service.delete_by_pattern("cart:*")
 
     def _build_discount_detail_response(

@@ -1,7 +1,9 @@
+from decimal import Decimal
 from html import escape
 
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OrderNotFoundError, OrderPrintFormatError
+from source.repositories.loyalty import LoyaltyRepository
 from source.schemas.pydantic.order import AdminOrderPrintItemResponse, AdminOrderPrintResponse
 from source.services.admin_auth import STAFF_ROLES
 
@@ -65,11 +67,18 @@ class AdminOrderPrintService:
                     name=item.product_name,
                     quantity=item.quantity,
                     unit=item.unit,
+                    price=item.price,
+                    final_price=item.final_price,
                     comment=None,
                 )
                 for item in order_items
             ],
             comment=order.comment,
+            subtotal=order.subtotal,
+            discount_amount=order.discount_amount,
+            promo_discount_amount=order.promo_discount_amount,
+            points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=order),
+            delivery_price=order.delivery_price,
             final_price=order.final_price,
         )
 
@@ -84,12 +93,29 @@ class AdminOrderPrintService:
         slot_label = data.delivery_time_slot_label or (f"Интервал №{data.delivery_time_slot_id}" if data.delivery_time_slot_id is not None else "Не выбрано")
         created_at = data.created_at.astimezone(settings.tz) if data.created_at.tzinfo else data.created_at.replace(tzinfo=settings.tz)
         delivery_type = {"delivery": "Доставка курьером", "pickup": "Самовывоз"}.get(data.delivery_type, data.delivery_type)
-        final_price = f"{data.final_price:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+        def money(amount: Decimal | int) -> str:
+            return f"{amount:,.2f}".replace(",", " ").replace(".", ",") + " ₽"
+
+        def item_price(item: AdminOrderPrintItemResponse) -> str:
+            if item.price is None or item.final_price is None:
+                return ""
+            return f'<div class="price">Цена {money(item.price)} · Сумма {money(item.final_price)}</div>'
+
+        breakdown = "".join(
+            f"<div class=\"meta\">{label} {money(amount)}</div>"
+            for label, amount in (
+                ("Товары", data.subtotal),
+                ("Скидка", -data.discount_amount),
+                ("Промокод", -data.promo_discount_amount),
+                ("Оплата бонусами", -data.points_spent),
+                ("Доставка", data.delivery_price),
+            ) if amount
+        )
         has_item_comments = any(item.comment for item in data.items)
         comment_header = "<th>Комментарий</th>" if has_item_comments else ""
         items_html = "\n".join(
             "<tr>"
-            f"<td>{escape(item.name)}</td>"
+            f"<td>{escape(item.name)}{item_price(item)}</td>"
             f"<td>{escape(format(item.quantity.normalize(), 'f').replace('.', ','))}</td>"
             f"<td>{escape(item.unit)}</td>"
             + (f"<td>{escape(item.comment or '')}</td>" if has_item_comments else "")
@@ -102,13 +128,18 @@ class AdminOrderPrintService:
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>Заказ {escape(data.order_number)}</title>"
             "<style>"
+            "html{color-scheme:light;background:#fff;}"
             "body{font-family:Arial,sans-serif;color:#111;margin:24px;}"
             "h1{font-size:22px;margin:0 0 16px;}"
             "table{width:100%;border-collapse:collapse;margin-top:16px;}"
             "th,td{border:1px solid #ccc;padding:8px;text-align:left;overflow-wrap:anywhere;}"
             "th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){white-space:nowrap;overflow-wrap:normal;width:1%;}"
             ".meta{margin:4px 0;overflow-wrap:anywhere;}"
-            "</style></head><body>"
+            ".price{font-size:13px;margin-top:4px;color:#444;}"
+            "tr,.totals{break-inside:avoid;}"
+            ".totals{margin-top:16px;text-align:right;}"
+            "@media screen and (max-width:480px){body{margin:10px;}th,td{padding:5px;}}"
+            "</style></head><body><main>"
             f"<h1>Заказ {escape(data.order_number)}</h1>"
             f"<div class=\"meta\">Дата оформления (МСК): {escape(created_at.strftime('%d.%m.%Y %H:%M'))}</div>"
             f"<div class=\"meta\">Дата получения: {escape(delivery_date)}</div>"
@@ -121,8 +152,8 @@ class AdminOrderPrintService:
             "<table><thead><tr><th>Товар</th><th>Кол-во</th><th>Ед.</th>"
             f"{comment_header}</tr></thead>"
             f"<tbody>{items_html}</tbody></table>"
-            f"<div class=\"meta\">Итого: {escape(final_price)}</div>"
-            "</body></html>"
+            f'<div class="totals">{breakdown}<strong>Итого: {money(data.final_price)}</strong></div>'
+            "</main></body></html>"
         )
 
     def _format_address(self, *, address, pickup_point, delivery_type: str) -> str | None:

@@ -49,6 +49,7 @@ from source.errors.auth import (
     OrderMaintenanceError,
     OrderPaymentMethodUnavailableError,
     OrderLoyaltyProgramDisabledError,
+    OrderLoyaltyBalanceChangedError,
 )
 from source.errors.delivery import (
     DeliveryMinOrderAmountError,
@@ -519,9 +520,10 @@ async def create_order(
                 subtotal=existing_order.subtotal,
                 discount_amount=existing_order.discount_amount,
                 promo_discount_amount=existing_order.promo_discount_amount,
+                points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=existing_order),
                 delivery_price=existing_order.delivery_price,
                 final_price=existing_order.final_price,
-                payment_url=payment.payment_url if payment else None,
+                payment_url=payment.payment_url if payment and payment.status == "pending" else None,
                 created_at=existing_order.created_date,
             )
 
@@ -601,6 +603,12 @@ async def create_order(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Оформление заказов временно недоступно: технические работы",
         ) from error
+    except OrderLoyaltyBalanceChangedError as error:
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={
+            "code": "LOYALTY_BALANCE_CHANGED",
+            "detail": "Количество доступных бонусов изменилось. Проверьте новую сумму и подтвердите заказ ещё раз",
+            "available_points": error.available_points,
+        })
     except OrderLoyaltyProgramDisabledError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

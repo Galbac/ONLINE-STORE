@@ -570,6 +570,19 @@ async def test_create_payment_success():
 
 
 @pytest.mark.asyncio
+async def test_create_payment_reuses_reservation_without_redirect():
+    payment = build_payment(status="waiting_for_capture")
+    payment.payment_url = None
+
+    result = await execute_create_payment(active_payment=payment)
+
+    assert result.response.id == payment.id
+    assert result.response.status == "waiting_for_capture"
+    assert result.response.payment_url is None
+    assert result.provider_service.calls == []
+
+
+@pytest.mark.asyncio
 async def test_create_payment_returns_existing_active_payment():
     result = await execute_create_payment(active_payment=build_payment())
 
@@ -658,6 +671,23 @@ async def test_get_payment_detail_updates_status_from_provider(monkeypatch):
     assert result.order_cache_service.invalidated == [(1, 101)]
     assert result.order_repository.updated_status == "new"
     assert result.commiter.committed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["cancelled", "failed"])
+async def test_payment_history_keeps_new_reservation_unchanged(monkeypatch, status):
+    monkeypatch.setattr("source.services.payment.settings.payments.status_sync_enabled", True)
+
+    result = await execute_get_payment_detail(
+        order=build_order(payment_status="waiting_for_capture"),
+        payment=build_payment(status=status),
+        provider_status="pending",
+    )
+
+    assert result.response.status == status
+    assert result.response.payment_url is None
+    assert result.order_repository.updated_payment_status is None
+    assert result.payment_repository.updated_status is None
 
 
 @pytest.mark.asyncio

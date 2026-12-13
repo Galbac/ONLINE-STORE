@@ -5,6 +5,18 @@ from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 
 
 class LoyaltyRepository:
+    @staticmethod
+    async def get_order_points_spent(*, session: AsyncSession, order) -> int:
+        if order.subtotal - order.discount_amount - order.promo_discount_amount + order.delivery_price <= order.final_price:
+            return 0
+        # Keep the original payment breakdown even if cancellation later refunded the points.
+        total = await session.scalar(select(func.sum(LoyaltyTransaction.amount)).where(
+            LoyaltyTransaction.user_id == order.user_id,
+            LoyaltyTransaction.order_id == order.id,
+            LoyaltyTransaction.transaction_type == "write_off",
+        ))
+        return max(-int(total or 0), 0)
+
     async def get_order_points_to_restore(self, *, session: AsyncSession, user_id: int, order_id: int) -> int:
         total = await session.scalar(select(func.coalesce(func.sum(LoyaltyTransaction.amount), 0)).where(
             LoyaltyTransaction.user_id == user_id,

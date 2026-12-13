@@ -165,9 +165,9 @@ async def test_push_transfer_requires_device_keys():
 
 @pytest.mark.asyncio
 async def test_push_status_checks_account_owner(monkeypatch):
-    monkeypatch.setattr(
-        "source.api.api_v1.views.push_notifications.settings.web_push.enabled", True
-    )
+    monkeypatch.setattr("source.services.web_push.settings.web_push.enabled", True)
+    monkeypatch.setattr("source.services.web_push.settings.web_push.vapid_public_key", "test-public")
+    monkeypatch.setattr("source.services.web_push.settings.web_push.vapid_private_key", "test-private")
     repo = AsyncMock()
     repo.get_by_endpoint.return_value = SimpleNamespace(user_id=2, is_active=True)
     original = getattr(get_push_status, "__dishka_orig_func__", get_push_status)
@@ -177,7 +177,15 @@ async def test_push_status_checks_account_owner(monkeypatch):
         session=AsyncMock(),
         push_subscription_repository=repo,
     )
-    assert response["is_subscribed"] is False
+    assert response == {"enabled": True, "is_subscribed": False}
+    monkeypatch.setattr("source.services.web_push.settings.web_push.vapid_private_key", "")
+    unconfigured = await original(
+        endpoint="https://fcm.googleapis.com/wp/audit-sub",
+        current_user=SimpleNamespace(id=1),
+        session=AsyncMock(),
+        push_subscription_repository=repo,
+    )
+    assert unconfigured == {"enabled": False, "is_subscribed": False}
 
 
 @pytest.mark.asyncio

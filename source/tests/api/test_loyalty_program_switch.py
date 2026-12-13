@@ -1,5 +1,6 @@
 import asyncio
 import os
+from decimal import Decimal
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from source.db.models.order import Order
 from source.db.models.order_status_history import OrderStatusHistory
 from source.db.models.store_settings import StoreSettings
 from source.tests.api.test_profile_address_concurrency import address_database
-from source.tests.api.test_staff_operation_boundaries import send
+from source.tests.api.test_staff_operation_boundaries import send, staff_api
 from source.db.models.pickup_point import PickupPoint
 from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
@@ -20,6 +21,72 @@ from source.db.models.user import User
 from source.db.models.cart import Cart
 from source.services.auth import AuthService
 from source.tests.api.test_telegram_notification_channels import call
+
+
+@pytest.mark.asyncio
+async def test_checkout_reconfirms_changed_points_and_keeps_order_breakdown(address_database, staff_api):
+    factory, owner_id = address_database
+    api, admin = staff_api
+    password = "AuditLoyalty" + uuid4().hex + "aA1"
+    async with factory() as session:
+        owner = await session.get(User, owner_id)
+        owner.password_hash = AuthService().hash_password(password)
+        owner.is_phone_verified = True
+        point_id = await session.scalar(select(PickupPoint.id).where(
+            PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
+        ).order_by(PickupPoint.id).limit(1))
+        product = Product(name="Audit loyalty grams", slug="audit-loyalty-" + uuid4().hex, price=12500,
+                          unit="кг", product_type="weight", stock_quantity=10, min_quantity="0.025", quantity_step="0.025")
+        session.add_all([
+            product, LoyaltyAccount(user_id=owner_id, balance=23),
+            LoyaltyTransaction(user_id=owner_id, amount=23, transaction_type="accrual", description="Opening balance"),
+        ])
+        await session.flush()
+        session.add(ProductStock(product_id=product.id, pickup_point_id=point_id, stock_quantity=10, price=12500))
+        await session.commit()
+    try:
+        status, auth = await call(api, "/api/auth/login", "POST", {"login": owner.phone, "password": password})
+        assert status == 200
+        token = auth["access_token"]
+        status, cart = await call(api, f"/api/cart/items?store_id={point_id}", "POST",
+                                  {"product_id": product.id, "quantity": "0.125"}, token)
+        assert status == 201, cart
+        path = f"/api/orders?store_id={point_id}"
+        payload = {
+            "delivery_type": "pickup", "pickup_point_id": point_id, "payment_method": "on_delivery",
+            "customer_name": owner.name, "customer_phone": owner.phone, "expected_cart_total": "1562.50",
+        }
+        status, changed = await call(api, path, "POST", {**payload, "use_points": 87}, token)
+        assert status == 409 and changed["code"] == "LOYALTY_BALANCE_CHANGED" and changed["available_points"] == 23
+        async with factory() as session:
+            assert await session.scalar(select(Order.id).where(Order.user_id == owner_id)) is None
+            assert await session.scalar(select(LoyaltyAccount.balance).where(LoyaltyAccount.user_id == owner_id)) == 23
+            assert await session.scalar(select(ProductStock.stock_quantity).where(ProductStock.product_id == product.id)) == 10
+        status, created = await call(api, path, "POST", {**payload, "use_points": 23}, token)
+        assert status == 201 and created["points_spent"] == 23
+        order_id = created["id"]
+        for url, key in [
+            (f"/api/orders/{order_id}", token), (f"/api/admin/orders/{order_id}", admin),
+            (f"/api/admin/orders/{order_id}/print?format=json", admin),
+        ]:
+            status, data = await call(api, url, token=key)
+            assert status == 200 and data["points_spent"] == 23
+            assert Decimal(data["items"][0]["quantity"]) == Decimal("0.125")
+            assert Decimal(data["subtotal"]) == Decimal("1562.50")
+            assert Decimal(data["final_price"]) == Decimal("1539.50")
+        assert (await call(api, f"/api/orders/{order_id}/cancel", "POST", {"reason": "Audit"}, token))[0] == 200
+        async with factory() as session:
+            amounts = await session.scalars(select(LoyaltyTransaction.amount).where(LoyaltyTransaction.order_id == order_id))
+            assert sorted(amounts.all()) == [-23, 23]
+            assert await session.scalar(select(LoyaltyAccount.balance).where(LoyaltyAccount.user_id == owner_id)) == 23
+            assert await session.scalar(select(ProductStock.stock_quantity).where(ProductStock.product_id == product.id)) == 10
+    finally:
+        async with factory() as session:
+            await session.execute(delete(Order).where(Order.user_id == owner_id))
+            await session.execute(delete(Cart).where(Cart.user_id == owner_id))
+            await session.execute(delete(ProductStock).where(ProductStock.product_id == product.id))
+            await session.execute(delete(Product).where(Product.id == product.id))
+            await session.commit()
 
 
 @pytest.mark.asyncio

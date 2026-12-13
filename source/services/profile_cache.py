@@ -1,3 +1,5 @@
+from pydantic import ValidationError
+
 from source.schemas.pydantic.profile import AddressListResponse, ProfileOrderListResponse, ProfileSummaryResponse
 from source.services.redis import RedisService
 
@@ -22,9 +24,11 @@ class ProfileCacheService:
         cached_summary = await redis_service.get(self._summary_key(user_id))
         if cached_summary is None:
             return None
-        if isinstance(cached_summary, bytes):
-            cached_summary = cached_summary.decode("utf-8")
-        return ProfileSummaryResponse.model_validate_json(cached_summary)
+        try:
+            return ProfileSummaryResponse.model_validate_json(cached_summary)
+        except ValidationError:
+            # Rebuild summaries cached before the statistics schema changed.
+            return None
 
     async def set_summary(
         self,

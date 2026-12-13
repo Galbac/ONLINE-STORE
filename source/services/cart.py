@@ -1,9 +1,10 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.services.store_catalog import StoreCatalogService
 from source.db.models.cart import Cart
+from source.db.models.discount import Discount
 from source.db.models.product import Product
 from source.config.settings import settings
 from source.errors.auth import (
@@ -22,6 +23,7 @@ from source.errors.auth import (
 )
 from source.repositories.cart import CartRepository
 from source.repositories.cart_item import CartItemRepository
+from source.repositories.discount import DiscountRepository
 from source.repositories.product import ProductRepository
 from source.repositories.promo_code import PromoCodeRepository, PromoCodeUsageRepository
 from source.schemas.pydantic.cart import (
@@ -38,12 +40,28 @@ from source.services.promo_code import PromoCodeService
 
 
 class CartCalculatorService:
+    @staticmethod
+    def _cart_discount(amount: Decimal, offers: list[Discount]) -> Decimal:
+        best = Decimal("0")
+        for offer in offers:
+            if offer.discount_type == "percent":
+                saving = (amount * offer.discount_value / 100).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            elif offer.discount_type == "fixed_price":
+                saving = amount - offer.discount_value
+            elif offer.discount_type in ("fixed", "fixed_amount"):
+                saving = offer.discount_value
+            else:
+                continue
+            best = max(best, saving)
+        return min(best, amount)
+
     def calculate(
         self,
         *,
         cart_id: int,
         cart_items: list,
         products_by_id: dict[int, Product],
+        cart_discounts: list[Discount] | None = None,
         promo_code=None,
         promo_discount_amount: Decimal = Decimal("0"),
     ) -> DetailedCartResponse:
@@ -91,8 +109,8 @@ class CartCalculatorService:
 
                 old_price = product.old_price if product.old_price is not None and product.old_price > product.price else None
                 base_price = old_price or product.price
-                item_total = base_price * cart_item.quantity
-                item_final = product.price * cart_item.quantity
+                item_total = (base_price * cart_item.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                item_final = (product.price * cart_item.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 item_discount = item_total - item_final
                 item = DetailedCartItemResponse(
                     id=cart_item.id,
@@ -123,6 +141,23 @@ class CartCalculatorService:
                 discount_amount += item.discount_amount
                 total_quantity += item.quantity
 
+        amount = subtotal - discount_amount
+        saving = self._cart_discount(amount, cart_discounts or [])
+        if saving > 0:
+            # Round the running share so the last line settles the exact balance.
+            running = allocated = Decimal("0")
+            for item in items:
+                if not item.is_available or not item.final_price:
+                    continue
+                running += item.final_price
+                target = (saving * running / amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                share = target - allocated
+                item.discount_amount += share
+                item.final_price -= share
+                allocated = target
+            discount_amount += saving
+
+        promo_discount_amount = promo_discount_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         final_price = subtotal - discount_amount - promo_discount_amount
         if final_price < 0:
             final_price = Decimal("0")
@@ -207,7 +242,7 @@ class CartService:
                 redis_service=redis_service,
                 user_id=user.id,
                 response=response,
-                ttl_seconds=settings.cart.summary_cache_ttl_seconds,
+                ttl_seconds=await DiscountRepository.cache_ttl(session, settings.cart.summary_cache_ttl_seconds),
             )
         return response
 
@@ -498,7 +533,7 @@ class CartService:
                 redis_service=redis_service,
                 user_id=user.id,
                 response=response,
-                ttl_seconds=settings.cart.cache_ttl_seconds,
+                ttl_seconds=await DiscountRepository.cache_ttl(session, settings.cart.cache_ttl_seconds),
             )
         return response
 
@@ -553,7 +588,9 @@ class CartService:
             store_id=session.info.get("store_id") or getattr(cart, "store_id", None),
         )
         products_by_id = {product.id: product for product in products}
+        cart_discounts = await DiscountRepository().get_cart_discounts(session=session)
         base_response = cart_calculator_service.calculate(
+            cart_discounts=cart_discounts,
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id=products_by_id,
@@ -567,9 +604,10 @@ class CartService:
         promo_code_service.validate_promo_code(
             promo_code=promo_code,
             cart=cart,
-            cart_items=cart_items,
+            cart_items=[item for item in base_response.items if item.is_available],
             products_by_id=products_by_id,
             subtotal=base_response.final_price,
+            discount_amount=base_response.discount_amount,
             total_usage_count=total_usage_count,
             user_usage_count=user_usage_count,
         )
@@ -579,6 +617,7 @@ class CartService:
             amount=base_response.final_price,
         )
         response = cart_calculator_service.calculate(
+            cart_discounts=cart_discounts,
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id=products_by_id,
@@ -654,15 +693,19 @@ class CartService:
         cart_item_repository: CartItemRepository,
         cart: Cart,
     ) -> CartResponse:
-        items = await cart_item_repository.get_by_cart_id(session=session, cart_id=cart.id)
-        products = await ProductRepository().get_by_ids(session=session, product_ids=[item.product_id for item in items])
-        products = await StoreCatalogService().scope_products(session=session, products=products, store_id=cart.store_id)
-        calculated = CartCalculatorService().calculate(cart_id=cart.id, cart_items=items, products_by_id={product.id: product for product in products})
+        calculated = await self.recalculate_current_cart(
+            session=session,
+            cart_item_repository=cart_item_repository,
+            product_repository=ProductRepository(),
+            promo_code_repository=PromoCodeRepository(),
+            cart_calculator_service=CartCalculatorService(),
+            cart=cart,
+        )
         return CartResponse(
             id=cart.id,
             items=[CartItemResponse.model_validate(item.model_dump()) for item in calculated.items],
             total_price=calculated.subtotal,
-            discount_amount=calculated.discount_amount,
+            discount_amount=calculated.discount_amount + calculated.promo_discount_amount,
             final_price=calculated.final_price,
         )
 
@@ -685,12 +728,16 @@ class CartService:
             session=session, products=products,
             store_id=session.info.get("store_id") or getattr(cart, "store_id", None),
         )
+        cart_discounts = await DiscountRepository().get_cart_discounts(session=session) if cart_items else []
         promo_code = None
         promo_discount_amount = Decimal("0")
         if cart.promo_code_id is not None:
-            promo_code = await promo_code_repository.get_by_id(session=session, promo_code_id=cart.promo_code_id)
+            promo_code = await promo_code_repository.get_by_id(
+                session=session, promo_code_id=cart.promo_code_id, check_store_settings=True,
+            )
             if promo_code is not None:
                 subtotal_response = cart_calculator_service.calculate(
+                    cart_discounts=cart_discounts,
                     cart_id=cart.id,
                     cart_items=cart_items,
                     products_by_id={product.id: product for product in products},
@@ -703,9 +750,10 @@ class CartService:
                     service.validate_for_order(
                         promo_code=promo_code,
                         cart=cart,
-                        cart_items=cart_items,
+                        cart_items=[item for item in subtotal_response.items if item.is_available],
                         products_by_id={product.id: product for product in products},
                         subtotal=subtotal_response.final_price,
+                        discount_amount=subtotal_response.discount_amount,
                         total_usage_count=total_usage_count,
                         user_usage_count=user_usage_count,
                     )
@@ -717,10 +765,13 @@ class CartService:
                         amount=subtotal_response.final_price,
                     )
 
-        return cart_calculator_service.calculate(
+        response = cart_calculator_service.calculate(
+            cart_discounts=cart_discounts,
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id={product.id: product for product in products},
             promo_code=promo_code,
             promo_discount_amount=promo_discount_amount,
         )
+        response.promo_code_invalid = cart.promo_code_id is not None and promo_code is None
+        return response

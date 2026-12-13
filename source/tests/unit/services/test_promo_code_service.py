@@ -87,6 +87,8 @@ async def test_check_promo_code_valid() -> None:
     ("fixed_amount", "1500", "1000", None, "1000"),
     ("fixed_amount", "1500", "1000", "100", "100"),
     ("percent", "100", "10", "20", "10"),
+    ("percent", "10", "19.95", None, "2.00"),
+    ("percent", "33", "269.70", None, "89.00"),
 ])
 def test_promo_maximum_is_identical_for_preview_cart_and_order_calculation(kind, value, amount, cap, expected):
     promo_code = build_promo_code()

@@ -114,7 +114,9 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
         promo_discount_amount=Decimal("0.00"),
         final_price=Decimal("100.00"),
     )
-    delivery_service.calculate = AsyncMock(return_value=SimpleNamespace(available=True, delivery_price=Decimal("150.00"), min_order_amount=Decimal("0")))
+    delivery_service.calculate = AsyncMock(return_value=SimpleNamespace(
+        available=True, delivery_price=Decimal("150.00"), min_order_amount=Decimal("0"), zone=None,
+    ))
 
     created_order = Order(
         id=555,

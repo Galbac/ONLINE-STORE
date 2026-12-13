@@ -7,6 +7,9 @@ logger = logging.getLogger(__name__)
 from source.errors.auth import OrderPriceChangedError
 from source.utils.money import validate_calculated_amount
 from source.services.store_catalog import StoreCatalogService
+from source.repositories.discount import DiscountRepository
+from source.repositories.loyalty import LoyaltyRepository
+from source.services.delivery_cache import DeliveryCacheService
 from source.services.notification_cache import NotificationCacheService
 from source.config.settings import settings
 from source.errors.auth import (
@@ -36,6 +39,7 @@ from source.errors.auth import (
     OrderMaintenanceError,
     OrderPaymentMethodUnavailableError,
     OrderLoyaltyProgramDisabledError,
+    OrderLoyaltyBalanceChangedError,
     OrderAlreadyPaidError,
     OrderPaymentStatusNotAllowedError,
     PhoneVerificationRequiredError,
@@ -398,6 +402,8 @@ class OrderService:
             user_id=user.id,
             order_id=order.id,
         )
+        if getattr(order, "delivery_time_slot_id", None) is not None:
+            await DeliveryCacheService().invalidate_time_slots(redis_service=redis_service)
         await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=user.id)
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user.id)
         await product_cache_service.invalidate_by_stock_changes(redis_service=redis_service, products=released_products)
@@ -451,7 +457,7 @@ class OrderService:
         )
         if (
             cached_order is not None
-            and {"delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set)
+            and {"delivery_date", "delivery_time_slot_label", "points_spent"}.issubset(cached_order.model_fields_set)
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom"}.issubset(cached_order.address.model_fields_set))
         ):
             return cached_order
@@ -504,7 +510,7 @@ class OrderService:
                 id=payment_record.id,
                 amount=payment_record.amount,
                 status=payment_record.status,
-                payment_url=payment_record.payment_url,
+                payment_url=payment_record.payment_url if payment_record.status == "pending" else None,
             )
 
         slot_id = getattr(order, "delivery_time_slot_id", None)
@@ -547,6 +553,7 @@ class OrderService:
             subtotal=order.subtotal,
             discount_amount=order.discount_amount,
             promo_discount_amount=order.promo_discount_amount,
+            points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=order),
             delivery_price=order.delivery_price,
             final_price=order.final_price,
             comment=order.comment,
@@ -791,12 +798,16 @@ class OrderService:
 
         promo_code = None
         promo_discount_amount = Decimal("0")
+        cart_discounts = await DiscountRepository().get_cart_discounts(session=session)
         preliminary_cart = cart_calculator_service.calculate(
+            cart_discounts=cart_discounts,
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id=products_by_id,
         )
         if cart.promo_code_id is not None:
+            if not getattr(store_settings, "promo_codes_enabled", True):
+                raise OrderPromoCodeInvalidError
             promo_code = await promo_code_repository.get_by_id(session=session, promo_code_id=cart.promo_code_id, for_update=True)
             if promo_code is None:
                 raise OrderPromoCodeInvalidError
@@ -816,6 +827,7 @@ class OrderService:
                     cart_items=cart_items,
                     products_by_id=products_by_id,
                     subtotal=preliminary_cart.final_price,
+                    discount_amount=preliminary_cart.discount_amount,
                     total_usage_count=total_usage_count,
                     user_usage_count=user_usage_count,
                 )
@@ -833,6 +845,7 @@ class OrderService:
             )
 
         cart_snapshot = cart_calculator_service.calculate(
+            cart_discounts=cart_discounts,
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id=products_by_id,
@@ -886,6 +899,7 @@ class OrderService:
                 user_id=user.id,
                 address_id=address_id,
                 pickup_point_id=pickup_point_id,
+                delivery_zone_id=delivery_calculation.zone.id if delivery_calculation.zone else None,
                 fulfilling_store_id=fulfilling_store_id,
                 order_number="TEMP",
                 status=settings.orders.online_payment_status if data.payment_method in {"online", "sbp"} else settings.orders.default_status,
@@ -916,7 +930,10 @@ class OrderService:
             order.idempotency_key = idempotency_key
             order.request_hash = request_hash
             order.order_number = generate_order_number(prefix=settings.orders.number_prefix, order_id=order.id)
-            if getattr(data, "use_points", 0) > 0 and loyalty_service is not None and loyalty_repository is not None:
+            deducted = 0
+            if data.use_points > 0:
+                if loyalty_service is None or loyalty_repository is None:
+                    raise OrderLoyaltyProgramDisabledError
                 max_points = max(0, int(items_subtotal_after_promos) - 1)
                 points_to_spend = max(0, min(data.use_points, max_points))
                 if points_to_spend > 0:
@@ -928,6 +945,8 @@ class OrderService:
                         order_id=order.id,
                         points_to_spend=points_to_spend,
                     )
+                    if deducted != points_to_spend:
+                        raise OrderLoyaltyBalanceChangedError(available_points=deducted)
                     final_price = max(Decimal("1.00"), items_subtotal_after_promos - Decimal(deducted)) + delivery_price
             order.final_price = final_price
 
@@ -1032,6 +1051,7 @@ class OrderService:
             subtotal=order.subtotal,
             discount_amount=order.discount_amount,
             promo_discount_amount=order.promo_discount_amount,
+            points_spent=deducted,
             delivery_price=order.delivery_price,
             final_price=order.final_price,
             payment_url=payment_url,

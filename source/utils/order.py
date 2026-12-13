@@ -71,16 +71,24 @@ def normalize_cancel_reason(reason: str | None) -> str | None:
 def get_order_status_label(status: str) -> str:
     labels = {
         "new": "Новый",
+        "created": "Создан",
+        "pending": "Ожидает подтверждения",
         "pending_payment": "Ожидает оплаты",
         "confirmed": "Подтверждён",
         "awaiting_confirmation": "Ожидает подтверждения",
+        "paid": "Оплачен",
+        "processing": "В обработке",
+        "in_progress": "В обработке",
         "assembling": "Собирается",
         "assembled": "Собран",
         "ready_for_pickup": "Готов к выдаче",
         "delivering": "Доставляется",
+        "in_delivery": "В пути",
         "delivered": "Доставлен",
         "completed": "Завершён",
+        "done": "Выполнен",
         "cancelled": "Отменён",
+        "canceled": "Отменён",
     }
     return labels.get(status, status)
 
@@ -109,10 +117,12 @@ def build_order_next_action(*, status: str, payment_status: str | None):
 
     if status == "pending_payment" and payment_status == "unpaid":
         return OrderNextActionResponse(type="pay", label="Оплатить заказ")
-    if status in {"new", "confirmed", "awaiting_confirmation"}:
+    if status in {"new", "created", "confirmed", "awaiting_confirmation"}:
+        if payment_status in {"paid", "partial_refunded", "authorized", "waiting_for_capture"}:
+            return OrderNextActionResponse(type="contact_manager", label="Связаться с менеджером")
         return OrderNextActionResponse(type="cancel", label="Отменить заказ")
-    if status in {"assembling", "assembled", "ready_for_pickup", "delivering"}:
+    if status in {"paid", "processing", "in_progress", "assembling", "assembled", "ready_for_pickup", "delivering", "in_delivery"}:
         return OrderNextActionResponse(type="contact_manager", label="Связаться с менеджером")
-    if status in {"completed", "cancelled"}:
-        return OrderNextActionResponse(type="repeat", label="Повторить заказ") if status == "cancelled" else None
+    if status in {"cancelled", "canceled"}:
+        return OrderNextActionResponse(type="repeat", label="Повторить заказ")
     return None

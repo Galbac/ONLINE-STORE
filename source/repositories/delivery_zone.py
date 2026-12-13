@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.config.settings import settings
 from source.db.models.delivery_zone import DeliveryZone
 from source.schemas.pydantic.delivery import AdminDeliveryZoneCreateRequest, AdminDeliveryZoneListQueryParams
+from source.utils.search import search_lower, text_matches
 
 
 class DeliveryZoneRepository:
@@ -29,8 +30,8 @@ class DeliveryZoneRepository:
         result = await session.execute(
             select(DeliveryZone)
             .where(
-                func.lower(DeliveryZone.name) == name.lower(),
-                func.lower(DeliveryZone.city) == city.lower(),
+                search_lower(DeliveryZone.name) == name.lower(),
+                search_lower(DeliveryZone.city) == city.lower(),
                 DeliveryZone.is_deleted.is_(False),
             )
             .limit(1),
@@ -92,16 +93,15 @@ class DeliveryZoneRepository:
         if not query.include_deleted:
             statement = statement.where(DeliveryZone.is_deleted.is_(False))
         if query.q is not None:
-            search_pattern = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    DeliveryZone.name.ilike(search_pattern),
-                    DeliveryZone.city.ilike(search_pattern),
-                    DeliveryZone.description.ilike(search_pattern),
+                    text_matches(DeliveryZone.name, query.q),
+                    text_matches(DeliveryZone.city, query.q),
+                    text_matches(DeliveryZone.description, query.q),
                 ),
             )
         if query.city is not None:
-            statement = statement.where(func.lower(DeliveryZone.city) == query.city.lower())
+            statement = statement.where(search_lower(DeliveryZone.city) == query.city.lower())
         if query.is_active is not None:
             statement = statement.where(DeliveryZone.is_active.is_(query.is_active))
         return statement
@@ -141,12 +141,12 @@ class DeliveryZoneRepository:
         clean_city = re.sub(r"\s*(?:г|город)\.?$", "", clean_city, flags=re.IGNORECASE).strip()
 
         conditions = [
-            func.lower(DeliveryZone.city) == normalized_city,
-            func.lower(DeliveryZone.city) == clean_city,
-            func.lower(city).contains(func.lower(DeliveryZone.city)),
+            search_lower(DeliveryZone.city) == normalized_city,
+            search_lower(DeliveryZone.city) == clean_city,
+            func.strpos(normalized_city, search_lower(DeliveryZone.city)) > 0,
         ]
         if len(clean_city) >= 3:
-            conditions.append(func.lower(DeliveryZone.city).contains(clean_city))
+            conditions.append(search_lower(DeliveryZone.city).contains(clean_city, autoescape=True))
 
         result = await session.execute(
             select(DeliveryZone)

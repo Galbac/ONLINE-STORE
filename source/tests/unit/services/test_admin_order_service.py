@@ -318,7 +318,8 @@ def build_payment():
     )
 
 
-async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN, repository=None, time_slot=None, address=None):
+async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN,
+                           repository=None, time_slot=None, address=None, payment=None, reserved=Decimal("0")):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderService().get_order_detail(
         session=None,
@@ -330,7 +331,8 @@ async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=No
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
         address_repository=FakeAddressRepository(address),
         pickup_point_repository=FakePickupPointRepository(),
-        payment_repository=FakePaymentRepository(build_payment()),
+        payment_repository=FakePaymentRepository(payment or build_payment()),
+        refund_repository=SimpleNamespace(sum_refunded_by_payment_id=AsyncMock(return_value=reserved)),
         order_status_history_repository=FakeOrderStatusHistoryRepository(),
         order_cache_service=OrderCacheService(),
         delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
@@ -859,6 +861,31 @@ async def test_admin_get_orders_returns_cached_response() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("refund_status,reserved,expected", [
+    (None, "0", "375"),
+    ("partial_refunded", "124.56", "250.44"),
+    ("partial_refunded", "375", "0"),
+    ("pending", "10", "0"),
+    ("refunded", "375", "0"),
+])
+async def test_admin_order_refund_balance(refund_status, reserved, expected):
+    payment = build_payment()
+    payment.refund_status = refund_status
+    detail = await get_order_detail(payment=payment, reserved=Decimal(reserved))
+    assert detail.payment.refundable_amount == Decimal(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,provider_id", [("pending", "pay_1"), ("paid", "robokassa-1"), ("paid", None)])
+async def test_unavailable_refunds_show_zero_balance(status, provider_id):
+    payment = build_payment()
+    payment.status = status
+    payment.provider_payment_id = provider_id
+    detail = await get_order_detail(payment=payment)
+    assert detail.payment.refundable_amount == 0
+
+
+@pytest.mark.asyncio
 async def test_admin_get_order_detail_success() -> None:
     response = await get_order_detail()
 
@@ -1313,6 +1340,9 @@ async def test_admin_order_print_html_success() -> None:
     html = AdminOrderPrintService().render_html(data=response)
 
     assert "<!doctype html>" in html
+    assert "html{color-scheme:light;background:#fff;}" in html
+    assert html.count("<main>") == html.count("</main>") == 1
+    assert html.index("<main>") < html.index("<h1>") < html.index("<table>") < html.index("</main>")
     assert "ORD-000101" in html
     assert "Яблоки красные" in html
     assert "Позвонить заранее" in html

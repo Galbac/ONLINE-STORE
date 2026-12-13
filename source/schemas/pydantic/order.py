@@ -289,6 +289,7 @@ class AdminOrderPaymentResponse(BaseModel):
     paid_at: datetime | None = None
     cancelled_at: datetime | None = None
     refund_status: str | None = None
+    refundable_amount: Decimal = Decimal("0")
     payment_url: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -322,6 +323,7 @@ class AdminOrderDetailResponse(BaseModel):
     subtotal: Decimal
     discount_amount: Decimal
     promo_discount_amount: Decimal
+    points_spent: int = 0
     delivery_price: Decimal
     final_price: Decimal
     sync_status: str
@@ -336,6 +338,8 @@ class AdminOrderPrintItemResponse(BaseModel):
     name: str
     quantity: Decimal
     unit: str
+    price: Decimal | None = None
+    final_price: Decimal | None = None
     comment: str | None = None
 
 
@@ -352,6 +356,11 @@ class AdminOrderPrintResponse(BaseModel):
     address: str | None = None
     items: list[AdminOrderPrintItemResponse]
     comment: str | None = None
+    subtotal: Decimal | None = None
+    discount_amount: Decimal = Decimal("0")
+    promo_discount_amount: Decimal = Decimal("0")
+    points_spent: int = 0
+    delivery_price: Decimal = Decimal("0")
     final_price: Decimal
 
 
@@ -488,6 +497,7 @@ class OrderCreateResponse(BaseModel):
     subtotal: Decimal
     discount_amount: Decimal
     promo_discount_amount: Decimal
+    points_spent: int = 0
     delivery_price: Decimal
     final_price: Decimal
     payment_url: str | None = None
@@ -539,6 +549,7 @@ class OrderDetailResponse(BaseModel):
     subtotal: Decimal
     discount_amount: Decimal
     promo_discount_amount: Decimal
+    points_spent: int = 0
     delivery_price: Decimal
     final_price: Decimal
     comment: str | None = None

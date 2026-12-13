@@ -3,6 +3,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.push_subscription import PushSubscription
+from source.db.models.user import User
 
 
 class PushSubscriptionRepository:
@@ -60,6 +61,15 @@ class PushSubscriptionRepository:
         )
         return result.scalar_one_or_none()
 
+    @staticmethod
+    def _active_recipients():
+        return select(PushSubscription).join(PushSubscription.user).where(
+            PushSubscription.is_active.is_(True),
+            User.is_active.is_(True),
+            User.is_deleted.is_(False),
+            User.is_blocked.is_(False),
+        )
+
     async def get_active_by_user_id(
         self,
         *,
@@ -67,10 +77,7 @@ class PushSubscriptionRepository:
         user_id: int,
     ) -> list[PushSubscription]:
         result = await session.execute(
-            select(PushSubscription).where(
-                PushSubscription.user_id == user_id,
-                PushSubscription.is_active.is_(True),
-            )
+            self._active_recipients().where(PushSubscription.user_id == user_id)
         )
         return list(result.scalars().all())
 
@@ -79,9 +86,7 @@ class PushSubscriptionRepository:
         *,
         session: AsyncSession,
     ) -> list[PushSubscription]:
-        result = await session.execute(
-            select(PushSubscription).where(PushSubscription.is_active.is_(True))
-        )
+        result = await session.execute(self._active_recipients())
         return list(result.scalars().all())
 
     async def deactivate(

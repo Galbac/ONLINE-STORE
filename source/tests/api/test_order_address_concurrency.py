@@ -22,7 +22,7 @@ from source.tests.api.test_profile_address_concurrency import address_database
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("first", ["order", "delete"])
+@pytest.mark.parametrize("first", ["order", "delete", "order_before_account_deletion"])
 async def test_order_and_address_deletion_preserve_active_order_address(address_database, first):
     api = os.environ.get("GROCERY_AUDIT_API_URL")
     if not api:
@@ -93,7 +93,12 @@ async def test_order_and_address_deletion_preserve_active_order_address(address_
                         break
                     await asyncio.sleep(0.02)
                 assert order_pid is not None, "Order must reach the real PostgreSQL stock lock"
-                delete_task = asyncio.create_task(call("DELETE", address_path, token=token))
+                if first == "order_before_account_deletion":
+                    delete_task = asyncio.create_task(
+                        call("DELETE", "/users/me", {"password": password, "confirm": True}, token),
+                    )
+                else:
+                    delete_task = asyncio.create_task(call("DELETE", address_path, token=token))
                 tasks.append(delete_task)
                 delete_waiting = False
                 for _ in range(100):
@@ -109,11 +114,14 @@ async def test_order_and_address_deletion_preserve_active_order_address(address_
         async with factory() as session:
             stored_address = await session.get(Address, address.id)
             orders = (await session.scalars(select(Order).where(Order.user_id == user_id))).all()
-            assert len(orders) == (1 if first == "order" else 0)
+            assert len(orders) == (0 if first == "delete" else 1)
+            if orders:
+                assert orders[0].delivery_zone_id == zone.id
+            assert (await session.get(User, user_id)).is_deleted is False
             assert stored_address.is_deleted is (first == "delete")
             stock = await session.scalar(select(ProductStock).where(ProductStock.product_id == product.id))
-            assert stock.stock_quantity == (9 if first == "order" else 10)
-            assert stock.reserved_quantity == (1 if first == "order" else 0)
+            assert stock.stock_quantity == (10 if first == "delete" else 9)
+            assert stock.reserved_quantity == (0 if first == "delete" else 1)
     finally:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

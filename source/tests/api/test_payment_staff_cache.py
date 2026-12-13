@@ -107,6 +107,16 @@ async def test_staff_payment_void_refreshes_previously_cached_customer_data(addr
         async with factory() as session:
             assert (await session.get(Payment, payment.id)).status == "cancelled"
             assert (await session.get(Order, order.id)).payment_status == "unpaid"
+        status, retry = await call(api, "POST", "/api/payments/create", {"order_id": order.id}, tokens[0])
+        assert status in {200, 201}
+        assert retry["id"] != payment.id and retry["status"] == "waiting_for_capture"
+        for prefix, token in [("/api/orders", tokens[0]), ("/api/admin/orders", tokens[1])]:
+            status, detail = await call(api, "GET", f"{prefix}/{order.id}", authorization=token)
+            assert status == 200
+            assert detail["payment"]["id"] == retry["id"]
+            assert detail["payment"]["status"] == detail["payment_status"] == retry["status"]
+        status, original = await call(api, "GET", paths[0], authorization=tokens[0])
+        assert status == 200 and original["status"] == "cancelled" and original["payment_url"] is None
     finally:
         if owned:
             async with factory() as session:

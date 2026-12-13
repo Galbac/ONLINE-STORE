@@ -94,6 +94,7 @@ class PromoCodeService:
         cart_items: list,
         products_by_id: dict,
         subtotal: Decimal,
+        discount_amount: Decimal = Decimal("0"),
         total_usage_count: int,
         user_usage_count: int,
     ) -> None:
@@ -127,12 +128,12 @@ class PromoCodeService:
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError
-        if not promo_code.allow_discounted_products and any(
+        if not promo_code.allow_discounted_products and (discount_amount > 0 or any(
             products_by_id.get(item.product_id) is not None
             and products_by_id[item.product_id].old_price is not None
             and products_by_id[item.product_id].old_price > products_by_id[item.product_id].price
             for item in cart_items
-        ):
+        )):
             raise CartPromoCodeNotApplicableError
 
     def calculate_discount(self, *, promo_code, amount: Decimal) -> Decimal:
@@ -151,6 +152,7 @@ class PromoCodeService:
         cart_items: list,
         products_by_id: dict,
         subtotal: Decimal,
+        discount_amount: Decimal = Decimal("0"),
         total_usage_count: int,
         user_usage_count: int,
     ) -> None:
@@ -182,12 +184,12 @@ class PromoCodeService:
             for item in cart_items
         ):
             raise CartPromoCodeNotApplicableError
-        if not promo_code.allow_discounted_products and any(
+        if not promo_code.allow_discounted_products and (discount_amount > 0 or any(
             products_by_id.get(item.product_id) is not None
             and products_by_id[item.product_id].old_price is not None
             and products_by_id[item.product_id].old_price > products_by_id[item.product_id].price
             for item in cart_items
-        ):
+        )):
             raise CartPromoCodeNotApplicableError
 
     async def reserve_usage(

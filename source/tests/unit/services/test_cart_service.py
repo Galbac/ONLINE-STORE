@@ -162,7 +162,8 @@ class FakePromoCodeRepository:
     def __init__(self, promo_codes: list[object] | None = None) -> None:
         self.promo_codes = promo_codes if promo_codes is not None else []
 
-    async def get_by_id(self, *, session, promo_code_id: int):
+    async def get_by_id(self, *, session, promo_code_id: int, check_store_settings: bool = False):
+        assert check_store_settings
         return next((promo_code for promo_code in self.promo_codes if promo_code.id == promo_code_id), None)
 
     async def get_by_code(self, *, session, code: str):
@@ -569,6 +570,42 @@ async def test_get_current_cart_product_discount() -> None:
     assert response.subtotal == Decimal("200.00")
     assert response.discount_amount == Decimal("50.00")
     assert response.final_price == Decimal("150.00")
+
+
+@pytest.mark.parametrize(("kind", "value", "total"), [
+    ("percent", "10", "2.70"),
+    ("fixed_amount", "1", "2.00"),
+    ("fixed_price", "1.25", "1.25"),
+    ("fixed_amount", "4", "0"),
+    ("fixed_price", "12", "3"),
+])
+def test_cart_discounts_reconcile_to_available_lines(kind, value, total):
+    items = [build_cart_item(item_id=i, product_id=i, quantity=Decimal("1")) for i in range(1, 5)]
+    products = {i: build_product(product_id=i, price=Decimal("1"), old_price=None, is_available=i != 4) for i in range(1, 5)}
+    response = CartCalculatorService().calculate(
+        cart_id=10, cart_items=items, products_by_id=products,
+        cart_discounts=[SimpleNamespace(discount_type=kind, discount_value=Decimal(value))],
+    )
+    assert response.subtotal == 3
+    assert response.final_price == sum(row.final_price for row in response.items) == Decimal(total)
+    assert response.discount_amount == sum(row.discount_amount for row in response.items) == 3 - Decimal(total)
+    assert response.items[-1].discount_amount == response.items[-1].final_price == 0
+    assert all(row.total_price == row.final_price + row.discount_amount for row in response.items)
+    assert all(row.final_price >= 0 for row in response.items)
+
+
+def test_weighted_items_round_per_line_and_use_best_cart_offer_once():
+    response = CartCalculatorService().calculate(
+        cart_id=10, cart_items=[build_cart_item(quantity=Decimal("0.125"))],
+        products_by_id={55: build_product(price=Decimal("89.88"), old_price=Decimal("99.90"))},
+        cart_discounts=[
+            SimpleNamespace(discount_type="fixed_amount", discount_value=Decimal("1")),
+            SimpleNamespace(discount_type="percent", discount_value=Decimal("10")),
+        ],
+    )
+    assert response.subtotal == Decimal("12.49")
+    assert response.final_price == response.items[0].final_price == Decimal("10.12")
+    assert response.discount_amount == Decimal("2.37")
 
 
 @pytest.mark.asyncio
@@ -1035,6 +1072,27 @@ async def test_apply_promo_code_not_applicable_error() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restriction", ["product", "category"])
+async def test_sold_out_product_does_not_make_another_item_eligible(restriction: str) -> None:
+    target = build_product(product_id=55, stock_quantity=Decimal("0"))
+    other = build_product(product_id=56)
+    target.category_id, other.category_id = 1, 2
+    promo = build_promo_code(
+        applicable_product_id=55 if restriction == "product" else None,
+        applicable_category_id=1 if restriction == "category" else None,
+    )
+    with pytest.raises(CartPromoCodeNotApplicableError):
+        await execute_apply_promo_code(
+            cart_item_repository=FakeCartItemRepository({10: [
+                build_cart_item(product_id=55),
+                build_cart_item(item_id=2, product_id=56),
+            ]}),
+            product_repository=FakeProductRepository([target, other]),
+            promo_code_repository=FakePromoCodeRepository([promo]),
+        )
+
+
+@pytest.mark.asyncio
 async def test_apply_promo_code_invalidates_cart_cache() -> None:
     redis_service = FakeRedisService()
 
@@ -1184,6 +1242,7 @@ async def test_recalculated_cart_drops_ineligible_promo_discount(invalid, monkey
     assert response.promo_discount_amount == Decimal("0")
     assert response.final_price == Decimal("100")
     assert response.promo_code is None
+    assert response.promo_code_invalid is True
 
 
 @pytest.mark.asyncio

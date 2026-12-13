@@ -2,7 +2,6 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from secrets import compare_digest
-from source.config.settings import settings
 
 from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
@@ -134,7 +133,7 @@ async def get_push_status(
         session=session, endpoint=endpoint
     )
     return {
-        "enabled": settings.web_push.enabled,
+        "enabled": WebPushService.is_configured(),
         "is_subscribed": bool(
             subscription
             and subscription.is_active

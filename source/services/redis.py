@@ -12,6 +12,9 @@ class RedisService:
 
     async def set(self, key: str, value: str, *, ttl_seconds: int | None = None, ex: int | None = None) -> None:
         expire_time = ttl_seconds if ttl_seconds is not None else ex
+        if expire_time == 0:
+            await self.delete(key)
+            return
         await self._redis.set(key, value, ex=expire_time)
 
     async def set_if_not_exists(self, key: str, value: str, *, ttl_seconds: int | None = None) -> bool:

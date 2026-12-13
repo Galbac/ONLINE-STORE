@@ -72,7 +72,7 @@ class AdminStaffCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr | None = None
     phone: str = Field(min_length=5, max_length=32)
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=8, max_length=255)
     role: UserRole
     is_active: bool = True
 

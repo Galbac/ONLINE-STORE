@@ -29,10 +29,14 @@ class OrderTrackingService:
             return None
 
         history = await order_status_history_repository.get_by_order_id(session=session, order_id=order_id)
-        is_cancelled = order.status == "cancelled"
+        is_cancelled = order.status in {"cancelled", "canceled"}
         is_pickup = order.delivery_type == "pickup"
-        aliases = {"new": "created", "pending_payment": "created", "in_delivery": "delivering",
-                   "awaiting_confirmation": "confirmed"}
+        aliases = {
+            "new": "created", "pending_payment": "created", "pending": "created",
+            "paid": "confirmed", "awaiting_confirmation": "confirmed",
+            "in_progress": "assembling", "processing": "assembling", "in_delivery": "delivering",
+            "done": "completed" if is_pickup else "delivered",
+        }
         aliases.update({"assembled": "ready_for_pickup", "delivered": "completed"} if is_pickup else {"completed": "delivered"})
         history_map = {aliases.get(h.status, h.status): h.created_date for h in history}
         all_steps = [

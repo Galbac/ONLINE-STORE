@@ -2,11 +2,12 @@ from datetime import datetime
 import secrets
 
 from jose import JWTError, jwt
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
 from source.db.models.order import Order
+from source.db.models.push_subscription import PushSubscription
 from source.db.models.refresh_token import RefreshToken
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
@@ -27,6 +28,7 @@ from source.errors.auth import (
 )
 from source.schemas.pydantic.auth import MessageResponse
 from source.schemas.pydantic.user import UserMeDeleteRequest, UserMeResponse, UserMeUpdateRequest
+from source.repositories.order import ACTIVE_ORDER_STATUSES
 from source.repositories.user import UserRepository
 from source.services.auth import AuthService
 from source.services.auth_cache import AuthCacheService
@@ -161,6 +163,7 @@ class UserService:
         user = await self._get_user_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
+        await session.refresh(user, with_for_update=True)
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
         if settings.user_delete.require_password and not auth_service.verify_password(data.password, user.password_hash):
@@ -184,6 +187,7 @@ class UserService:
 
         session.add(user)
         await self._revoke_active_refresh_tokens(session=session, user_id=user.id)
+        await session.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
         await session.flush()
 
         await self._delete_password_reset_tokens(redis_service=redis_service, user_id=user.id)
@@ -358,7 +362,7 @@ class UserService:
             select(Order.id)
             .where(
                 Order.user_id == user_id,
-                Order.status.in_(("new", "pending_payment", "paid", "assembling", "delivering", "in_progress")),
+                Order.status.in_(ACTIVE_ORDER_STATUSES),
             )
             .limit(1),
         )

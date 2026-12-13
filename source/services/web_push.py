@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from typing import Any
 
 import requests
@@ -21,8 +22,13 @@ class _PushSession(requests.Session):
 
 
 class WebPushService:
+    @staticmethod
+    def is_configured() -> bool:
+        config = settings.web_push
+        return bool(config.enabled and config.vapid_public_key and config.vapid_private_key)
+
     def get_public_key(self) -> str:
-        return settings.web_push.vapid_public_key
+        return settings.web_push.vapid_public_key if self.is_configured() else ""
 
     def _send_webpush_sync(
         self,
@@ -56,7 +62,7 @@ class WebPushService:
         badge: str | None = None,
         tag: str | None = None,
     ) -> bool:
-        if not settings.web_push.enabled or not settings.web_push.vapid_public_key or not settings.web_push.vapid_private_key:
+        if not self.is_configured():
             logger.info("Web Push notifications are disabled in settings")
             return False
 
@@ -68,6 +74,7 @@ class WebPushService:
             },
         }
 
+        order = re.fullmatch(r"/profile/orders/([0-9]+)", url)
         payload = json.dumps(
             {
                 "title": title,
@@ -75,7 +82,7 @@ class WebPushService:
                 "url": url,
                 "icon": icon or "/icons/icon-192x192.png",
                 "badge": badge or "/icons/badge-72x72.png",
-                "tag": tag or "grocery_push",
+                "tag": tag or (f"grocery_order_{order[1]}" if order else "grocery_push"),
                 "data": {"url": url},
             },
             ensure_ascii=False,
@@ -120,7 +127,7 @@ class WebPushService:
         badge: str | None = None,
         tag: str | None = None,
     ) -> int:
-        if not settings.web_push.enabled or not settings.web_push.vapid_public_key or not settings.web_push.vapid_private_key:
+        if not self.is_configured():
             return 0
 
         try:

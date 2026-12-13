@@ -180,7 +180,10 @@ class PaymentWebhookService:
         ignore_event = (
             (
                 event.event_type in {"payment.failed", "payment.canceled"}
-                and (payment.status == "paid" or order.payment_status in {"paid", "refunded", "partial_refunded"})
+                and (
+                    payment.status in {"paid", "cancelled", "failed"}
+                    or order.payment_status in {"paid", "refunded", "partial_refunded"}
+                )
             )
             or (event.event_type == "payment.succeeded" and payment.status == "paid")
             or (event.event_type == "payment.waiting_for_capture" and (

@@ -22,6 +22,7 @@ from source.errors.auth import (
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
 )
+from source.schemas.pydantic.admin_auth import AdminLoginRequest
 from source.schemas.pydantic.admin_staff import (
     AdminStaffCreateRequest,
     AdminStaffListQueryParams,
@@ -636,6 +637,30 @@ async def test_admin_create_staff_email_already_exists_error() -> None:
 async def test_admin_create_staff_phone_already_exists_error() -> None:
     with pytest.raises(UserPhoneAlreadyExistsError):
         await create_staff(users=[build_user(user_id=1, phone="+79991112233")])
+
+
+@pytest.mark.parametrize("password", ["  Staff43  ", "Ab2" + "я" * 252])
+def test_admin_create_staff_password_matches_login(password: str) -> None:
+    staff = AdminStaffCreateRequest(
+        name="Сборщик Иван",
+        phone="+79991112233",
+        password=password,
+        role=UserRole.PICKER,
+    )
+    login = AdminLoginRequest(login=staff.phone, password=staff.password)
+    assert login.password == password
+
+
+def test_admin_create_staff_rejects_password_longer_than_login_limit() -> None:
+    with pytest.raises(ValidationError) as exc:
+        AdminStaffCreateRequest(
+            name="Сборщик Иван",
+            phone="+79991112233",
+            password="Ab2" + "я" * 253,
+            role=UserRole.PICKER,
+        )
+    assert exc.value.errors()[0]["loc"] == ("password",)
+    assert exc.value.errors()[0]["type"] == "string_too_long"
 
 
 def test_admin_create_staff_weak_password_error() -> None:

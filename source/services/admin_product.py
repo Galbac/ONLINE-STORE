@@ -103,8 +103,10 @@ class AdminProductService:
         if {"price", "old_price"} & data.model_fields_set:
             stock.price_updated_at = datetime.now(settings.tz)
         await session.flush()
-        product.stock_quantity = await session.scalar(select(func.coalesce(func.sum(ProductStock.stock_quantity), 0)).where(ProductStock.product_id == product_id))
-        product.is_available = product.stock_quantity > 0
+        if "stock_quantity" in data.model_fields_set:
+            product.stock_quantity = await session.scalar(
+                select(func.coalesce(func.sum(ProductStock.stock_quantity), 0)).where(ProductStock.product_id == product_id)
+            )
         await admin_audit_log_repository.create(
             session=session, user_id=user.id, login=getattr(user, "email", None) or str(user.id),
             event="admin_store_product_update", status="success",
@@ -756,6 +758,7 @@ class AdminProductService:
             stock_display=build_stock_display(
                 is_available=updated_product.is_available,
                 stock_quantity=updated_product.stock_quantity,
+                unit=updated_product.unit,
             ),
             updated_at=updated_product.updated_date,
         )

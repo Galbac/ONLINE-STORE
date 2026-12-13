@@ -45,6 +45,7 @@ router = APIRouter(tags=["notifications"])
 @router.patch("/notifications/read-all", status_code=status.HTTP_200_OK)
 @inject
 async def mark_all_notifications_as_read(
+    notification_ids: list[DatabaseId] | None = Body(default=None, min_length=1, max_length=100),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
@@ -54,7 +55,9 @@ async def mark_all_notifications_as_read(
 ) -> dict[str, int]:
     if not current_user.is_active or current_user.is_deleted:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован")
-    updated_count = await notification_repository.mark_all_as_read(session=session, user_id=current_user.id)
+    updated_count = await notification_repository.mark_all_as_read(
+        session=session, user_id=current_user.id, notification_ids=notification_ids,
+    )
     await commiter.commit()
     await notification_cache_service.invalidate_user(redis_service=redis_service, user_id=current_user.id)
     return {"updated_count": updated_count}

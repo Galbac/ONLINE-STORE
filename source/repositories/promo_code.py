@@ -6,7 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.db.models.category import Category
 from source.db.models.promo_code import PromoCode, PromoCodeCategory, PromoCodeProduct, PromoCodeUsage
 from source.db.models.product import Product
+from source.db.models.store_settings import StoreSettings
 from source.schemas.pydantic.promo_code import AdminPromoCodeListQueryParams
+from source.utils.search import text_matches
 
 
 class PromoCodeRepository:
@@ -89,8 +91,8 @@ class PromoCodeRepository:
         if query.q is not None:
             statement = statement.where(
                 or_(
-                    PromoCode.code.ilike(f"%{query.q}%"),
-                    PromoCode.name.ilike(f"%{query.q}%"),
+                    text_matches(PromoCode.code, query.q),
+                    text_matches(PromoCode.name, query.q),
                 ),
             )
         if query.is_active is not None:
@@ -103,8 +105,13 @@ class PromoCodeRepository:
             statement = statement.where(PromoCode.created_date <= datetime.combine(query.date_to, time.max))
         return statement
 
-    async def get_by_id(self, *, session: AsyncSession, promo_code_id: int, for_update: bool = False) -> PromoCode | None:
+    async def get_by_id(
+        self, *, session: AsyncSession, promo_code_id: int, for_update: bool = False, check_store_settings: bool = False,
+    ) -> PromoCode | None:
         statement = select(PromoCode).where(PromoCode.id == promo_code_id)
+        if check_store_settings:
+            enabled = select(StoreSettings.promo_codes_enabled).order_by(StoreSettings.id).limit(1).scalar_subquery()
+            statement = statement.where(enabled.is_not(False))
         if for_update:
             statement = statement.with_for_update()
         result = await session.execute(statement)
@@ -200,9 +207,11 @@ class PromoCodeProductRepository:
     async def get_products(self, *, session: AsyncSession, promo_code_id: int) -> list[Product]:
         result = await session.execute(
             select(Product)
-            .join(PromoCodeProduct, PromoCodeProduct.product_id == Product.id)
             .where(
-                PromoCodeProduct.promo_code_id == promo_code_id,
+                or_(
+                    Product.id == select(PromoCode.applicable_product_id).where(PromoCode.id == promo_code_id).scalar_subquery(),
+                    Product.id.in_(select(PromoCodeProduct.product_id).where(PromoCodeProduct.promo_code_id == promo_code_id)),
+                ),
                 Product.is_deleted.is_(False),
             )
             .order_by(Product.name.asc(), Product.id.asc()),
@@ -230,9 +239,11 @@ class PromoCodeCategoryRepository:
     async def get_categories(self, *, session: AsyncSession, promo_code_id: int) -> list[Category]:
         result = await session.execute(
             select(Category)
-            .join(PromoCodeCategory, PromoCodeCategory.category_id == Category.id)
             .where(
-                PromoCodeCategory.promo_code_id == promo_code_id,
+                or_(
+                    Category.id == select(PromoCode.applicable_category_id).where(PromoCode.id == promo_code_id).scalar_subquery(),
+                    Category.id.in_(select(PromoCodeCategory.category_id).where(PromoCodeCategory.promo_code_id == promo_code_id)),
+                ),
                 Category.is_deleted.is_(False),
             )
             .order_by(Category.name.asc(), Category.id.asc()),

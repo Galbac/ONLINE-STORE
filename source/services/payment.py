@@ -571,7 +571,7 @@ class PaymentService:
             if (
                 active_payment is not None
                 and active_payment.provider_payment_id
-                and active_payment.payment_url
+                and (active_payment.payment_url or active_payment.status in {"waiting_for_capture", "authorized"})
             ):
                 return self._build_response(order=order, payment=active_payment)
             payment = active_payment or await payment_repository.create(
@@ -754,9 +754,10 @@ class PaymentService:
             raise PaymentAccessDeniedError
 
         payment_settled = False
+        syncable_statuses = {"unpaid", "pending", "waiting_for_capture", "authorized"}
         if (
             settings.payments.status_sync_enabled
-            and payment.status != "paid"
+            and payment.status in syncable_statuses
             and payment.provider_payment_id
             and payment.provider != "robokassa"
         ):
@@ -766,7 +767,7 @@ class PaymentService:
             )
             await session.refresh(order, with_for_update=True)
             await session.refresh(payment, with_for_update=True)
-            if provider_status.status != payment.status and payment.status != "paid":
+            if provider_status.status != payment.status and payment.status in syncable_statuses:
                 try:
                     payment = await payment_repository.update_status(
                         session=session,
@@ -1182,7 +1183,7 @@ class PaymentService:
             currency=payment.currency,
             status=payment.status,
             provider=payment.provider or settings.payments.provider,
-            payment_url=payment.payment_url,
+            payment_url=payment.payment_url if payment.status not in {"paid", "cancelled", "failed"} else None,
             created_at=payment.created_date,
         )
 
@@ -1195,7 +1196,7 @@ class PaymentService:
             currency=payment.currency,
             status=payment.status,
             provider=payment.provider or settings.payments.provider,
-            payment_url=payment.payment_url,
+            payment_url=payment.payment_url if payment.status == "pending" else None,
             paid_at=payment.paid_at,
             created_at=payment.created_date,
             updated_at=payment.updated_date,

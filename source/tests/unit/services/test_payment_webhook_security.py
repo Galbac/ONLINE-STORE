@@ -69,6 +69,17 @@ async def test_late_cancel_does_not_downgrade_paid_order():
 
 
 @pytest.mark.asyncio
+async def test_delayed_cancellation_of_previous_attempt_keeps_new_reservation():
+    result = await execute_webhook(
+        body=build_webhook_body(event="payment.canceled"),
+        order=build_order(payment_status="waiting_for_capture"),
+        payment=build_payment(status="cancelled"),
+    )
+    assert result.order_repository.updated_payment_status is None
+    assert result.payment_repository.updated_status is None
+
+
+@pytest.mark.asyncio
 async def test_waiting_for_capture_is_not_payment_success():
     body = json.loads(build_webhook_body(event="payment.waiting_for_capture"))
     body["object"]["status"] = "waiting_for_capture"

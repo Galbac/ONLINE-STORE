@@ -25,6 +25,7 @@ from source.errors.auth import (
     OrderPaymentMethodUnavailableError,
     RepeatOrderUnavailableError,
 )
+from source.repositories.order import ACTIVE_ORDER_STATUSES
 from source.schemas.pydantic.order import OrderCancelRequest, OrderCreateRequest, RepeatOrderRequest
 from source.schemas.pydantic.order import OrderDetailResponse, OrderMyListQueryParams, OrderMyListResponse, OrderShortResponse, OrderStatusResponse
 from source.services.cart import CartCalculatorService, CartService
@@ -34,6 +35,7 @@ from source.services.delivery_cache import DeliveryCacheService
 from source.services.one_c import OneCIntegrationService
 from source.services.order import OrderService
 from source.services.order_cache import OrderCacheService
+from source.services.order_status import ORDER_STATUSES
 from source.utils.query_hash import build_query_hash
 from source.services.payment import PaymentService
 from source.services.promo_code import PromoCodeService
@@ -166,7 +168,10 @@ class FakePromoCodeRepository:
     def __init__(self, promo_code=None) -> None:
         self.promo_code = promo_code
 
-    async def get_by_id(self, *, session, promo_code_id: int, for_update: bool = False):
+    async def get_by_id(
+        self, *, session, promo_code_id: int, for_update: bool = False, check_store_settings: bool = False,
+    ):
+        assert check_store_settings or for_update
         return self.promo_code if self.promo_code and self.promo_code.id == promo_code_id else None
 
 
@@ -817,6 +822,7 @@ async def test_create_order_delivery_success() -> None:
     result = await execute_create_order()
     assert result.response.delivery_type == "delivery"
     assert result.response.delivery_price == Decimal("250.00")
+    assert result.order_repository.order.delivery_zone_id == 1
 
 
 @pytest.mark.asyncio
@@ -840,6 +846,7 @@ async def test_create_order_invalidates_time_slots_cache() -> None:
 async def test_create_order_pickup_success() -> None:
     result = await execute_create_order(delivery_type="pickup")
     assert result.response.delivery_type == "pickup"
+    assert result.order_repository.order.delivery_zone_id is None
     assert result.response.delivery_price == Decimal("0")
 
 
@@ -1234,11 +1241,19 @@ async def test_cancel_order_marks_pending_cancel_for_synced_order() -> None:
     assert result.order.sync_status == "pending_cancel"
 
 
+def test_active_statuses_cover_checkout_and_fulfillment_until_handover() -> None:
+    assert set(ACTIVE_ORDER_STATUSES) & ORDER_STATUSES == ORDER_STATUSES - {"delivered", "completed", "cancelled"}
+
+
 @pytest.mark.asyncio
-async def test_cancel_order_invalidates_cache() -> None:
+async def test_cancel_order_invalidates_cache(monkeypatch) -> None:
     order = build_order_detail()
     order.status = "new"
+    order.delivery_time_slot_id = 7
+    clear_slots = AsyncMock()
+    monkeypatch.setattr("source.services.order.DeliveryCacheService.invalidate_time_slots", clear_slots)
     result = await execute_cancel_order(order=order)
+    clear_slots.assert_awaited_once()
     assert result.order_cache_service.invalidated is True
     assert result.profile_cache_service.orders_invalidated is True
     assert result.profile_cache_service.summary_deleted is True
@@ -1252,6 +1267,37 @@ async def test_cancel_order_rolls_back_on_error() -> None:
     order.status = "new"
     with pytest.raises(RuntimeError):
         await execute_cancel_order(order=order, fail_update=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "label", "action"), [
+    ("created", "Создан", "cancel"),
+    ("paid", "Оплачен", "contact_manager"),
+    ("pending", "Ожидает подтверждения", None),
+    ("processing", "В обработке", "contact_manager"),
+    ("in_progress", "В обработке", "contact_manager"),
+    ("in_delivery", "В пути", "contact_manager"),
+    ("done", "Выполнен", None),
+    ("canceled", "Отменён", "repeat"),
+])
+async def test_order_status_localizes_historical_records(status, label, action) -> None:
+    order = build_order_detail()
+    order.status = status
+    order.payment_status = "paid" if status == "paid" else "unpaid"
+    response = await execute_get_order_status(order=order)
+    assert response.status == status
+    assert response.status_label == label
+    assert (response.next_action.type if response.next_action else None) == action
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payment_status", ["authorized", "waiting_for_capture", "paid", "partial_refunded"])
+async def test_order_status_does_not_offer_direct_cancellation_after_payment(payment_status) -> None:
+    order = build_order_detail()
+    order.status = "confirmed"
+    order.payment_status = payment_status
+    response = await execute_get_order_status(order=order)
+    assert response.next_action.type == "contact_manager"
 
 
 @pytest.mark.asyncio

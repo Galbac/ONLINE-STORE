@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.config.settings import settings
 from source.db.models.pickup_point import PickupPoint
 from source.schemas.pydantic.delivery import AdminPickupPointCreateRequest, AdminPickupPointListQueryParams, PickupPointListQueryParams
+from source.utils.search import search_lower, text_matches
 
 
 class PickupPointRepository:
@@ -19,8 +20,8 @@ class PickupPointRepository:
         result = await session.execute(
             select(PickupPoint)
             .where(
-                func.lower(PickupPoint.city) == city.lower(),
-                func.lower(PickupPoint.address) == address.lower(),
+                search_lower(PickupPoint.city) == city.lower(),
+                search_lower(PickupPoint.address) == address.lower(),
                 PickupPoint.is_deleted.is_(False),
             )
             .limit(1),
@@ -158,12 +159,11 @@ class PickupPointRepository:
             if not query.include_deleted:
                 statement = statement.where(PickupPoint.is_deleted.is_(False))
             if query.q is not None:
-                search_pattern = f"%{query.q}%"
                 statement = statement.where(
                     or_(
-                        PickupPoint.name.ilike(search_pattern),
-                        PickupPoint.address.ilike(search_pattern),
-                        PickupPoint.city.ilike(search_pattern),
+                        text_matches(PickupPoint.name, query.q),
+                        text_matches(PickupPoint.address, query.q),
+                        text_matches(PickupPoint.city, query.q),
                     ),
                 )
             if query.is_active is not None:
@@ -173,5 +173,5 @@ class PickupPointRepository:
             if query.only_active:
                 statement = statement.where(PickupPoint.is_active.is_(True))
         if query.city is not None:
-            statement = statement.where(func.lower(PickupPoint.city) == query.city.lower())
+            statement = statement.where(search_lower(PickupPoint.city) == query.city.lower())
         return statement

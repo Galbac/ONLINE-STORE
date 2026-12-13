@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
+
+from source.tests.fixtures.product_session import product_session
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -237,6 +239,14 @@ class FakeOrderRepository:
     async def count_by_user_id(self, *, session, user_id: int, query: ProfileOrderListQueryParams | None = None) -> int:
         return len(self._filter_orders(user_id=user_id, query=query))
 
+    async def get_user_stats(self, *, session, user_id: int):
+        return SimpleNamespace(
+            all_orders_count=len(self._filter_orders(user_id=user_id, query=None)),
+            paid_orders_count=1,
+            total_spent=Decimal("2950.50"),
+            average_order_value=Decimal("3250.50"),
+        )
+
     async def get_by_user_id(self, *, session, user_id: int, query: ProfileOrderListQueryParams):
         self.requested_user_id = user_id
         self.query = query
@@ -298,13 +308,16 @@ class FakeProductRepository:
             55: build_product(product_id=55, price=Decimal("150.00"), stock_quantity=Decimal("10")),
         }
 
-    async def get_by_id(self, *, session, product_id: int):
-        return self.products.get(product_id)
+    async def get_by_ids(self, *, session, product_ids: list[int]):
+        return [self.products[pid] for pid in product_ids if pid in self.products]
 
 
 class FakeCartRepository:
     def __init__(self) -> None:
-        self.cart = SimpleNamespace(id=10, user_id=1, store_id=None)
+        self.cart = SimpleNamespace(id=10, user_id=1, store_id=None, promo_code_id=None)
+
+    async def clear_promo_code(self, *, session, cart):
+        cart.promo_code_id = None
 
     async def get_or_create_by_user_id(self, *, session, user_id: int):
         self.cart.user_id = user_id
@@ -515,9 +528,7 @@ async def execute_repeat_order(
     data: RepeatOrderRequest | None = None,
 ):
     product_repository = product_repository or FakeProductRepository()
-    result = MagicMock()
-    result.scalars.return_value.all.return_value = list(product_repository.products.values())
-    session = SimpleNamespace(info={}, execute=AsyncMock(return_value=result))
+    session = product_session(list(product_repository.products.values()))
     return await ProfileService().repeat_order(
         session=session,
         redis_service=redis_service or FakeRedisService(),
@@ -630,7 +641,9 @@ async def execute_delete_address(
 
 @pytest.mark.asyncio
 async def test_get_profile_summary_from_postgresql_success() -> None:
-    user_repository = FakeUserRepository(build_user())
+    user = build_user()
+    user.is_phone_verified = True
+    user_repository = FakeUserRepository(user)
     order_repository = FakeOrderRepository()
 
     response = await execute_get_profile_summary(
@@ -640,8 +653,12 @@ async def test_get_profile_summary_from_postgresql_success() -> None:
 
     assert response.user.id == 1
     assert response.user.email == "ivan@example.com"
+    assert response.user.is_verified is True
     assert response.stats.orders_count == 2
     assert response.stats.addresses_count == 2
+    assert response.stats.paid_orders_count == 1
+    assert response.stats.total_spent == Decimal("2950.50")
+    assert response.stats.average_order_value == Decimal("3250.50")
     assert response.default_address is not None
     assert response.active_order is not None
     assert response.recent_orders[0].order_number == "ORD-101"
@@ -930,6 +947,8 @@ async def test_repeat_order_insufficient_stock_adds_available_quantity_and_warni
     assert response.cart.items[0].quantity == Decimal("2.5")
     assert response.cart.items[0].total_price == Decimal("75.000")
     assert response.warnings[0].product_id == 88
+    assert response.warnings[0].requested_quantity == 5
+    assert response.warnings[0].added_quantity == Decimal("2.5")
     assert response.warnings[0].reason == "Недостаточно остатка, добавлено доступное количество"
 
 
@@ -963,6 +982,21 @@ async def test_repeat_order_accounts_existing_cart_quantity_when_checking_stock(
     assert response.cart.items[0].quantity == Decimal("10")
     assert response.cart.items[0].total_price == Decimal("1500.00")
     assert response.warnings[0].reason == "Недостаточно остатка, добавлено доступное количество"
+
+
+@pytest.mark.asyncio
+async def test_profile_repeat_respects_disabled_partial_quantities(monkeypatch) -> None:
+    monkeypatch.setattr(settings.orders, "repeat_add_available_partial_quantity", False)
+    with pytest.raises(RepeatOrderUnavailableError):
+        await execute_repeat_order(
+            user_repository=FakeUserRepository(build_user()),
+            order_item_repository=FakeOrderItemRepository(order_items=[
+                build_order_item(product_id=88, quantity=Decimal("5"), price=Decimal("20.00")),
+            ]),
+            product_repository=FakeProductRepository(products={
+                88: build_product(product_id=88, price=Decimal("30.00"), stock_quantity=Decimal("2.5")),
+            }),
+        )
 
 
 @pytest.mark.asyncio
@@ -1045,7 +1079,10 @@ async def test_get_profile_summary_from_redis_cache_success() -> None:
             "is_active": True,
             "is_verified": False,
         },
-        stats={"orders_count": 1, "addresses_count": 0},
+        stats={
+            "orders_count": 1, "addresses_count": 0, "paid_orders_count": 0,
+            "total_spent": "0.00", "average_order_value": "0.00",
+        },
         default_address=None,
         active_order=None,
         recent_orders=[],
@@ -1060,6 +1097,26 @@ async def test_get_profile_summary_from_redis_cache_success() -> None:
 
     assert response.stats.orders_count == 1
     assert user_repository.requested_user_id is None
+
+
+@pytest.mark.asyncio
+async def test_profile_summary_refreshes_legacy_cache_without_payment_totals() -> None:
+    redis_service = FakeRedisService()
+    key = "profile:summary:1"
+    response = await execute_get_profile_summary(
+        user_repository=FakeUserRepository(build_user()), redis_service=redis_service,
+    )
+    redis_service.values[key] = response.model_dump_json(
+        exclude={"stats": {"paid_orders_count", "total_spent", "average_order_value"}},
+    )
+    user = build_user()
+    user.is_phone_verified = True
+    refreshed = await execute_get_profile_summary(
+        user_repository=FakeUserRepository(user), redis_service=redis_service,
+    )
+    assert not response.user.is_verified
+    assert refreshed.user.is_verified
+    assert ProfileSummaryResponse.model_validate_json(redis_service.values[key]) == refreshed
 
 
 @pytest.mark.asyncio

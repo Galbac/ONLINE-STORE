@@ -5,10 +5,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.product import Product
+from source.repositories.product import ProductRepository
 from source.schemas.pydantic.product import ProductShortResponse, ProductDetailResponse
 
 from source.db.models.product_stock import ProductStock
-from source.utils.product import build_stock_display, build_detailed_stock_display, calculate_discount_percent
+from source.utils.product import build_stock_display, calculate_discount_percent
 
 
 class StoreCatalogService:
@@ -23,49 +24,56 @@ class StoreCatalogService:
         return {stock.product_id: stock for stock in result.scalars().all()}
 
     async def scope_products(self, *, session: AsyncSession, products: list[Product], store_id: int | None, for_update: bool = False) -> list[Product] | list[SimpleNamespace]:
-        if store_id is None or not products:
+        if not products or not hasattr(session, "execute"):
             return products
-        stocks = await self.get_stocks(
-            session=session, product_ids=[product.id for product in products],
+        product_ids = [product.id for product in products]
+        stocks = {} if store_id is None else await self.get_stocks(
+            session=session, product_ids=product_ids,
             store_id=store_id, for_update=for_update,
         )
+        prices = await ProductRepository().get_public_prices(session=session, product_ids=product_ids, store_id=store_id)
+        if store_id is None and not prices:
+            return products
         scoped = []
         for product in products:
             stock = stocks.get(product.id)
             values = {column.key: getattr(product, column.key) for column in product.__mapper__.columns}
-            values["stock_quantity"] = stock.stock_quantity if stock else Decimal("0")
-            values["is_available"] = bool(product.is_available and stock and stock.stock_quantity > 0)
-            if stock is not None and stock.price is not None:
-                values["price"] = stock.price
-                values["old_price"] = stock.old_price
+            if store_id is not None:
+                values["stock_quantity"] = stock.stock_quantity if stock else Decimal("0")
+                values["is_available"] = bool(product.is_available and stock and stock.stock_quantity > 0)
+            if product.id in prices:
+                values["price"], values["old_price"], _ = prices[product.id]
             scoped.append(SimpleNamespace(**values))
         return scoped
 
     async def scope_responses(self, *, session: AsyncSession, items: list[ProductShortResponse] | list[ProductDetailResponse], store_id: int | None) -> list[ProductShortResponse] | list[ProductDetailResponse]:
-        if store_id is None or not items:
+        if not items or not hasattr(session, "execute"):
             return items
-        stocks = await self.get_stocks(
-            session=session, product_ids=[item.id for item in items], store_id=store_id,
+        product_ids = [item.id for item in items]
+        stocks = {} if store_id is None else await self.get_stocks(
+            session=session, product_ids=product_ids, store_id=store_id,
         )
-        active_ids = set((await session.scalars(select(Product.id).where(
-            Product.id.in_([item.id for item in items]),
-            Product.is_active.is_(True), Product.is_deleted.is_(False), Product.is_available.is_(True),
-        ))).all())
+        prices = await ProductRepository().get_public_prices(session=session, product_ids=product_ids, store_id=store_id)
         scoped = []
         for item in items:
-            stock = stocks.get(item.id)
-            quantity = stock.stock_quantity if stock else Decimal("0")
-            available = quantity > 0 and item.id in active_ids
-            price = stock.price if stock is not None and stock.price is not None else item.price
-            old_price = stock.old_price if stock is not None and stock.price is not None else item.old_price
-            scoped.append(item.model_copy(update={
+            price, old_price, active = prices.get(item.id, (item.price, item.old_price, False))
+            pricing = {
                 "price": price,
                 "old_price": old_price,
                 "discount_percent": calculate_discount_percent(price=price, old_price=old_price),
+            }
+            if store_id is None:
+                scoped.append(item.model_copy(update=pricing))
+                continue
+            stock = stocks.get(item.id)
+            quantity = stock.stock_quantity if stock else Decimal("0")
+            available = quantity > 0 and active
+            scoped.append(item.model_copy(update={
+                **pricing,
                 "stock_quantity": quantity,
                 "store_stock_quantity": quantity,
                 "store_is_available": available,
                 "is_available": available,
-                "stock_display": build_detailed_stock_display(is_available=available, stock_quantity=quantity, unit=item.unit) if isinstance(item, ProductDetailResponse) else build_stock_display(is_available=available, stock_quantity=quantity),
+                "stock_display": build_stock_display(is_available=available, stock_quantity=quantity, unit=item.unit),
             }))
         return scoped

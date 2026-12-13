@@ -32,7 +32,12 @@ class PaymentRepository:
         return payment
 
     async def get_by_order_id(self, *, session: AsyncSession, order_id: int) -> Payment | None:
-        result = await session.execute(select(Payment).where(Payment.order_id == order_id))
+        result = await session.execute(
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.created_date.desc(), Payment.id.desc())
+            .limit(1),
+        )
         return result.scalar_one_or_none()
 
     async def get_by_order_ids(self, *, session: AsyncSession, order_ids: list[int]) -> list[Payment]:
@@ -63,7 +68,7 @@ class PaymentRepository:
                 Payment.order_id == order_id,
                 Payment.status.in_(("unpaid", "pending", "waiting_for_capture", "authorized")),
             )
-            .order_by(Payment.created_date.desc())
+            .order_by(Payment.created_date.desc(), Payment.id.desc())
             .limit(1),
         )
         return result.scalar_one_or_none()

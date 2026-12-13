@@ -96,6 +96,7 @@ from source.repositories.order_status_history import OrderStatusHistoryRepositor
 from source.repositories.notification import NotificationRepository
 from source.repositories.push_subscription import PushSubscriptionRepository
 from source.repositories.payment import PaymentRepository
+from source.repositories.refund import RefundRepository
 from source.repositories.pickup_point import PickupPointRepository
 from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
 from source.repositories.product import ProductRepository
@@ -2868,6 +2869,7 @@ async def get_admin_order_detail(
     address_repository: FromDishka[AddressRepository] = None,
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
     payment_repository: FromDishka[PaymentRepository] = None,
+    refund_repository: FromDishka[RefundRepository] = None,
     order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
     delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ) -> AdminOrderDetailResponse:
@@ -2885,6 +2887,7 @@ async def get_admin_order_detail(
             address_repository=address_repository,
             pickup_point_repository=pickup_point_repository,
             payment_repository=payment_repository,
+            refund_repository=refund_repository,
             order_status_history_repository=order_status_history_repository,
             delivery_time_slot_repository=delivery_time_slot_repository,
             order_cache_service=order_cache_service,

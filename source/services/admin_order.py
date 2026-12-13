@@ -2,6 +2,8 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from source.config.settings import settings
+from source.repositories.loyalty import LoyaltyRepository
+from source.services.delivery_cache import DeliveryCacheService
 from source.services.notifications import customer_notification_enabled
 from source.errors.auth import (
     AdminAuthAccessDeniedError,
@@ -192,6 +194,7 @@ class AdminOrderService:
         address_repository,
         pickup_point_repository,
         payment_repository,
+        refund_repository,
         order_status_history_repository,
         order_cache_service,
         delivery_time_slot_repository,
@@ -204,7 +207,8 @@ class AdminOrderService:
         )
         if (
             cached_order is not None
-            and {"internal_comment", "delivery_date", "delivery_time_slot_label"}.issubset(cached_order.model_fields_set)
+            and (cached_order.payment is None or "refundable_amount" in cached_order.payment.model_fields_set)
+            and {"internal_comment", "delivery_date", "delivery_time_slot_label", "points_spent"}.issubset(cached_order.model_fields_set)
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom", "comment"}.issubset(cached_order.address.model_fields_set))
         ):
             return cached_order
@@ -215,6 +219,14 @@ class AdminOrderService:
 
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        refundable_amount = Decimal("0")
+        if (
+            payment is not None and payment.status == "paid"
+            and payment.refund_status not in {"pending", "refunded"}
+            and payment.provider_payment_id and not payment.provider_payment_id.startswith("robokassa-")
+        ):
+            reserved = await refund_repository.sum_refunded_by_payment_id(session=session, payment_id=payment.id)
+            refundable_amount = max(Decimal("0"), payment.amount - reserved)
         status_history = await order_status_history_repository.get_by_order_id(session=session, order_id=order.id)
         address = None
         if order.address_id is not None:
@@ -245,7 +257,7 @@ class AdminOrderService:
             address=self._build_address_response(address),
             pickup_point=self._build_pickup_point_response(pickup_point),
             items=[self._build_item_response(item) for item in order_items],
-            payment=self._build_payment_response(payment),
+            payment=self._build_payment_response(payment, refundable_amount=refundable_amount),
             status_history=[self._build_status_history_response(item) for item in status_history],
             comment=order.comment,
             internal_comment=getattr(order, "internal_comment", None),
@@ -253,6 +265,7 @@ class AdminOrderService:
             subtotal=order.subtotal,
             discount_amount=order.discount_amount,
             promo_discount_amount=order.promo_discount_amount,
+            points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=order),
             delivery_price=order.delivery_price,
             final_price=order.final_price,
             sync_status=order.sync_status,
@@ -373,6 +386,12 @@ class AdminOrderService:
         await order_cache_service.invalidate_my_orders(redis_service=redis_service, user_id=order.user_id)
         await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=order.user_id)
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=order.user_id)
+        if (
+            order.status in {"delivered", "completed"}
+            and old_status not in {"delivered", "completed"}
+            and getattr(order, "delivery_time_slot_id", None) is not None
+        ):
+            await DeliveryCacheService().invalidate_time_slots(redis_service=redis_service)
 
         return AdminOrderStatusResponse(
             id=order.id,
@@ -697,6 +716,8 @@ class AdminOrderService:
         await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=order.user_id)
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=order.user_id)
         await product_cache_service.invalidate_by_stock_changes(redis_service=redis_service, products=released_products)
+        if getattr(order, "delivery_time_slot_id", None) is not None:
+            await DeliveryCacheService().invalidate_time_slots(redis_service=redis_service)
 
         return AdminOrderActionResponse(
             message="Заказ отменён",
@@ -913,7 +934,7 @@ class AdminOrderService:
             final_price=item.final_price,
         )
 
-    def _build_payment_response(self, payment) -> AdminOrderPaymentResponse | None:
+    def _build_payment_response(self, payment, *, refundable_amount: Decimal) -> AdminOrderPaymentResponse | None:
         if payment is None:
             return None
         return AdminOrderPaymentResponse(
@@ -926,7 +947,8 @@ class AdminOrderService:
             paid_at=payment.paid_at,
             cancelled_at=payment.cancelled_at,
             refund_status=payment.refund_status,
-            payment_url=getattr(payment, "payment_url", None),
+            refundable_amount=refundable_amount,
+            payment_url=getattr(payment, "payment_url", None) if payment.status == "pending" else None,
             created_at=getattr(payment, "created_date", None),
             updated_at=getattr(payment, "updated_date", None),
         )

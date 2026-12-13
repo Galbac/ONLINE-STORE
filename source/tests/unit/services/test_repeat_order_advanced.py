@@ -151,6 +151,7 @@ async def test_repeat_order_empty_items_error(base_user, base_order):
 @pytest.mark.asyncio
 async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
     session = AsyncMock()
+    session.execute.return_value = MagicMock()
     session.info = {}
     redis_service = AsyncMock()
 
@@ -230,6 +231,7 @@ async def test_repeat_order_replace_cart_clears_existing(base_user, base_order):
 @pytest.mark.asyncio
 async def test_repeat_order_with_unavailable_product_warning(base_user, base_order):
     session = AsyncMock()
+    session.execute.return_value = MagicMock()
     session.info = {}
     redis_service = AsyncMock()
 
@@ -332,6 +334,7 @@ async def test_repeat_order_all_unavailable_raises_error(base_user, base_order):
     from source.errors.auth import RepeatOrderUnavailableError
 
     session = AsyncMock()
+    session.execute.return_value = MagicMock()
     session.info = {}
     order_repo = AsyncMock()
     order_repo.get_by_id.return_value = base_order

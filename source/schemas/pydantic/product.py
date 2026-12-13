@@ -231,6 +231,8 @@ class ProductSearchResponse(BaseModel):
     page: int
     limit: int
     pages: int
+    category_counts: dict[int, int] = Field(default_factory=dict)
+    price_upper_bound: Decimal | None = None
 
     @classmethod
     def build(
@@ -241,9 +243,13 @@ class ProductSearchResponse(BaseModel):
         total: int,
         page: int,
         limit: int,
+        category_counts: dict[int, int] | None = None,
+        price_upper_bound: Decimal | None = None,
     ) -> "ProductSearchResponse":
         return cls(
             query=query,
+            category_counts=category_counts or {},
+            price_upper_bound=price_upper_bound,
             items=items,
             total=total,
             page=page,

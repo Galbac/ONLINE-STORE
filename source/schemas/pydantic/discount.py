@@ -227,6 +227,8 @@ class AdminDiscountCreateRequest(BaseModel):
             raise ValueError("Необходимо выбрать хотя бы один товар")
         if self.type == "category" and not self.category_ids:
             raise ValueError("Необходимо выбрать хотя бы одну категорию")
+        if self.product_ids and self.category_ids:
+            raise ValueError("Выберите либо товары, либо категории")
         if self.type == "cart" and (self.product_ids or self.category_ids):
             raise ValueError("Скидка на корзину не должна содержать привязанные товары или категории")
         if self.discount_type == "percent" and not Decimal("1") <= self.discount_value <= Decimal("100"):

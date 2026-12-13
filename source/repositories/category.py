@@ -15,6 +15,7 @@ from source.schemas.pydantic.category import (
     CategoryShortResponse,
 )
 from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategoryListQueryParams
+from source.utils.search import text_matches
 
 
 class CategoryRepository:
@@ -23,9 +24,9 @@ class CategoryRepository:
         await session.execute(select(func.pg_advisory_xact_lock(lock_key)))
 
     def _available_products(self, store_id):
-        common = (Product.is_active.is_(True), Product.is_deleted.is_(False))
+        common = (Product.is_active.is_(True), Product.is_deleted.is_(False), Product.is_available.is_(True))
         if store_id is None:
-            return (*common, Product.is_available.is_(True), Product.stock_quantity > 0)
+            return (*common, Product.stock_quantity > 0)
         return (*common, exists(select(ProductStock.id).where(
             ProductStock.product_id == Product.id,
             ProductStock.pickup_point_id == store_id,
@@ -181,11 +182,10 @@ class CategoryRepository:
         if not query.include_deleted:
             statement = statement.where(Category.is_deleted.is_(False))
         if query.q is not None:
-            search_pattern = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    Category.name.ilike(search_pattern),
-                    Category.slug.ilike(search_pattern),
+                    text_matches(Category.name, query.q),
+                    text_matches(Category.slug, query.q),
                 ),
             )
         if query.parent_id is not None:
@@ -502,13 +502,12 @@ class CategoryRepository:
         query: str,
         limit: int = 4,
     ) -> list[Category]:
-        pattern = f"%{query}%"
         stmt = (
             select(Category)
             .where(
                 Category.is_active.is_(True),
                 Category.is_deleted.is_(False),
-                Category.name.ilike(pattern),
+                text_matches(Category.name, query),
             )
             .order_by(Category.sort_order.asc(), Category.name.asc())
             .limit(limit)

@@ -359,6 +359,12 @@ class OrderLoyaltyProgramDisabledError(Exception):
     pass
 
 
+class OrderLoyaltyBalanceChangedError(Exception):
+    def __init__(self, available_points: int):
+        self.available_points = available_points
+        super().__init__("Изменилось количество доступных бонусов")
+
+
 class OrderAlreadyPaidError(Exception):
     pass
 

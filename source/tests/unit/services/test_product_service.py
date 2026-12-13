@@ -139,7 +139,7 @@ class FakeProductRepository:
                 return build_product_detail_response(product)
         return None
 
-    async def get_similar_active(self, *, session, product_id: int, category_id: int | None, limit: int = 4):
+    async def get_similar_active(self, *, session, product_id: int, category_id: int | None, store_id=None, limit: int = 4):
         products = [
             product
             for product in self.products
@@ -199,14 +199,18 @@ class FakeProductRepository:
             for product in products[query.offset : query.offset + query.limit]
         ]
 
-    async def count_search_active(
+    async def get_search_summary(
         self,
         *,
         session,
         query: ProductSearchQueryParams,
         category_ids: set[int] | None = None,
     ):
-        return len(self._filter_search_products(query=query, category_ids=category_ids))
+        matches = self._filter_search_products(query=query, category_ids=category_ids)
+        counts = {}
+        for product in matches:
+            counts[product.category_id] = counts.get(product.category_id, 0) + 1
+        return len(matches), counts, max((p.price for p in matches), default=Decimal("0"))
 
     async def get_popular_active(
         self,
@@ -574,6 +578,7 @@ def build_product_response(product) -> ProductShortResponse:
         stock_display=build_stock_display(
             is_available=product.is_available,
             stock_quantity=product.stock_quantity,
+            unit=product.unit,
         ),
         category=product.category,
         created_at=product.created_at,
@@ -1181,6 +1186,8 @@ async def test_search_products_pagination() -> None:
     assert response.total == 3
     assert response.page == 2
     assert response.pages == 3
+    assert response.category_counts == {11: 3}
+    assert response.price_upper_bound == response.items[0].price
     assert [product.id for product in response.items] == [2]
 
 

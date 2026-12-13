@@ -19,7 +19,8 @@ from source.db.models.refund import Refund
 from source.db.models.stock_alert import StockAlert
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
-from source.repositories.order import CAPTURED_ORDER_PAYMENT_STATUSES
+from source.repositories.order import CAPTURED_ORDER_PAYMENT_STATUSES, PROFILE_ORDER_STATUS_GROUPS
+from source.utils.order import get_order_status_label
 from source.schemas.pydantic.admin_dashboard import (
     AdminAnalyticsResponse,
     AdminDashboardOrdersStats,
@@ -269,6 +270,8 @@ class AdminDashboardService:
         # Financial metrics
         captured_statuses = CAPTURED_ORDER_PAYMENT_STATUSES
         retained_statuses = ("paid", "partial_refunded")
+        cancelled_statuses = PROFILE_ORDER_STATUS_GROUPS["cancelled"]
+        completed_statuses = PROFILE_ORDER_STATUS_GROUPS["completed"]
         paid_orders = [o for o in orders if o.payment_status in captured_statuses]
         total_revenue = sum((o.final_price for o in paid_orders), Decimal("0.00"))
         gmv = sum((o.final_price for o in orders), Decimal("0.00"))
@@ -418,7 +421,7 @@ class AdminDashboardService:
         status_funnel = [
             StatusFunnelItem(
                 status=s,
-                label=status_labels.get(s, s.capitalize()),
+                label=status_labels.get(s) or get_order_status_label(s),
                 count=st_counts[s],
                 share_percent=round((st_counts[s] / orders_count * 100) if orders_count else 0, 1),
             )
@@ -476,7 +479,7 @@ class AdminDashboardService:
         ]
 
         # Top products & Category sales
-        order_ids = [o.id for o in paid_orders if o.status != "cancelled"]
+        order_ids = [o.id for o in paid_orders if o.status not in cancelled_statuses]
         top_products = []
         category_sales = []
         all_product_sales = Decimal("0.00")
@@ -632,10 +635,10 @@ class AdminDashboardService:
         customers_res = await session.execute(select(func.count(User.id)).where(User.role == "customer", User.is_deleted.is_(False)))
         total_customers = customers_res.scalar() or 0
 
-        period_buyers = {o.user_id for o in orders if o.payment_status in retained_statuses and o.status != "cancelled"}
+        period_buyers = {o.user_id for o in orders if o.payment_status in retained_statuses and o.status not in cancelled_statuses}
         repeat_res = await session.execute(
             select(Order.user_id, func.count(Order.id).label("user_orders"))
-            .where(Order.payment_status.in_(retained_statuses), Order.status != "cancelled",
+            .where(Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses),
                    Order.user_id.in_(period_buyers), Order.created_date <= datetime_to)
             .group_by(Order.user_id)
             .having(func.count(Order.id) >= 2)
@@ -672,7 +675,7 @@ class AdminDashboardService:
         )
 
         # Operations metrics
-        cancelled_orders = sum(1 for o in orders if o.status == "cancelled")
+        cancelled_orders = sum(1 for o in orders if o.status in cancelled_statuses)
         cancel_rate = round((cancelled_orders / orders_count * 100), 1) if orders_count else 0.0
 
         reviews_res = await session.execute(select(
@@ -692,10 +695,10 @@ class AdminDashboardService:
                 history_by_order.setdefault(history.order_id, {}).setdefault(history.status, history.created_date)
         durations = {"picking": [], "transit": [], "lifecycle": []}
         for order in paid_orders:
-            if order.status not in {"completed", "delivered"}:
+            if order.status not in completed_statuses:
                 continue
             events = history_by_order.get(order.id, {})
-            finished = events.get("delivered") or events.get("completed")
+            finished = events.get("delivered") or events.get("completed") or events.get("done")
             for key, start, end in [
                 ("picking", events.get("assembling"), events.get("assembled") or events.get("ready_for_pickup")),
                 ("transit", events.get("delivering") or events.get("in_delivery"), finished),
@@ -712,7 +715,7 @@ class AdminDashboardService:
         ).select_from(OrderStatusHistory).join(User, User.id == OrderStatusHistory.changed_by).join(
             Order, Order.id == OrderStatusHistory.order_id,
         ).where(
-            User.role == "courier", Order.status.in_(["delivered", "completed"]),
+            User.role == "courier", Order.status.in_(completed_statuses),
             OrderStatusHistory.status == "delivered",
             OrderStatusHistory.created_date.between(datetime_from, datetime_to),
         ).group_by(User.id, User.name).order_by(desc("delivered_count")).limit(5))
@@ -752,7 +755,7 @@ class AdminDashboardService:
                 func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
             )
             .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
-            .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status != "cancelled")
+            .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status.not_in(cancelled_statuses))
             .group_by(DeliveryZone.id, DeliveryZone.name)
             .order_by(desc("zone_amount"))
         )
@@ -788,7 +791,7 @@ class AdminDashboardService:
             .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
             .where(
                 PromoCodeUsage.created_date.between(datetime_from, datetime_to),
-                PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status != "cancelled",
+                PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status.not_in(cancelled_statuses),
             )
             .group_by(PromoCode.code, PromoCode.name)
             .order_by(desc("uses_cnt"))
@@ -929,7 +932,7 @@ class AdminDashboardService:
             func.sum(Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0)).label("spent"),
             func.max(Order.created_date).label("last_order"),
         ).select_from(Order).outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id).where(
-            Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
+            Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
         ).group_by(Order.user_id)
         user_orders_res = await session.execute(user_orders_stmt)
         try:
@@ -959,7 +962,7 @@ class AdminDashboardService:
             Order.user_id,
             func.date_trunc("month", func.timezone("Europe/Moscow", Order.created_date)).label("purchase_month"),
         ).where(
-            Order.payment_status.in_(retained_statuses), Order.status != "cancelled", Order.created_date <= datetime_to,
+            Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
         ).distinct())
         user_months = {}
         for user_id, purchase_month in purchase_months_res.all():

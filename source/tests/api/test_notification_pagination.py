@@ -10,6 +10,32 @@ from source.tests.api.test_profile_address_concurrency import address_database
 
 
 @pytest.mark.asyncio
+async def test_read_visible_notifications_does_not_consume_new_arrivals(address_database):
+    factory, user_id = address_database
+    repository = NotificationRepository()
+    async with factory() as session:
+        visible = await repository.create(
+            session=session, user_id=user_id, type="payment", title="Оплата", message="Чек",
+        )
+        late = await repository.create(
+            session=session, user_id=user_id, type="delivery", title="Доставка", message="Курьер",
+        )
+        for expected in [1, 0]:
+            assert await repository.mark_all_as_read(
+                session=session, user_id=user_id, notification_ids=[visible.id],
+            ) == expected
+        await session.commit()
+        await session.refresh(visible)
+        assert visible.is_read and visible.read_at is not None
+        remaining = await repository.get_by_user_id(
+            session=session, user_id=user_id, query=NotificationQueryParams(unread_only=True),
+        )
+        assert [row.id for row in remaining] == [late.id]
+        assert await repository.mark_all_as_read(session=session, user_id=user_id) == 1
+        assert await repository.count_unread_by_user_id(session=session, user_id=user_id) == 0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('unread_only,limit,records_count', [(False, 7, 47), (True, 11, 47), (False, 100, 1001), (True, 100, 1001)])
 async def test_notification_pages_have_stable_order_when_timestamps_are_equal(address_database, unread_only, limit, records_count):
     factory, user_id = address_database

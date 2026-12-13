@@ -12,6 +12,7 @@ from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
+from source.repositories.discount import DiscountRepository
 from source.schemas.pydantic.admin_product import (
     AdminProductCategoryResponse,
     AdminProductListItemResponse,
@@ -37,12 +38,29 @@ from source.schemas.pydantic.admin_dashboard import (
 )
 from source.schemas.pydantic.discount import DiscountProductsQueryParams
 from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent
+from source.utils.search import text_matches
+
+
+def _search_product_id(value: str) -> int | None:
+    if not value.isdecimal():
+        return None
+    product_id = int(value)
+    return product_id if 0 < product_id <= 2**63 - 1 else None
 
 
 class ProductRepository:
+    def _in_stock(self, store_id: int | None):
+        if store_id is None:
+            return Product.is_available.is_(True) & (Product.stock_quantity > 0)
+        return Product.is_available.is_(True) & exists(select(ProductStock.id).where(
+            ProductStock.product_id == Product.id,
+            ProductStock.pickup_point_id == store_id,
+            ProductStock.stock_quantity > 0,
+        ))
+
     def _store_prices(self, store_id: int | None):
         if store_id is None:
-            return Product.price, Product.old_price
+            return DiscountRepository.product_price(Product.price, Product.old_price), func.greatest(Product.price, Product.old_price)
         stock_price = select(ProductStock.price).where(
             ProductStock.product_id == Product.id,
             ProductStock.pickup_point_id == store_id,
@@ -51,9 +69,34 @@ class ProductRepository:
             ProductStock.product_id == Product.id,
             ProductStock.pickup_point_id == store_id,
         ).correlate(Product).scalar_subquery()
-        return func.coalesce(stock_price, Product.price), case(
-            (stock_price.is_not(None), stock_old_price), else_=Product.old_price,
-        )
+        price = func.coalesce(stock_price, Product.price)
+        old_price = case((stock_price.is_not(None), stock_old_price), else_=Product.old_price)
+        return DiscountRepository.product_price(price, old_price), func.greatest(price, old_price)
+
+    @staticmethod
+    def branch_prices():
+        price = func.coalesce(ProductStock.price, Product.price)
+        old_price = case((ProductStock.price.is_not(None), ProductStock.old_price), else_=Product.old_price)
+        return DiscountRepository.product_price(price, old_price), price, old_price
+
+    async def get_public_prices(self, *, session: AsyncSession, product_ids: list[int], store_id: int | None):
+        if store_id is None:
+            price, regular, old = DiscountRepository.product_price(Product.price, Product.old_price), Product.price, Product.old_price
+        else:
+            price, regular, old = self.branch_prices()
+        statement = select(
+            Product.id, price, regular, old,
+            Product.is_active & ~Product.is_deleted & Product.is_available,
+        ).where(Product.id.in_(product_ids))
+        if store_id is not None:
+            statement = statement.outerjoin(ProductStock, (
+                (ProductStock.product_id == Product.id) & (ProductStock.pickup_point_id == store_id)
+            ))
+        result = await session.execute(statement)
+        return {
+            product_id: (sale, max(current, previous or current) if sale < current else previous, available)
+            for product_id, sale, current, previous, available in result.all()
+        }
 
     def _store_assortment(self, statement, store_id: int | None):
         if store_id is None:
@@ -88,13 +131,12 @@ class ProductRepository:
         if query.sync_status is not None:
             statement = statement.where(Product.sync_status == query.sync_status)
         if query.q is not None:
-            search_pattern = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    Product.name.ilike(search_pattern),
-                    Product.article.ilike(search_pattern),
-                    Product.barcode.ilike(search_pattern),
-                    Product.external_1c_id.ilike(search_pattern),
+                    text_matches(Product.name, query.q),
+                    text_matches(Product.article, query.q),
+                    text_matches(Product.barcode, query.q),
+                    text_matches(Product.external_1c_id, query.q),
                 ),
             )
         return statement
@@ -311,22 +353,10 @@ class ProductRepository:
             Product.is_active.is_(True),
             Product.is_deleted.is_(False),
         )
-        if store_id is None:
-            statement = statement.where(Product.is_available.is_(True), Product.stock_quantity > 0)
+        statement = statement.where(self._in_stock(store_id))
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
 
-        if store_id is not None:
-            store_has_stock = exists(
-                select(ProductStock.id).where(
-                    ProductStock.product_id == Product.id,
-                    ProductStock.pickup_point_id == store_id,
-                    ProductStock.stock_quantity > 0,
-                ),
-            )
-            statement = statement.where(store_has_stock)
-
-        statement = self._store_assortment(statement, store_id)
         result = (await session.execute(statement)).one()
         discount_count = int(result.discount_count or 0)
         halal_count = int(result.halal_count or 0)
@@ -356,24 +386,9 @@ class ProductRepository:
         )
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
-        if query.store_id is not None and query.in_stock is not None:
-            store_has_stock = exists(
-                select(ProductStock.id).where(
-                    ProductStock.product_id == Product.id,
-                    ProductStock.pickup_point_id == query.store_id,
-                    ProductStock.stock_quantity > 0,
-                ),
-            )
-            statement = statement.where(store_has_stock if query.in_stock else ~store_has_stock)
-        elif query.in_stock is True:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
-        elif query.in_stock is False:
-            statement = statement.where(
-                (Product.is_available.is_(False)) | (Product.stock_quantity <= 0),
-            )
+        if query.in_stock is not None:
+            available = self._in_stock(query.store_id)
+            statement = statement.where(available if query.in_stock else ~available)
         if query.min_price is not None:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
@@ -394,24 +409,24 @@ class ProductRepository:
             if tag_val.lower() in ("halal", "халяль"):
                 statement = statement.where(
                     (Product.is_halal.is_(True))
-                    | Product.name.ilike(f"%{tag_val}%")
-                    | Product.description.ilike(f"%{tag_val}%")
-                    | Product.search_keywords.ilike(f"%{tag_val}%")
+                    | text_matches(Product.name, tag_val)
+                    | text_matches(Product.description, tag_val)
+                    | text_matches(Product.search_keywords, tag_val)
                 )
             else:
                 statement = statement.where(
-                    Product.name.ilike(f"%{tag_val}%")
-                    | Product.description.ilike(f"%{tag_val}%")
-                    | Product.search_keywords.ilike(f"%{tag_val}%")
+                    text_matches(Product.name, tag_val)
+                    | text_matches(Product.description, tag_val)
+                    | text_matches(Product.search_keywords, tag_val)
                 )
         if query.article is not None:
             article_val = query.article.strip()
             clean_val = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", article_val, flags=re.IGNORECASE).strip()
-            article_filters = [Product.article.ilike(f"%{article_val}%")]
+            article_filters = [text_matches(Product.article, article_val)]
             if clean_val and clean_val != article_val:
-                article_filters.append(Product.article.ilike(f"%{clean_val}%"))
-            if clean_val.isdigit():
-                article_filters.append(Product.id == int(clean_val))
+                article_filters.append(text_matches(Product.article, clean_val))
+            if (product_id := _search_product_id(clean_val)) is not None:
+                article_filters.append(Product.id == product_id)
             statement = statement.where(or_(*article_filters))
         return self._store_assortment(statement, query.store_id)
 
@@ -433,19 +448,18 @@ class ProductRepository:
 
     def _search_statement(self, *, query: ProductSearchQueryParams, category_ids: set[int] | None):
         price, old_price = self._store_prices(query.store_id)
-        search_pattern = f"%{query.q}%"
         clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", query.q, flags=re.IGNORECASE).strip()
         search_conditions = [
-            Product.name.ilike(search_pattern),
-            Product.description.ilike(search_pattern),
-            Product.article.ilike(search_pattern),
-            Product.barcode.ilike(search_pattern),
-            Product.search_keywords.ilike(search_pattern),
+            text_matches(Product.name, query.q),
+            text_matches(Product.description, query.q),
+            text_matches(Product.article, query.q),
+            text_matches(Product.barcode, query.q),
+            text_matches(Product.search_keywords, query.q),
         ]
         if clean_q and clean_q != query.q:
-            search_conditions.append(Product.article.ilike(f"%{clean_q}%"))
-        if clean_q.isdigit():
-            search_conditions.append(Product.id == int(clean_q))
+            search_conditions.append(text_matches(Product.article, clean_q))
+        if (product_id := _search_product_id(clean_q)) is not None:
+            search_conditions.append(Product.id == product_id)
 
         statement = (
             select(Product, Category)
@@ -461,39 +475,15 @@ class ProductRepository:
         if query.article is not None:
             article_val = query.article.strip()
             clean_art = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", article_val, flags=re.IGNORECASE).strip()
-            art_filters = [Product.article.ilike(f"%{article_val}%")]
+            art_filters = [text_matches(Product.article, article_val)]
             if clean_art and clean_art != article_val:
-                art_filters.append(Product.article.ilike(f"%{clean_art}%"))
-            if clean_art.isdigit():
-                art_filters.append(Product.id == int(clean_art))
+                art_filters.append(text_matches(Product.article, clean_art))
+            if (product_id := _search_product_id(clean_art)) is not None:
+                art_filters.append(Product.id == product_id)
             statement = statement.where(or_(*art_filters))
-        if query.store_id is not None and query.in_stock is not None:
-            store_has_stock = exists(
-                select(ProductStock.id).where(
-                    ProductStock.product_id == Product.id,
-                    ProductStock.pickup_point_id == query.store_id,
-                    ProductStock.stock_quantity > 0,
-                ),
-            )
-            statement = statement.where(store_has_stock if query.in_stock else ~store_has_stock)
-        elif query.in_stock is True:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
-        elif query.in_stock is False:
-            statement = statement.where(
-                (Product.is_available.is_(False)) | (Product.stock_quantity <= 0),
-            )
-        if query.has_discount is True:
-            statement = statement.where(
-                old_price.is_not(None),
-                old_price > price,
-            )
-        elif query.has_discount is False:
-            statement = statement.where(
-                (old_price.is_(None)) | (old_price <= price),
-            )
+        if query.in_stock is not None:
+            available = self._in_stock(query.store_id)
+            statement = statement.where(available if query.in_stock else ~available)
         if query.min_price is not None:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
@@ -505,15 +495,15 @@ class ProductRepository:
             if tag_val.lower() in ("halal", "халяль"):
                 statement = statement.where(
                     (Product.is_halal.is_(True))
-                    | Product.name.ilike(f"%{tag_val}%")
-                    | Product.description.ilike(f"%{tag_val}%")
-                    | Product.search_keywords.ilike(f"%{tag_val}%")
+                    | text_matches(Product.name, tag_val)
+                    | text_matches(Product.description, tag_val)
+                    | text_matches(Product.search_keywords, tag_val)
                 )
             else:
                 statement = statement.where(
-                    Product.name.ilike(f"%{tag_val}%")
-                    | Product.description.ilike(f"%{tag_val}%")
-                    | Product.search_keywords.ilike(f"%{tag_val}%")
+                    text_matches(Product.name, tag_val)
+                    | text_matches(Product.description, tag_val)
+                    | text_matches(Product.search_keywords, tag_val)
                 )
         return self._store_assortment(statement, query.store_id)
 
@@ -535,13 +525,13 @@ class ProductRepository:
                 ]
                 if clean_q and clean_q != query.q:
                     relevance_cases.append((Product.article == clean_q, 0))
-                if clean_q.isdigit():
-                    relevance_cases.append((Product.id == int(clean_q), 0))
+                if (product_id := _search_product_id(clean_q)) is not None:
+                    relevance_cases.append((Product.id == product_id, 0))
                 relevance_cases.extend([
-                    (Product.article.ilike(f"{query.q}%"), 1),
-                    (Product.name.ilike(f"%{query.q}%"), 2),
-                    (Product.search_keywords.ilike(f"%{query.q}%"), 3),
-                    (Product.description.ilike(f"%{query.q}%"), 4),
+                    (text_matches(Product.article, query.q, prefix=True), 1),
+                    (text_matches(Product.name, query.q), 2),
+                    (text_matches(Product.search_keywords, query.q), 3),
+                    (text_matches(Product.description, query.q), 4),
                 ])
                 return statement.order_by(
                     case(*relevance_cases, else_=5),
@@ -579,21 +569,8 @@ class ProductRepository:
         )
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
-        if query.store_id is not None and query.in_stock:
-            statement = statement.where(
-                exists(
-                    select(ProductStock.id).where(
-                        ProductStock.product_id == Product.id,
-                        ProductStock.pickup_point_id == query.store_id,
-                        ProductStock.stock_quantity > 0,
-                    ),
-                ),
-            )
-        elif query.in_stock:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
+        if query.in_stock:
+            statement = statement.where(self._in_stock(query.store_id))
         return self._store_assortment(statement, query.store_id).order_by(
             func.coalesce(sales.c.order_count, 0).desc(),
             func.coalesce(sales.c.units_sold, 0).desc(),
@@ -614,19 +591,8 @@ class ProductRepository:
         )
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
-        if query.store_id is not None:
-            statement = self._store_assortment(statement, query.store_id)
-            if query.in_stock:
-                statement = statement.where(exists(select(ProductStock.id).where(
-                    ProductStock.product_id == Product.id,
-                    ProductStock.pickup_point_id == query.store_id,
-                    ProductStock.stock_quantity > 0,
-                )))
-        elif query.in_stock:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
+        if query.in_stock:
+            statement = statement.where(self._in_stock(query.store_id))
         return self._store_assortment(statement, query.store_id)
 
     def _new_statement(
@@ -647,21 +613,8 @@ class ProductRepository:
         )
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
-        if query.store_id is not None and query.in_stock:
-            statement = statement.where(
-                exists(
-                    select(ProductStock.id).where(
-                        ProductStock.product_id == Product.id,
-                        ProductStock.pickup_point_id == query.store_id,
-                        ProductStock.stock_quantity > 0,
-                    ),
-                ),
-            )
-        elif query.in_stock:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
+        if query.in_stock:
+            statement = statement.where(self._in_stock(query.store_id))
         return self._store_assortment(statement, query.store_id)
 
     def _apply_discounted_sort(self, statement, *, query: ProductDiscountedQueryParams):
@@ -726,16 +679,50 @@ class ProductRepository:
             for product, category in result.all()
         ]
 
-    async def count_search_active(
+    async def get_search_summary(
         self,
         *,
         session: AsyncSession,
         query: ProductSearchQueryParams,
         category_ids: set[int] | None = None,
-    ) -> int:
-        products_subquery = self._search_statement(query=query, category_ids=category_ids).subquery()
-        result = await session.execute(select(func.count()).select_from(products_subquery))
-        return int(result.scalar_one())
+    ) -> tuple[int, dict[int, int], Decimal]:
+        # Count every switchable category with the current filters. Keep the price
+        # control's range independent of the current page and its own selection.
+        price, _ = self._store_prices(query.store_id)
+        matches = self._search_statement(
+            query=query.model_copy(update={"min_price": None, "max_price": None}),
+            category_ids=None,
+        ).with_only_columns(Product.category_id, Category.parent_id, price.label("price")).subquery()
+        count = func.count()
+        if query.min_price is not None:
+            count = count.filter(matches.c.price >= query.min_price)
+        if query.max_price is not None:
+            count = count.filter(matches.c.price <= query.max_price)
+        rows = (await session.execute(
+            select(matches.c.category_id, matches.c.parent_id, count, func.max(matches.c.price))
+            .group_by(matches.c.category_id, matches.c.parent_id),
+        )).all()
+
+        parents = {}
+        if any(parent_id is not None for _, parent_id, _, _ in rows):
+            parents = dict((await session.execute(
+                select(Category.id, Category.parent_id).where(
+                    Category.parent_id.is_not(None), Category.is_active.is_(True), Category.is_deleted.is_(False),
+                ),
+            )).all())
+        total = 0
+        counts: dict[int, int] = {}
+        maximum = Decimal("0.00")
+        for category_id, _, quantity, high in rows:
+            if category_ids is None or category_id in category_ids:
+                total += quantity
+                maximum = max(maximum, high or Decimal("0.00"))
+            seen = set()
+            while quantity and category_id is not None and category_id not in seen:
+                seen.add(category_id)
+                counts[category_id] = counts.get(category_id, 0) + quantity
+                category_id = parents.get(category_id)
+        return total, counts, maximum
 
     async def get_popular_active(
         self,
@@ -821,10 +808,7 @@ class ProductRepository:
         active_discount_exists = (
             select(Discount.id)
             .where(
-                Discount.is_active.is_(True),
-                Discount.is_deleted.is_(False),
-                or_(Discount.starts_at.is_(None), Discount.starts_at <= now),
-                or_(Discount.ends_at.is_(None), Discount.ends_at >= now),
+                *DiscountRepository.active_conditions(now),
                 or_(
                     Discount.type == "cart",
                     Discount.applicable_product_id == Product.id,
@@ -854,18 +838,8 @@ class ProductRepository:
         )
         if query.category_id is not None:
             statement = statement.where(Product.category_id == query.category_id)
-        if query.store_id is not None and query.in_stock:
-            statement = statement.where(
-                exists(
-                    select(ProductStock.id).where(
-                        ProductStock.product_id == Product.id,
-                        ProductStock.pickup_point_id == query.store_id,
-                        ProductStock.stock_quantity > 0,
-                    ),
-                ),
-            )
-        elif query.in_stock:
-            statement = statement.where(Product.is_available.is_(True), Product.stock_quantity > 0)
+        if query.in_stock:
+            statement = statement.where(self._in_stock(query.store_id))
         return self._store_assortment(statement, query.store_id)
 
     async def get_new_active(
@@ -1071,6 +1045,7 @@ class ProductRepository:
         session: AsyncSession,
         product_id: int,
         category_id: int | None,
+        store_id: int | None = None,
         limit: int = 4,
     ) -> list[ProductShortResponse]:
         statement = (
@@ -1084,6 +1059,8 @@ class ProductRepository:
             .order_by(Product.popularity.desc(), Product.name.asc())
             .limit(limit)
         )
+        if store_id is not None:
+            statement = statement.where(self._in_stock(store_id))
         if category_id is not None:
             statement = statement.where(Product.category_id == category_id)
         result = await session.execute(statement)
@@ -1113,19 +1090,10 @@ class ProductRepository:
         )
         if category_id is not None:
             statement = statement.where(Product.category_id == category_id)
-        if query.store_id is not None:
+        if query.in_stock:
+            statement = statement.where(self._in_stock(query.store_id))
+        else:
             statement = self._store_assortment(statement, query.store_id)
-            if query.in_stock:
-                statement = statement.where(exists(select(ProductStock.id).where(
-                    ProductStock.product_id == Product.id,
-                    ProductStock.pickup_point_id == query.store_id,
-                    ProductStock.stock_quantity > 0,
-                )))
-        elif query.in_stock:
-            statement = statement.where(
-                Product.is_available.is_(True),
-                Product.stock_quantity > 0,
-            )
         result = await session.execute(statement)
         return [
             self._build_product_response(product=product, category=category)
@@ -1138,13 +1106,7 @@ class ProductRepository:
             Product.is_active.is_(True), Product.is_deleted.is_(False),
         )
         store_id = session.info.get("store_id")
-        if store_id is None:
-            statement = statement.where(Product.is_available.is_(True), Product.stock_quantity > 0)
-        else:
-            statement = statement.where(exists(select(ProductStock.id).where(
-                ProductStock.product_id == Product.id, ProductStock.pickup_point_id == store_id,
-                ProductStock.stock_quantity > 0,
-            )))
+        statement = statement.where(self._in_stock(store_id))
         result = await session.execute(statement)
         return int(result.scalar_one())
 
@@ -1217,10 +1179,11 @@ class ProductRepository:
             min_quantity=product.min_quantity,
             quantity_step=product.quantity_step,
             is_halal=bool(getattr(product, "is_halal", False)),
-            is_available=product.is_available,
+            is_available=product.is_available and product.stock_quantity > 0,
             stock_display=build_stock_display(
                 is_available=product.is_available,
                 stock_quantity=product.stock_quantity,
+                unit=product.unit,
             ),
             category=product_category,
             created_at=product.created_date,
@@ -1286,7 +1249,7 @@ class ProductRepository:
             quantity_step=product.quantity_step,
             min_quantity=product.min_quantity,
             is_halal=bool(getattr(product, "is_halal", False)),
-            is_available=product.is_available,
+            is_available=product.is_available and product.stock_quantity > 0,
             stock_quantity=product.stock_quantity,
             stock_display=build_detailed_stock_display(
                 is_available=product.is_available,

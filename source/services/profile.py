@@ -93,20 +93,24 @@ class ProfileService:
                 cart_item_repository=cart_item_repository,
                 cart=cart,
             )
+            await cart_repository.clear_promo_code(session=session, cart=cart)
 
         current_cart_items = await cart_item_repository.get_by_cart_id(session=session, cart_id=cart.id)
         current_cart_quantities = {
             cart_item.product_id: cart_item.quantity
             for cart_item in current_cart_items
         }
+        products = await product_repository.get_by_ids(
+            session=session, product_ids=[item.product_id for item in order_items],
+        )
+        products = await StoreCatalogService().scope_products(
+            session=session, products=products, store_id=cart.store_id,
+        )
+        products_by_id = {product.id: product for product in products}
         warnings: list[RepeatOrderWarningResponse] = []
         added_items_count = 0
         for order_item in order_items:
-            product = await product_repository.get_by_id(session=session, product_id=order_item.product_id)
-            if product is not None:
-                product = (await StoreCatalogService().scope_products(
-                    session=session, products=[product], store_id=cart.store_id,
-                ))[0]
+            product = products_by_id.get(order_item.product_id)
             product_name = order_item.product_name
             if product is None:
                 warnings.append(
@@ -143,17 +147,24 @@ class ProfileService:
                         product_id=product.id,
                         product_name=product_name,
                         reason="Товара нет в наличии",
+                        requested_quantity=order_item.quantity,
+                        added_quantity=Decimal("0"),
                     ),
                 )
                 continue
             if quantity_to_add < order_item.quantity:
+                allow_partial = settings.orders.repeat_add_available_partial_quantity
                 warnings.append(
                     RepeatOrderWarningResponse(
                         product_id=product.id,
                         product_name=product_name,
-                        reason="Недостаточно остатка, добавлено доступное количество",
+                        reason="Недостаточно остатка, добавлено доступное количество" if allow_partial else "Недостаточно остатка",
+                        requested_quantity=order_item.quantity,
+                        added_quantity=quantity_to_add if allow_partial else Decimal("0"),
                     ),
                 )
+                if not allow_partial:
+                    continue
 
             await cart_service.add_product_to_cart(
                 session=session,
@@ -265,7 +276,7 @@ class ProfileService:
             session=session,
             user_id=user.id,
         )
-        orders_count = await order_repository.count_by_user_id(
+        order_stats = await order_repository.get_user_stats(
             session=session,
             user_id=user.id,
         )
@@ -287,11 +298,14 @@ class ProfileService:
                 email=user.email,
                 role=user.role,
                 is_active=user.is_active,
-                is_verified=False,
+                is_verified=bool(user.is_phone_verified),
             ),
             stats=ProfileStatsResponse(
-                orders_count=orders_count,
+                orders_count=order_stats.all_orders_count,
                 addresses_count=addresses_count,
+                paid_orders_count=order_stats.paid_orders_count,
+                total_spent=order_stats.total_spent,
+                average_order_value=order_stats.average_order_value,
             ),
             default_address=default_address,
             active_order=active_order,

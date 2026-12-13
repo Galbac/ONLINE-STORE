@@ -1,12 +1,14 @@
 from datetime import datetime, time
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import delete, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.db.models.push_subscription import PushSubscription
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.schemas.pydantic.admin_staff import AdminStaffListQueryParams
 from source.schemas.pydantic.user import AdminUserListQueryParams
+from source.utils.search import text_matches
 
 STAFF_ROLES = (
     UserRole.ADMIN,
@@ -141,6 +143,7 @@ class UserRepository:
         user.deleted_by = deleted_by
         user.updated_date = deleted_at
         session.add(user)
+        await session.execute(delete(PushSubscription).where(PushSubscription.user_id == user.id))
         await session.flush()
         await session.refresh(user)
         return user
@@ -186,12 +189,11 @@ class UserRepository:
     def _apply_admin_customer_filters(self, statement, *, query: AdminUserListQueryParams):
         statement = statement.where(User.role == UserRole.CUSTOMER)
         if query.q is not None:
-            search = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    User.name.ilike(search),
-                    User.phone.ilike(search),
-                    User.email.ilike(search),
+                    text_matches(User.name, query.q),
+                    text_matches(User.phone, query.q),
+                    text_matches(User.email, query.q),
                 ),
             )
         if query.is_active is not None:
@@ -211,12 +213,11 @@ class UserRepository:
     def _apply_admin_staff_filters(self, statement, *, query: AdminStaffListQueryParams):
         statement = statement.where(User.role.in_(STAFF_ROLES), User.is_deleted.is_(False))
         if query.q is not None:
-            search = f"%{query.q}%"
             statement = statement.where(
                 or_(
-                    User.name.ilike(search),
-                    User.phone.ilike(search),
-                    User.email.ilike(search),
+                    text_matches(User.name, query.q),
+                    text_matches(User.phone, query.q),
+                    text_matches(User.email, query.q),
                 ),
             )
         if query.role is not None:

@@ -6,10 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.services.store_catalog import StoreCatalogService
 from source.config.settings import settings
 from source.db.models.pickup_point import PickupPoint
+from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
 from source.errors.category import CategoryNotFoundError
 from source.errors.product import ProductNotFoundError
 from source.repositories.category import CategoryRepository
+from source.repositories.discount import DiscountRepository
 from source.repositories.product import ProductRepository
 from source.repositories.product_image import ProductImageRepository
 from source.schemas.pydantic.product import (
@@ -78,7 +80,7 @@ class ProductService:
             product_id=product.id,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.detail_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.detail_cache_ttl_seconds),
         )
         return response
 
@@ -121,7 +123,7 @@ class ProductService:
             slug=normalized_slug,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.slug_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.slug_cache_ttl_seconds),
         )
         return response
 
@@ -162,7 +164,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.list_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.list_cache_ttl_seconds),
         )
         return response
 
@@ -219,7 +221,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.list_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.list_cache_ttl_seconds),
         )
         return response
 
@@ -257,13 +259,15 @@ class ProductService:
             items=items,
             store_id=normalized_query.store_id,
         )
-        total = await product_repository.count_search_active(
+        total, category_counts, price_upper_bound = await product_repository.get_search_summary(
             session=session,
             query=normalized_query,
             category_ids=category_ids,
         )
         response = ProductSearchResponse.build(
             query=normalized_query.q,
+            category_counts=category_counts,
+            price_upper_bound=price_upper_bound,
             items=items,
             total=total,
             page=normalized_query.page,
@@ -273,7 +277,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.search_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.search_cache_ttl_seconds),
         )
         return response
 
@@ -326,7 +330,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.popular_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.popular_cache_ttl_seconds),
         )
         return response
 
@@ -374,7 +378,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.discounted_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.discounted_cache_ttl_seconds),
         )
         return response
 
@@ -418,7 +422,7 @@ class ProductService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.new_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.new_cache_ttl_seconds),
         )
         return response
 
@@ -458,7 +462,7 @@ class ProductService:
             product_id=product_id,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.products.similar_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.products.similar_cache_ttl_seconds),
         )
         return response
 
@@ -555,12 +559,15 @@ class ProductService:
                 session=session,
                 product_id=product.id,
                 category_id=product.category.id if product.category is not None else None,
+                store_id=query.store_id,
             )
 
         stores_stock: list[StoreStockResponse] = []
         if hasattr(session, "execute"):
             stores_stmt = (
-                select(ProductStock, PickupPoint)
+                select(ProductStock, PickupPoint, *ProductRepository.branch_prices())
+                .select_from(ProductStock)
+                .join(Product, ProductStock.product_id == Product.id)
                 .join(PickupPoint, ProductStock.pickup_point_id == PickupPoint.id)
                 .where(
                     ProductStock.product_id == product.id,
@@ -575,12 +582,12 @@ class ProductService:
                     store_id=pp.id,
                     store_name=pp.name,
                     address=pp.address,
-                    price=ps.price if ps.price is not None else product.price,
-                    old_price=ps.old_price if ps.price is not None else product.old_price,
+                    price=price,
+                    old_price=max(current, old or current) if price < current else old,
                     stock_quantity=ps.stock_quantity,
-                    is_available=ps.stock_quantity > 0,
+                    is_available=product.is_available and ps.stock_quantity > 0,
                 )
-                for ps, pp in stores_res.all()
+                for ps, pp, price, current, old in stores_res.all()
             ]
 
         product = (await self._attach_store_stock(session=session, items=[product], store_id=query.store_id))[0]

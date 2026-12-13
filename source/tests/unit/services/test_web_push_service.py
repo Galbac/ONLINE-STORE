@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
@@ -42,6 +44,12 @@ async def test_web_push_service_get_public_key():
     assert len(key) > 20
 
 
+@pytest.mark.parametrize("field,value", [("enabled", False), ("vapid_public_key", ""), ("vapid_private_key", "")])
+def test_push_key_is_only_advertised_when_delivery_is_configured(monkeypatch, field, value):
+    monkeypatch.setattr(settings.web_push, field, value)
+    assert not WebPushService().get_public_key()
+
+
 @pytest.mark.asyncio
 async def test_web_push_service_send_to_subscription_success():
     service = WebPushService()
@@ -68,6 +76,29 @@ async def test_web_push_service_send_to_subscription_success():
         )
         assert result is True
         mock_send.assert_called_once()
+        assert json.loads(mock_send.call_args.kwargs["payload_json"])["tag"] == "grocery_order_1001"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "tag", "expected"),
+    [
+        ("/profile/orders/1002", None, "grocery_order_1002"),
+        ("/profile/orders/1002", "courier", "courier"),
+        ("/profile/notifications", None, "grocery_push"),
+    ],
+)
+async def test_notification_group_keeps_explicit_tags_and_separates_orders(url, tag, expected):
+    service = WebPushService()
+    sub = PushSubscription(id=1, user_id=10, endpoint="https://push.example.com/sub/123",
+                           p256dh="test", auth="test", is_active=True)
+    with patch.object(service, "_send_webpush_sync") as send:
+        sent = await service.send_to_subscription(
+            session=MagicMock(), push_subscription_repository=FakePushSubscriptionRepository([sub]),
+            subscription=sub, title="Статус", body="Изменение заказа", url=url, tag=tag,
+        )
+        assert sent
+        assert json.loads(send.call_args.kwargs["payload_json"])["tag"] == expected
 
 
 @pytest.mark.asyncio

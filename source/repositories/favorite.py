@@ -122,8 +122,12 @@ class FavoriteRepository:
             min_quantity=product.min_quantity,
             quantity_step=product.quantity_step,
             is_halal=product.is_halal,
-            is_available=product.is_available and product.is_active and not product.is_deleted,
-            stock_display=build_stock_display(is_available=product.is_available and product.is_active and not product.is_deleted, stock_quantity=product.stock_quantity),
+            is_available=product.is_available and product.is_active and not product.is_deleted and product.stock_quantity > 0,
+            stock_display=build_stock_display(
+                is_available=product.is_available and product.is_active and not product.is_deleted,
+                stock_quantity=product.stock_quantity,
+                unit=product.unit,
+            ),
             category=product_category,
             created_at=product.created_date,
         )

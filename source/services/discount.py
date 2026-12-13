@@ -40,7 +40,7 @@ class DiscountService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.discounts.active_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.discounts.active_cache_ttl_seconds),
         )
         return response
 
@@ -65,7 +65,7 @@ class DiscountService:
             redis_service=redis_service,
             query_hash=query_hash,
             response=response,
-            ttl_seconds=settings.discounts.products_cache_ttl_seconds,
+            ttl_seconds=await DiscountRepository.cache_ttl(session, settings.discounts.products_cache_ttl_seconds),
         )
         return response
 

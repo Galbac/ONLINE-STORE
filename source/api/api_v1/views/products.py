@@ -346,10 +346,14 @@ async def get_search_suggestions(
         limit=4,
     )
 
-    search_params = ProductSearchQueryParams(q=query_str, limit=6, page=1)
+    store_id = session.info.get("store_id")
+    search_params = ProductSearchQueryParams(q=query_str, limit=6, page=1, store_id=store_id)
     matching_products = await product_repository.search_active(
         session=session,
         query=search_params,
+    )
+    matching_products = await StoreCatalogService().scope_responses(
+        session=session, items=matching_products, store_id=store_id,
     )
 
     return SearchSuggestionsResponse(
@@ -675,7 +679,7 @@ async def get_product_recommendations(
     product_repository: FromDishka[ProductRepository] = None,
 ) -> ProductRecommendationResponse:
     product = await product_repository.get_by_id(session=session, product_id=product_id)
-    if product is None:
+    if product is None or product.is_deleted or not product.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
     limit_count = limit.default if hasattr(limit, "default") else limit
