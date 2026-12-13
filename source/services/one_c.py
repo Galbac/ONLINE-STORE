@@ -1,4 +1,5 @@
 import base64
+import asyncio
 import binascii
 import json
 from decimal import Decimal
@@ -13,6 +14,7 @@ from source.db.models.product_stock import ProductStock
 from sqlalchemy import select, func
 from source.repositories.product_stock import ProductStockRepository
 from source.repositories.pickup_point import PickupPointRepository
+from source.repositories.order_item import OrderItemRepository
 
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OneCIntegrationDisabledError, OneCSyncAlreadyRunningError, OneCSyncError
@@ -50,6 +52,7 @@ from source.schemas.pydantic.one_c import (
     OneCStockImportRequest,
     OneCImportResultResponse,
 )
+from source.schemas.pydantic.one_c_bridge import OneCAvailabilityRequest, OneCAvailabilityResponse
 from source.services.admin_auth import STAFF_ROLES
 from source.services.admin_category import CategoryTreeService
 from source.utils.query_hash import build_query_hash
@@ -64,6 +67,56 @@ from source.utils.slug import generate_slug, normalize_slug
 
 
 class OneCIntegrationService:
+    async def validate_checkout(self, *, cart_items, products_by_id, warehouse_external_1c_id) -> None:
+        if not settings.one_c.checkout_validation_enabled:
+            return
+        if not settings.one_c.sync_enabled or not settings.one_c.api_url or not settings.one_c.api_token:
+            raise OneCSyncError("Проверка заказа в 1С не настроена")
+        from source.errors.auth import OrderPriceChangedError, OrderUnavailableItemsError
+
+        try:
+            payload = OneCAvailabilityRequest(
+                warehouse_external_1c_id=warehouse_external_1c_id,
+                items=[{
+                    "product_external_1c_id": products_by_id[item.product_id].external_1c_id,
+                    "quantity": item.quantity, "price": products_by_id[item.product_id].price,
+                    "unit": products_by_id[item.product_id].unit,
+                } for item in cart_items],
+            )
+        except ValueError:
+            raise OneCSyncError("Не настроено сопоставление товаров или склада с 1С") from None
+
+        def request_availability():
+            request = Request(
+                settings.one_c.api_url.rstrip("/") + "/availability",
+                data=payload.model_dump_json().encode(),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {settings.one_c.api_token}"},
+                method="POST",
+            )
+            try:
+                with urlopen(request, timeout=settings.one_c.checkout_timeout_seconds) as response:
+                    return OneCAvailabilityResponse.model_validate_json(response.read())
+            except (OSError, ValueError):
+                raise OneCSyncError("Не удалось проверить цену и остаток в 1С") from None
+
+        result = await asyncio.to_thread(request_availability)
+        if result.available and result.issues:
+            raise OneCSyncError("Противоречивый ответ проверки 1С")
+        if not result.available and not result.issues:
+            raise OneCSyncError("Не получены причины отказа 1С")
+        products_by_external_id = {p.external_1c_id: p for p in products_by_id.values()}
+        if any(str(issue.product_external_1c_id) not in products_by_external_id for issue in result.issues):
+            raise OneCSyncError("Ответ 1С содержит неизвестный товар")
+        if any(issue.reason == "price_changed" for issue in result.issues):
+            raise OrderPriceChangedError
+        if result.issues:
+            requested = {item.product_id: item.quantity for item in cart_items}
+            raise OrderUnavailableItemsError([{
+                "product_id": (product := products_by_external_id[str(issue.product_external_1c_id)]).id,
+                "name": product.name, "reason": "Товар недоступен в 1С или изменилось доступное количество",
+                "requested_quantity": requested[product.id], "available_quantity": issue.available_quantity,
+            } for issue in result.issues])
+
     async def mark_order_pending_sync(self, *, order) -> None:
         order.sync_status = "pending"
 
@@ -74,6 +127,9 @@ class OneCIntegrationService:
         await self.mark_order_cancel_pending_sync(order=order)
 
     async def sync_order(self, *, payload: dict) -> dict:
+        return await asyncio.to_thread(self._sync_order, payload=payload)
+
+    def _sync_order(self, *, payload: dict) -> dict:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -105,6 +161,9 @@ class OneCIntegrationService:
             raise OneCSyncError("Некорректный ответ от 1С") from error
 
     async def health_check(self, *, timeout_seconds: int) -> None:
+        return await asyncio.to_thread(self._health_check, timeout_seconds=timeout_seconds)
+
+    def _health_check(self, *, timeout_seconds: int) -> None:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -125,6 +184,9 @@ class OneCIntegrationService:
 
 class OneCClient:
     async def sync_order(self, *, payload: dict) -> dict:
+        return await asyncio.to_thread(self._sync_order, payload=payload)
+
+    def _sync_order(self, *, payload: dict) -> dict:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -156,6 +218,9 @@ class OneCClient:
             raise OneCSyncError("Некорректный ответ от 1С") from error
 
     async def fetch_products(self, *, full_sync: bool = False) -> OneCProductImportRequest:
+        return await asyncio.to_thread(self._fetch_products, full_sync=full_sync)
+
+    def _fetch_products(self, *, full_sync: bool = False) -> OneCProductImportRequest:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -185,6 +250,9 @@ class OneCClient:
         return OneCProductImportRequest.model_validate(payload)
 
     async def fetch_prices(self, *, full_sync: bool = False) -> OneCPriceImportRequest:
+        return await asyncio.to_thread(self._fetch_prices, full_sync=full_sync)
+
+    def _fetch_prices(self, *, full_sync: bool = False) -> OneCPriceImportRequest:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -214,6 +282,9 @@ class OneCClient:
         return OneCPriceImportRequest.model_validate(payload)
 
     async def fetch_stocks(self, *, full_sync: bool = False) -> OneCStockImportRequest:
+        return await asyncio.to_thread(self._fetch_stocks, full_sync=full_sync)
+
+    def _fetch_stocks(self, *, full_sync: bool = False) -> OneCStockImportRequest:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
@@ -861,7 +932,8 @@ class ProductSyncService:
             product.name = item.name
             product.article = item.sku
             product.barcode = item.barcode
-            product.category_id = category_id
+            if not (item.preserve_existing_category and item.category_external_1c_id is None):
+                product.category_id = category_id
             product.unit = item.unit
             product.product_type = item.product_type
             product.quantity_step = item.quantity_step
@@ -1073,6 +1145,7 @@ class ProductStockSyncService:
         updated_products = []
         movement_payloads: list[dict] = []
         seen_batch_keys: set[tuple[str, str | None]] = set()
+        pending_by_snapshot: dict[tuple[int, datetime], dict] = {}
 
         for item in data.items:
             item_errors = self._validate_item(item=item)
@@ -1121,20 +1194,39 @@ class ProductStockSyncService:
                 previous_store_stock = await stock_repository.get_by_product_and_point(
                     session=session, product_id=product.id, pickup_point_id=pickup_point.id,
                 )
+                if (
+                    item.deduct_unmirrored_site_orders and previous_store_stock is not None
+                    and previous_store_stock.stock_updated_at is not None
+                    and item.source_snapshot_at < previous_store_stock.stock_updated_at
+                ):
+                    skipped += 1
+                    continue
+                stock_quantity = item.stock_quantity
+                reserved_quantity = item.reserved_quantity if item.reserved_quantity is not None else Decimal(0)
+                if item.deduct_unmirrored_site_orders:
+                    snapshot_key = (pickup_point.id, item.source_snapshot_at)
+                    if snapshot_key not in pending_by_snapshot:
+                        pending_by_snapshot[snapshot_key] = await OrderItemRepository().get_unmirrored_reservations(
+                            session=session, product_ids=[p.id for p in products],
+                            store_id=pickup_point.id, snapshot_at=item.source_snapshot_at,
+                        )
+                    pending_quantity = pending_by_snapshot[snapshot_key].get(product.id, Decimal(0))
+                    stock_quantity = max(Decimal(0), stock_quantity - pending_quantity)
+                    reserved_quantity += pending_quantity
                 previous_quantity = previous_store_stock.stock_quantity if previous_store_stock else Decimal("0")
-                if previous_quantity != item.stock_quantity:
+                if previous_quantity != stock_quantity:
                     movement_payloads.append({
                         "product_id": product.id, "user_id": None, "operation": "set",
-                        "quantity": item.stock_quantity, "previous_stock_quantity": previous_quantity,
-                        "new_stock_quantity": item.stock_quantity, "old_quantity": previous_quantity,
-                        "new_quantity": item.stock_quantity, "low_stock_threshold": product.low_stock_threshold,
+                        "quantity": stock_quantity, "previous_stock_quantity": previous_quantity,
+                        "new_stock_quantity": stock_quantity, "old_quantity": previous_quantity,
+                        "new_quantity": stock_quantity, "low_stock_threshold": product.low_stock_threshold,
                         "source": "1c", "warehouse_external_1c_id": item.warehouse_external_1c_id,
                         "created_at": now, "reason": "1C warehouse stock import",
                     })
                 await stock_repository.upsert_stock(
                     session=session, product_id=product.id, pickup_point_id=pickup_point.id,
-                    stock_quantity=item.stock_quantity,
-                    reserved_quantity=item.reserved_quantity if item.reserved_quantity is not None else 0,
+                    stock_quantity=stock_quantity,
+                    reserved_quantity=reserved_quantity,
                     low_stock_threshold=product.low_stock_threshold,
                 )
                 # Global fields remain an aggregate for integrations using the legacy contract.

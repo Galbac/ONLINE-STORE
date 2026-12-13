@@ -50,6 +50,7 @@ from source.errors.auth import (
     OrderPaymentMethodUnavailableError,
     OrderLoyaltyProgramDisabledError,
     OrderLoyaltyBalanceChangedError,
+    OneCSyncError,
 )
 from source.errors.delivery import (
     DeliveryMinOrderAmountError,
@@ -658,6 +659,11 @@ async def create_order(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Точка самовывоза неактивна") from error
     except DeliveryTimeSlotUnavailableError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Временной интервал недоступен") from error
+    except OneCSyncError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось проверить цены и остатки в 1С. Повторите оформление позже",
+        ) from error
     except OrderPriceChangedError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

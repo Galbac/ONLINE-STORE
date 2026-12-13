@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.order import Order
@@ -7,6 +7,20 @@ from source.repositories.order import ACTIVE_ORDER_STATUSES
 
 
 class OrderItemRepository:
+    async def get_unmirrored_reservations(self, *, session, product_ids, store_id, snapshot_at):
+        statement = (
+            select(OrderItem.product_id, func.sum(OrderItem.quantity))
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(
+                OrderItem.product_id.in_(product_ids),
+                func.coalesce(Order.fulfilling_store_id, Order.pickup_point_id) == store_id,
+                Order.status.notin_(("draft", "cancelled", "canceled")),
+                or_(Order.external_1c_id.is_(None), Order.last_sync_at.is_(None), Order.last_sync_at >= snapshot_at),
+            )
+            .group_by(OrderItem.product_id)
+        )
+        return dict((await session.execute(statement)).all())
+
     async def bulk_create(self, *, session: AsyncSession, items: list[dict]) -> list[OrderItem]:
         order_items = [OrderItem(**item) for item in items]
         session.add_all(order_items)

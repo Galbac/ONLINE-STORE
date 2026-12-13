@@ -51,6 +51,7 @@ class OneCProductImportItem(BaseModel):
     min_quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
     is_active: bool = True
     is_available: bool = True
+    preserve_existing_category: bool = False
 
     @field_validator("external_1c_id", "name", "sku", "barcode", "category_external_1c_id", "unit", mode="before")
     @classmethod
@@ -109,6 +110,17 @@ class OneCStockImportItem(BaseModel):
     stock_quantity: Decimal = Field(max_digits=12, decimal_places=3)
     reserved_quantity: Decimal | None = Field(default=None, max_digits=12, decimal_places=3)
     warehouse_external_1c_id: str | None = Field(default=None, max_length=100)
+    deduct_unmirrored_site_orders: bool = False
+    source_snapshot_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_snapshot(self):
+        if self.deduct_unmirrored_site_orders and (
+            not self.warehouse_external_1c_id or self.source_snapshot_at is None
+            or self.source_snapshot_at.utcoffset() is None
+        ):
+            raise ValueError("Для учёта резервов сайта нужны склад и время снимка с часовым поясом")
+        return self
 
     @field_validator("product_external_1c_id", "warehouse_external_1c_id", mode="before")
     @classmethod

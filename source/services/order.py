@@ -760,6 +760,12 @@ class OrderService:
         if unavailable_items:
             raise OrderUnavailableItemsError(unavailable_items)
 
+        if settings.one_c.checkout_validation_enabled:
+            await one_c_integration_service.validate_checkout(
+                cart_items=cart_items, products_by_id=products_by_id,
+                warehouse_external_1c_id=fulfillment_point.external_1c_id,
+            )
+
         if (
             data.delivery_time_slot_id is not None
             and data.delivery_date is not None

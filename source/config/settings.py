@@ -398,6 +398,8 @@ class OneCSettings(BaseSettings):
     orders_pending_default_limit: int = Field(default=50, alias="ONE_C_ORDERS_PENDING_DEFAULT_LIMIT")
     orders_pending_max_limit: int = Field(default=200, alias="ONE_C_ORDERS_PENDING_MAX_LIMIT")
     external_order_id_required: bool = Field(default=True, alias="ONE_C_EXTERNAL_ORDER_ID_REQUIRED")
+    checkout_validation_enabled: bool = Field(default=False, alias="ONE_C_CHECKOUT_VALIDATION_ENABLED")
+    checkout_timeout_seconds: int = Field(default=8, ge=1, le=30, alias="ONE_C_CHECKOUT_TIMEOUT_SECONDS")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
