@@ -11,7 +11,7 @@ class AuthRegisterInteractor:
         *,
         session: AsyncSession,
         auth_service: AuthService,
-        redis_service: RedisService | None = None,
+        redis_service: RedisService,
         data: UserRegisterRequest,
     ) -> RegisterAuthResponse:
         return await auth_service.register_user(

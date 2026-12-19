@@ -128,7 +128,6 @@ async def test_update_admin_document_success(service, sample_doc, admin_user, pe
     repo.update.return_value = updated_doc
 
     update_req = AdminLegalDocumentUpdateRequest(
-        title="Новая Публичная Оферта",
         content_html="<h2>Обновленный заголовок</h2><p>Новый текст</p>",
     )
 
@@ -143,7 +142,8 @@ async def test_update_admin_document_success(service, sample_doc, admin_user, pe
         audit_log_service=audit_log_service,
     )
 
-    assert res.title == "Новая Публичная Оферта"
+    assert res.title == "Публичная оферта"
+    assert "title" not in repo.update.call_args.kwargs
     assert res.content_html == "<h2>Обновленный заголовок</h2><p>Новый текст</p>"
     commiter.commit.assert_called_once()
     audit_log_service.log_action.assert_called_once()

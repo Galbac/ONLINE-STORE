@@ -3,10 +3,10 @@ import io
 from datetime import datetime, UTC
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
 from source.config.settings import settings
@@ -87,21 +87,25 @@ async def get_orders_for_assembly(
     current_user: User = Depends(require_permission("admin:orders:pick")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
 ) -> AdminOrderListResponse:
     conditions = [Order.status.in_(["paid", "confirmed", "assembling"])]
     if getattr(current_user, "assigned_pickup_point_id", None) is not None:
         conditions.append(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
 
+    total = await session.scalar(select(func.count(Order.id)).where(*conditions)) or 0
     stmt = (
         select(Order)
         .where(*conditions)
-        .order_by(Order.created_date.asc())
-        .limit(100)
+        .order_by(Order.created_date.asc(), Order.id.asc())
+        .offset((page - 1) * limit)
+        .limit(limit)
     )
     result = await session.execute(stmt)
     orders = list(result.scalars().all())
     items = [order_repository._build_admin_order_response(o) for o in orders]
-    return AdminOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
+    return AdminOrderListResponse(items=items, total=total, page=page, limit=limit, pages=(total + limit - 1) // limit)
 
 
 @router.post(
@@ -232,6 +236,8 @@ async def get_courier_orders_queue(
     current_user: User = Depends(require_permission("admin:orders:deliver")),
     session: FromDishka[AsyncSession] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
 ) -> CourierOrderListResponse:
     conditions = [
         Order.delivery_type == "delivery",
@@ -240,11 +246,13 @@ async def get_courier_orders_queue(
     if getattr(current_user, "assigned_pickup_point_id", None) is not None:
         conditions.append(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
 
+    total = await session.scalar(select(func.count(Order.id)).where(*conditions)) or 0
     stmt = (
         select(Order)
         .where(*conditions)
-        .order_by(Order.created_date.asc())
-        .limit(100)
+        .order_by(Order.created_date.asc(), Order.id.asc())
+        .offset((page - 1) * limit)
+        .limit(limit)
     )
     result = await session.execute(stmt)
     orders = list(result.scalars().all())
@@ -266,7 +274,7 @@ async def get_courier_orders_queue(
             address=delivery_address, comment=order.comment,
             leave_at_door=bool(order.leave_at_door), dont_ring_doorbell=bool(order.dont_ring_doorbell),
         ))
-    return CourierOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
+    return CourierOrderListResponse(items=items, total=total, page=page, limit=limit, pages=(total + limit - 1) // limit)
 
 
 @router.post(

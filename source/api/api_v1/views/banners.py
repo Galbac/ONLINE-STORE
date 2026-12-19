@@ -2,7 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.api.dependencies import require_permission
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -38,10 +38,13 @@ async def get_admin_banners(
     session: FromDishka[AsyncSession] = None,
     banner_repository: FromDishka[BannerRepository] = None,
     banner_service: FromDishka[BannerService] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
 ) -> BannerListResponse:
     return await banner_service.get_all_banners(
         session=session,
         banner_repository=banner_repository,
+        page=page, limit=limit,
     )
 
 

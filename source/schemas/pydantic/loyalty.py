@@ -18,3 +18,7 @@ class LoyaltyResponse(BaseModel):
     level: str = "Базовый"
     cashback_percent: int = 5
     transactions: list[LoyaltyTransactionResponse]
+    total: int = 0
+    page: int = 1
+    limit: int = 20
+    pages: int = 0

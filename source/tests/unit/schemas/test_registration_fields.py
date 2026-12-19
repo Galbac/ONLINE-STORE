@@ -31,3 +31,17 @@ def test_registration_name_cannot_be_empty_after_trimming(name):
     data = {**payload(UserRegisterRequest), "name": name}
     with pytest.raises(ValidationError):
         UserRegisterRequest(phone="+79995551234", **data)
+
+
+@pytest.mark.parametrize("password", ["Short1a", "12345678", "толькоцифры1", "ЗАГЛАВНЫЕ1", "БезЦифрТут"])
+def test_registration_rejects_password_missing_a_requirement(password):
+    data = {**payload(UserRegisterRequest), "password": password}
+    with pytest.raises(ValidationError) as error:
+        UserRegisterRequest(phone="+79995551234", **data)
+    assert error.value.errors()[0]["loc"] == ("password",)
+
+
+@pytest.mark.parametrize("password", ["Пароль12", "Abcd1234"])
+def test_registration_accepts_password_with_all_requirements(password):
+    data = {**payload(UserRegisterRequest), "password": password}
+    assert UserRegisterRequest(phone="+79995551234", **data).password == password

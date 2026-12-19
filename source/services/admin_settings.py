@@ -104,7 +104,7 @@ class AdminSettingsService:
             validate_free_delivery_threshold(update_fields["min_order_amount"], delivery_settings.free_from_amount)
 
         store_fields = {
-            "legal_name", "inn", "ogrn", "phone_verification_method",
+            "legal_name", "inn", "ogrn", "phone_verification_method", "registration_verification_methods",
             "shop_name",
             "phone",
             "email",
@@ -114,9 +114,6 @@ class AdminSettingsService:
             "online_payment_enabled",
             "pay_on_delivery_enabled",
             "maintenance_mode",
-            "privacy_policy_url",
-            "user_agreement_url",
-            "personal_data_consent_url",
             "payment_provider",
             "robokassa_merchant_login",
             "robokassa_password_1",
@@ -242,6 +239,7 @@ class AdminSettingsService:
             inn=getattr(store_settings, "inn", None),
             ogrn=getattr(store_settings, "ogrn", None),
             phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
+            registration_verification_methods=getattr(store_settings, "registration_verification_methods", None) or ["email"],
             shop_name=store_settings.shop_name,
             phone=store_settings.phone,
             email=store_settings.email,
@@ -258,9 +256,6 @@ class AdminSettingsService:
             pay_on_delivery_enabled=store_settings.pay_on_delivery_enabled,
             min_order_amount=delivery_settings.min_order_amount,
             maintenance_mode=store_settings.maintenance_mode,
-            privacy_policy_url=getattr(store_settings, "privacy_policy_url", "/privacy"),
-            user_agreement_url=getattr(store_settings, "user_agreement_url", "/offer"),
-            personal_data_consent_url=getattr(store_settings, "personal_data_consent_url", "/personal-data-consent"),
             payment_provider=getattr(store_settings, "payment_provider", "yookassa") or "yookassa",
             robokassa_merchant_login=getattr(store_settings, "robokassa_merchant_login", None),
             robokassa_password_1_configured=bool(getattr(store_settings, "robokassa_password_1", None)),

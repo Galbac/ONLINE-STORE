@@ -49,16 +49,21 @@ class LoyaltyRepository:
         *,
         session: AsyncSession,
         user_id: int,
-        limit: int = 50,
-    ) -> list[LoyaltyTransaction]:
+        page: int,
+        limit: int,
+    ) -> tuple[list[LoyaltyTransaction], int]:
+        total = await session.scalar(
+            select(func.count(LoyaltyTransaction.id)).where(LoyaltyTransaction.user_id == user_id)
+        ) or 0
         stmt = (
             select(LoyaltyTransaction)
             .where(LoyaltyTransaction.user_id == user_id)
-            .order_by(desc(LoyaltyTransaction.created_date))
+            .order_by(desc(LoyaltyTransaction.created_date), desc(LoyaltyTransaction.id))
+            .offset((page - 1) * limit)
             .limit(limit)
         )
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return list(result.scalars().all()), total
 
     async def add_transaction(
         self,

@@ -1,11 +1,20 @@
 import asyncio
 import json
+import logging
 import re
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from source.config.settings import settings
-from source.errors.auth import PhoneVerificationUnavailableError
+from source.errors.auth import PhoneNumberRejectedError, PhoneVerificationUnavailableError
+
+
+logger = logging.getLogger(__name__)
+
+
+def _provider_code(result: object) -> str:
+    value = str(result.get("status_code")) if isinstance(result, dict) else ""
+    return value if re.fullmatch(r"[0-9]{3}", value) else "invalid"
 
 
 class SmsService:
@@ -29,8 +38,13 @@ class SmsService:
         try:
             result = await asyncio.to_thread(send)
         except Exception as error:
+            logger.warning("SMS.ru callcheck/%s failed: %s", action, type(error).__name__)
             raise PhoneVerificationUnavailableError from error
-        if not isinstance(result, dict) or result.get("status") != "OK" or str(result.get("status_code")) != "100":
+        code = _provider_code(result)
+        if code != "100" or result.get("status") != "OK":
+            logger.warning("SMS.ru callcheck/%s rejected: status_code=%s", action, code)
+            if action == "add" and code == "202":
+                raise PhoneNumberRejectedError("Неверный номер телефона. Проверьте цифры или укажите другой номер.")
             raise PhoneVerificationUnavailableError
         return result
 
@@ -61,16 +75,28 @@ class SmsService:
             request = Request(settings.sms.api_url, data=urlencode({
                 "api_id": settings.sms.api_id, "to": recipient,
                 "msg": message, "json": "1",
+                **({"from": settings.sms.sender.strip()} if settings.sms.sender.strip() else {}),
             }).encode(), method="POST")
             with urlopen(request, timeout=10) as response:
                 result = json.load(response)
-            if not isinstance(result, dict) or result.get("status_code") != 100:
-                raise PhoneVerificationUnavailableError
-            delivery = result.get("sms", {}).get(recipient, {})
-            if delivery.get("status_code") != 100 or not delivery.get("sms_id"):
-                raise PhoneVerificationUnavailableError
+            code = _provider_code(result)
+            stage = "sms/send"
+            if code == "100":
+                deliveries = result.get("sms")
+                delivery = deliveries.get(recipient) if isinstance(deliveries, dict) else None
+                code = _provider_code(delivery)
+                if code == "100" and delivery.get("sms_id"):
+                    return
+                stage = "recipient"
+            logger.warning("SMS.ru %s rejected: status_code=%s", stage, code)
+            if code == "202":
+                raise PhoneNumberRejectedError("На этот номер нельзя отправить СМС. Проверьте номер или укажите другой.")
+            raise PhoneVerificationUnavailableError
 
         try:
             await asyncio.to_thread(send)
+        except (PhoneNumberRejectedError, PhoneVerificationUnavailableError):
+            raise
         except Exception as error:
+            logger.warning("SMS.ru sms/send failed: %s", type(error).__name__)
             raise PhoneVerificationUnavailableError from error

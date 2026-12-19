@@ -2,11 +2,12 @@ import json
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs
 
 import pytest
 
 from source.config.settings import SmsSettings, settings
-from source.errors.auth import PhoneVerificationUnavailableError, PhoneOtpInvalidError
+from source.errors.auth import PhoneNumberRejectedError, PhoneVerificationUnavailableError, PhoneOtpInvalidError
 from source.services.sms import SmsService
 from source.services.user import UserService
 
@@ -87,6 +88,7 @@ async def test_phone_call_requires_confirmed_provider_status(monkeypatch, config
     result = await service.send_phone_verification_otp(
         redis_service=redis, user=user, ip_address="127.0.0.1", method="call",
     )
+    assert result.verification_method == "call"
     assert result.call_phone == "+78000000000"
     redis.set.assert_awaited_once_with("phone_call:11:+79990000003", "test-123", ttl_seconds=300)
     redis.get.return_value = "test-123"
@@ -101,3 +103,50 @@ async def test_phone_call_requires_confirmed_provider_status(monkeypatch, config
     await service.verify_phone_otp(**params)
     assert user.is_phone_verified
     redis.delete.assert_awaited_once_with("phone_call:11:+79990000003")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sender", ["", "Store"])
+async def test_sms_sender_and_anonymous_rejection_log(monkeypatch, configured, caplog, sender):
+    monkeypatch.setattr(settings.sms, "sender", sender)
+    requests = []
+
+    def send(request, timeout):
+        requests.append(parse_qs(request.data.decode()))
+        result = {"status_code": 100, "sms": {"79990000003": {"status_code": 221, "sms_id": "test"}}}
+        return BytesIO(json.dumps(result).encode())
+
+    monkeypatch.setattr("source.services.sms.urlopen", send)
+    with pytest.raises(PhoneVerificationUnavailableError):
+        await SmsService().send_code(phone="+79990000003", code="8542")
+    assert requests[0].get("from") == ([sender] if sender else None)
+    assert "status_code=221" in caplog.text
+    for secret in ("79990000003", "8542", "test-only"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [202, "202"])
+async def test_invalid_call_number_is_not_a_provider_outage(monkeypatch, configured, code):
+    def send(request, timeout):
+        return BytesIO(json.dumps({"status": "ERROR", "status_code": code}).encode())
+
+    monkeypatch.setattr("source.services.sms.urlopen", send)
+    with pytest.raises(PhoneNumberRejectedError, match="Неверный номер телефона"):
+        await SmsService().start_call("+79990000003")
+    with pytest.raises(PhoneVerificationUnavailableError):
+        await SmsService().call_status("test-check")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [
+    {"status_code": 202},
+    {"status_code": 100, "sms": {"79990000003": {"status_code": "202"}}},
+])
+async def test_invalid_sms_recipient_is_reported(monkeypatch, configured, response):
+    def send(request, timeout):
+        return BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr("source.services.sms.urlopen", send)
+    with pytest.raises(PhoneNumberRejectedError, match="нельзя отправить СМС"):
+        await SmsService().send_code(phone="+79990000003", code="8542")

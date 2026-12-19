@@ -114,7 +114,7 @@ async def test_admin_update_legal_document_success():
     )
     service.update_admin_document.return_value = updated
 
-    payload = AdminLegalDocumentUpdateRequest(title="Обновленная оферта", content_html="<h2>Новый текст</h2>")
+    payload = AdminLegalDocumentUpdateRequest(content_html="<h2>Новый текст</h2>")
 
     res = await unwrap(update_admin_legal_document)(
         slug="offer",
@@ -128,5 +128,5 @@ async def test_admin_update_legal_document_success():
         commiter=commiter,
     )
 
-    assert res.title == "Обновленная оферта"
+    assert res.title == "Публичная оферта"
     assert res.content_html == "<h2>Новый текст</h2>"

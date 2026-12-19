@@ -507,5 +507,9 @@ class PhoneOtpExpiredError(Exception):
     pass
 
 
+class PhoneNumberRejectedError(Exception):
+    pass
+
+
 class PhoneVerificationUnavailableError(Exception):
     pass

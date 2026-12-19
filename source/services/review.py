@@ -30,31 +30,13 @@ class ReviewService:
         session: AsyncSession,
         review_repository: ProductReviewRepository,
         product_id: int,
+        page: int = 1,
+        limit: int = 20,
     ) -> ReviewListResponse:
-        reviews = await review_repository.get_by_product(session=session, product_id=product_id)
-        items = []
-        total_rating = 0
-        for r in reviews:
-            user_name = mask_user_name(r.user.name) if r.user else "Покупатель"
-            items.append(
-                ReviewResponse(
-                    id=r.id,
-                    product_id=r.product_id,
-                    user_id=r.user_id,
-                    user_name=user_name,
-                    rating=r.rating,
-                    text=r.text,
-                    pros=r.pros,
-                    cons=r.cons,
-                    image_url=r.image_url,
-                    is_approved=r.is_approved,
-                    created_date=r.created_date,
-                )
-            )
-            total_rating += r.rating
-
-        average = round(total_rating / len(items), 1) if items else 5.0
-        return ReviewListResponse(items=items, total=len(items), average_rating=average)
+        return await self.get_all_reviews(
+            session=session, review_repository=review_repository, product_id=product_id,
+            is_approved=True, page=page, limit=limit,
+        )
 
     async def get_all_reviews(
         self,
@@ -62,10 +44,14 @@ class ReviewService:
         session: AsyncSession,
         review_repository: ProductReviewRepository,
         is_approved: bool | None = None,
+        page: int = 1,
+        limit: int = 20,
+        product_id: int | None = None,
     ) -> ReviewListResponse:
-        reviews = await review_repository.get_all(session=session, is_approved=is_approved)
+        reviews, total, average = await review_repository.get_all(
+            session=session, is_approved=is_approved, product_id=product_id, page=page, limit=limit,
+        )
         items = []
-        total_rating = 0
         for r in reviews:
             user_name = mask_user_name(r.user.name) if r.user else "Покупатель"
             items.append(
@@ -83,10 +69,10 @@ class ReviewService:
                     created_date=r.created_date,
                 )
             )
-            total_rating += r.rating
-
-        average = round(total_rating / len(items), 1) if items else 5.0
-        return ReviewListResponse(items=items, total=len(items), average_rating=average)
+        return ReviewListResponse(
+            items=items, total=total, average_rating=average,
+            page=page, limit=limit, pages=(total + limit - 1) // limit,
+        )
 
     async def create_review(
         self,

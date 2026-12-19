@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.settings import PhoneMethod
 from source.schemas.pydantic.constraints import PaginationPage
 from source.db.models.choises.enum import UserRole
 from source.utils.user_profile import normalize_email, validate_phone
@@ -48,6 +49,7 @@ class UserMeUpdateRequest(BaseModel):
 
 class PhoneChallengeResponse(BaseModel):
     message: str
+    verification_method: PhoneMethod
     call_phone: str | None = None
 
 
@@ -55,6 +57,7 @@ class PhoneVerifyOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     otp_code: str = Field(min_length=4, max_length=10)
+    allow_pending: bool = False
 
     @field_validator("otp_code", mode="before")
     @classmethod

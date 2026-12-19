@@ -20,29 +20,9 @@ from source.services.admin_settings import AdminSettingsService
 # 1. Валидация AdminSettingsUpdateRequest
 # ---------------------------------------------------------
 
-def test_admin_settings_update_legal_urls_valid():
-    req = AdminSettingsUpdateRequest(
-        privacy_policy_url="/custom-privacy",
-        user_agreement_url="/custom-offer",
-        personal_data_consent_url="/custom-consent",
-    )
-    assert req.privacy_policy_url == "/custom-privacy"
-    assert req.user_agreement_url == "/custom-offer"
-    assert req.personal_data_consent_url == "/custom-consent"
-
-
-def test_admin_settings_update_legal_urls_stripping():
-    req = AdminSettingsUpdateRequest(
-        privacy_policy_url="   /privacy   ",
-        user_agreement_url="   ",  # пустая строка нормализуется в None
-    )
-    assert req.privacy_policy_url == "/privacy"
-    assert req.user_agreement_url is None
-
-
-def test_admin_settings_update_legal_urls_max_length():
+def test_admin_settings_reject_document_url_updates():
     with pytest.raises(ValidationError):
-        AdminSettingsUpdateRequest(privacy_policy_url="a" * 501)
+        AdminSettingsUpdateRequest(privacy_policy_url="/custom-privacy")
 
 
 # ---------------------------------------------------------
@@ -76,7 +56,7 @@ def test_admin_settings_response_with_legal_urls():
 # ---------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_admin_settings_service_update_legal_urls():
+async def test_admin_settings_service_ignores_legacy_legal_urls():
     session = AsyncMock()
     commiter = AsyncMock()
     audit_repo = AsyncMock()
@@ -123,10 +103,9 @@ async def test_admin_settings_service_update_legal_urls():
     audit_log_service = AsyncMock()
 
     service = AdminSettingsService()
-    update_data = AdminSettingsUpdateRequest(
-        privacy_policy_url="https://site.ru/custom-privacy",
-        user_agreement_url="https://site.ru/custom-offer",
-    )
+    store_settings.privacy_policy_url = "https://site.ru/custom-privacy"
+    store_settings.user_agreement_url = "https://site.ru/custom-offer"
+    update_data = AdminSettingsUpdateRequest(shop_name="Магазин")
 
     response = await service.update_settings(
         session=session,
@@ -146,6 +125,8 @@ async def test_admin_settings_service_update_legal_urls():
         user_agent="pytest-client",
     )
 
+    assert response.privacy_policy_url == "/privacy"
+    assert response.user_agreement_url == "/offer"
     assert store_settings.privacy_policy_url == "https://site.ru/custom-privacy"
     assert store_settings.user_agreement_url == "https://site.ru/custom-offer"
     assert commiter.commit.called

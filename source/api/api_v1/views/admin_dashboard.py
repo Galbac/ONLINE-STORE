@@ -4076,6 +4076,19 @@ async def update_admin_product(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Barcode уже занят") from error
 
 
+@router.get("/navigation-counts")
+@inject
+async def get_admin_navigation_counts(
+    current_user: User = Depends(require_permission("admin:dashboard:read")),
+    session: FromDishka[AsyncSession] = None,
+    admin_dashboard_service: FromDishka[AdminDashboardService] = None,
+    permission_service: FromDishka[PermissionService] = None,
+) -> dict[str, int]:
+    return await admin_dashboard_service.get_navigation_counts(
+        session=session, user=current_user, permission_service=permission_service,
+    )
+
+
 @router.get("/dashboard", response_model=AdminDashboardResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_dashboard(

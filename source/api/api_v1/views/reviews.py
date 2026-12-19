@@ -2,7 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -60,6 +60,8 @@ async def get_product_reviews(
     product_repository: FromDishka[ProductRepository] = None,
     review_repository: FromDishka[ProductReviewRepository] = None,
     review_service: FromDishka[ReviewService] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
 ) -> ReviewListResponse:
     product = await product_repository.get_active_by_id(session=session, product_id=product_id)
     if product is None:
@@ -69,6 +71,7 @@ async def get_product_reviews(
         session=session,
         review_repository=review_repository,
         product_id=product_id,
+        page=page, limit=limit,
     )
 
 
@@ -127,11 +130,14 @@ async def get_admin_reviews(
     session: FromDishka[AsyncSession] = None,
     review_repository: FromDishka[ProductReviewRepository] = None,
     review_service: FromDishka[ReviewService] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
 ) -> ReviewListResponse:
     return await review_service.get_all_reviews(
         session=session,
         review_repository=review_repository,
         is_approved=is_approved,
+        page=page, limit=limit,
     )
 
 

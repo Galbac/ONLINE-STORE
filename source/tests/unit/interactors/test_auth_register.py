@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from pydantic import ValidationError
 
@@ -10,6 +12,12 @@ from source.errors.auth import (
 from source.interactors.auth_register import AuthRegisterInteractor
 from source.schemas.pydantic.auth import UserRegisterRequest
 from source.services.auth import AuthService
+
+
+def verified_redis():
+    redis = AsyncMock()
+    redis.verify_otp.return_value = 1
+    return redis
 
 
 class FakeScalarResult:
@@ -68,6 +76,7 @@ async def test_register_user_success() -> None:
     response = await interactor.execute(
         session=session,
         auth_service=AuthService(),
+        redis_service=verified_redis(),
         data=build_request(),
     )
 
@@ -92,6 +101,7 @@ async def test_register_user_with_existing_phone() -> None:
         await interactor.execute(
             session=session,
             auth_service=AuthService(),
+            redis_service=verified_redis(),
             data=build_request(),
         )
 
@@ -105,6 +115,7 @@ async def test_register_user_with_existing_email() -> None:
         await interactor.execute(
             session=session,
             auth_service=AuthService(),
+            redis_service=verified_redis(),
             data=build_request(),
         )
 
@@ -129,6 +140,7 @@ async def test_register_user_with_marketing_consent() -> None:
     response = await interactor.execute(
         session=session,
         auth_service=AuthService(),
+        redis_service=verified_redis(),
         data=build_request(marketing_consent=True),
     )
 
@@ -153,6 +165,7 @@ async def test_register_response_does_not_include_password_hash() -> None:
     response = await interactor.execute(
         session=session,
         auth_service=AuthService(),
+        redis_service=verified_redis(),
         data=build_request(),
     )
 
@@ -169,7 +182,6 @@ async def test_register_user_without_email_fails() -> None:
 
 @pytest.mark.asyncio
 async def test_register_user_with_invalid_otp_fails() -> None:
-    from unittest.mock import AsyncMock
     session = FakeSession()
     interactor = AuthRegisterInteractor()
     redis_service = AsyncMock()
@@ -186,7 +198,6 @@ async def test_register_user_with_invalid_otp_fails() -> None:
 
 @pytest.mark.asyncio
 async def test_register_user_with_valid_otp_succeeds() -> None:
-    from unittest.mock import AsyncMock
     session = FakeSession()
     interactor = AuthRegisterInteractor()
     redis_service = AsyncMock()

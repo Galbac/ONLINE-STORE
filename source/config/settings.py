@@ -205,6 +205,7 @@ class SmsSettings(BaseSettings):
     enabled: bool = Field(default=False, alias="SMS_ENABLED")
     stock_alerts_enabled: bool = Field(default=False, alias="SMS_STOCK_ALERTS_ENABLED")
     api_id: str = Field(repr=False, exclude=True, default="", alias="SMS_RU_API_ID")
+    sender: str = Field(default="", alias="SMS_RU_SENDER")
     api_url: str = Field(default="https://sms.ru/sms/send", alias="SMS_RU_API_URL")
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -232,7 +233,7 @@ class RedisSettings(BaseSettings):
 
 class PasswordResetSettings(BaseSettings):
     token_ttl_seconds: int = Field(default=1800, alias="PASSWORD_RESET_TOKEN_TTL_SECONDS")
-    frontend_url: str = Field(default="https://site.ru/reset-password", alias="PASSWORD_RESET_FRONTEND_URL")
+    frontend_url: str = Field(default="http://localhost:3000/reset-password", alias="PASSWORD_RESET_FRONTEND_URL")
     rate_limit_by_login: int = Field(default=3, alias="PASSWORD_RESET_RATE_LIMIT_BY_LOGIN")
     rate_limit_by_ip: int = Field(default=10, alias="PASSWORD_RESET_RATE_LIMIT_BY_IP")
     rate_limit_window_seconds: int = Field(default=3600, alias="PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS")
@@ -243,6 +244,7 @@ class PasswordResetSettings(BaseSettings):
 
 class RegisterOtpSettings(BaseSettings):
     otp_ttl_seconds: int = Field(default=300, alias="REGISTER_OTP_TTL_SECONDS")
+    rate_limit_by_phone: int = Field(default=5, alias="REGISTER_OTP_RATE_LIMIT_BY_PHONE")
     rate_limit_by_email: int = Field(default=5, alias="REGISTER_OTP_RATE_LIMIT_BY_EMAIL")
     rate_limit_by_ip: int = Field(default=15, alias="REGISTER_OTP_RATE_LIMIT_BY_IP")
     rate_limit_window_seconds: int = Field(default=600, alias="REGISTER_OTP_RATE_LIMIT_WINDOW_SECONDS")

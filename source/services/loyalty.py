@@ -47,9 +47,13 @@ class LoyaltyService:
         loyalty_repository: LoyaltyRepository,
         user: User,
         settings_repository=None,
+        page: int = 1,
+        limit: int = 20,
     ) -> LoyaltyResponse:
         account = await loyalty_repository.get_or_create_account(session=session, user_id=user.id)
-        transactions = await loyalty_repository.get_transactions(session=session, user_id=user.id)
+        transactions, total = await loyalty_repository.get_transactions(
+            session=session, user_id=user.id, page=page, limit=limit,
+        )
 
         level = "Золотой" if account.balance >= 1000 else "Серебряный" if account.balance >= 300 else "Базовый"
         cashback_percent = self.cashback_percent(account.balance)
@@ -59,6 +63,7 @@ class LoyaltyService:
                 cashback_percent = 0
 
         return LoyaltyResponse(
+            total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
             balance=account.balance,
             level=level,
             cashback_percent=cashback_percent,

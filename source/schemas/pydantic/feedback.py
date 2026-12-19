@@ -51,6 +51,12 @@ class FeedbackResponse(BaseModel):
 class FeedbackListResponse(BaseModel):
     items: list[FeedbackResponse]
     total: int
+    page: int = 1
+    limit: int = 20
+    pages: int = 0
+    status_counts: dict[str, int] = Field(default_factory=dict)
+    subjects: list[str] = Field(default_factory=list)
+    overall_total: int = 0
 
 
 class FeedbackStatusUpdateRequest(BaseModel):

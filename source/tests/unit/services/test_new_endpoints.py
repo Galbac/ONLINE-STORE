@@ -77,7 +77,7 @@ async def test_review_service():
         updated_date=datetime.now(UTC),
     )
     review.user = user
-    repo.get_by_product.return_value = [review]
+    repo.get_all.return_value = ([review], 1, 5.0)
     repo.create.return_value = review
 
     service = ReviewService()
@@ -115,7 +115,7 @@ async def test_feedback_service():
         created_date=datetime.now(UTC),
         updated_date=datetime.now(UTC),
     )
-    repo.get_all.return_value = [feedback]
+    repo.get_all.return_value = ([feedback], {"new": 1}, {feedback.subject: 1})
     repo.create.return_value = feedback
 
     service = FeedbackService()
@@ -188,9 +188,9 @@ async def test_loyalty_service():
     from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
     account = LoyaltyAccount(id=1, user_id=1, balance=500)
     repo.get_or_create_account.return_value = account
-    repo.get_transactions.return_value = [
+    repo.get_transactions.return_value = ([
         LoyaltyTransaction(id=1, user_id=1, amount=100, transaction_type="accrual", description="Бонус", created_date=datetime.now(UTC))
-    ]
+    ], 1)
 
     service = LoyaltyService()
     info = await service.get_loyalty_info(session=session, loyalty_repository=repo, user=user)

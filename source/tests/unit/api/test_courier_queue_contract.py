@@ -25,6 +25,7 @@ async def test_courier_queue_exposes_only_the_orders_delivery_address(address_ow
         entrance="4", floor="5", intercom="6", comment="Вход со двора",
     )]
     session = AsyncMock()
+    session.scalar.return_value = 1
     session.execute.side_effect = [result, addresses]
     response = await get_courier_orders_queue.__dishka_orig_func__(
         current_user=SimpleNamespace(assigned_pickup_point_id=7), session=session, order_repository=OrderRepository(),

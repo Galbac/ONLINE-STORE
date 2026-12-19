@@ -146,6 +146,89 @@ async def test_parallel_wrong_codes_do_not_bypass_the_attempt_limit(otp_state):
     results = await asyncio.gather(*[
         AuthService().verify_register_otp(redis_service=store, email=email, otp_code="1234") for _ in range(12)
     ], return_exceptions=True)
-    assert sum(isinstance(result, RegisterOtpInvalidError) for result in results) == 5
-    assert all(isinstance(result, (RegisterOtpInvalidError, RegisterOtpMaxAttemptsError, RegisterOtpExpiredError)) for result in results)
+    assert sum(isinstance(result, RegisterOtpInvalidError) for result in results) == 4
+    assert sum(isinstance(result, RegisterOtpMaxAttemptsError) for result in results) == 8
+    assert 0 < await client.ttl(f"register_otp:attempts:{email}") <= 90
+    with pytest.raises(RegisterOtpMaxAttemptsError):
+        await AuthService().verify_register_otp(redis_service=store, email=email, otp_code="4321")
     assert await client.get(f"register_otp:code:{email}") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["email", "sms", "call"])
+async def test_selected_registration_method_is_enforced_and_single_use(
+    address_database, otp_state, monkeypatch, method,
+):
+    from unittest.mock import AsyncMock
+
+    from source.repositories.settings import SettingsRepository
+    from source.schemas.pydantic.auth import UserRegisterRequest
+    from source.services.sms import SmsService
+
+    factory, _ = address_database
+    client, store, email, ip = otp_state
+    phone = f"+7995{uuid4().int % 10**7:07d}"
+    delivery = AsyncMock()
+    sms = AsyncMock()
+    start = AsyncMock(return_value=("check-id", "+78000000000"))
+    status = AsyncMock(side_effect=["400", "401"])
+    monkeypatch.setattr(SmsService, "send_code", sms)
+    monkeypatch.setattr(SmsService, "start_call", start)
+    monkeypatch.setattr(SmsService, "call_status", status)
+    service = AuthService()
+    contact = dict(email=email, phone=phone)
+    async with factory() as session:
+        config, _ = await SettingsRepository().get_or_create_default(session=session)
+        config.registration_verification_methods = [method]
+        other = "sms" if method == "email" else "email"
+        kwargs = dict(session=session, redis_service=store, email_service=delivery, ip_address=ip)
+        with pytest.raises(RegisterOtpInvalidError, match="отключён"):
+            await service.send_register_otp(**kwargs, data=SendRegisterOtpRequest(**contact, verification_method=other))
+        challenge = await service.send_register_otp(
+            **kwargs, data=SendRegisterOtpRequest(**contact, verification_method=method),
+        )
+        assert challenge.verification_method == method
+        assert delivery.send_register_otp_email.await_count == int(method == "email")
+        assert sms.await_count == int(method == "sms")
+        assert start.await_count == int(method == "call")
+        if method == "call":
+            assert challenge.call_phone == "+78000000000"
+            code = "call"
+        else:
+            sender = delivery.send_register_otp_email if method == "email" else sms
+            code = sender.await_args.kwargs["code"]
+        body = UserRegisterRequest(
+            **contact, verification_method=method, name="Тест", password="Test1" + uuid4().hex,
+            otp_code=code, challenge_id=challenge.challenge_id,
+        )
+        async def register(data):
+            return await service.register_user(session=session, redis_service=store, data=data)
+
+        config.registration_verification_methods = [other]
+        with pytest.raises(RegisterOtpInvalidError, match="отключён"):
+            await register(body)
+        config.registration_verification_methods = [method]
+        if method != "email":
+            with pytest.raises(RegisterOtpExpiredError):
+                await register(body.model_copy(update={"phone": "+79940000000"}))
+        if method == "call":
+            with pytest.raises(RegisterOtpExpiredError):
+                await register(body.model_copy(update={"challenge_id": uuid4().hex}))
+            status.assert_not_awaited()
+            with pytest.raises(RegisterOtpInvalidError, match="пока не получен"):
+                await register(body)
+            await client.delete(f"register_otp:call:{phone}:{email}:poll")
+            assert await service.registration_call_confirmed(store, body)
+            assert await service.registration_call_confirmed(store, body)
+            assert status.await_count == 2
+        result = await register(body)
+        from source.db.models.user import User
+        user = await session.get(User, result.id)
+        assert user.is_phone_verified is (method != "email")
+        assert (user.phone_verified_at is not None) is (method != "email")
+        await session.delete(user)
+        await session.flush()
+        with pytest.raises(RegisterOtpExpiredError):
+            await register(body)
+        await session.rollback()
+    await client.delete(f"register_otp:rate:phone:{phone.lstrip('+')}", f"register_otp:call:{phone}:{email}:poll")

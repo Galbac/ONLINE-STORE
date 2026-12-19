@@ -7,19 +7,12 @@ from source.errors.legal_document import EmptyLegalDocumentUpdateError, LegalDoc
 from source.repositories.legal_document import LegalDocumentRepository
 from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.schemas.pydantic.legal_document import (
+    DOCUMENT_TITLES,
     AdminLegalDocumentListItemResponse,
     AdminLegalDocumentUpdateRequest,
     LegalDocumentResponse,
 )
 from source.services.admin_auth import AuditLogService, PermissionService, STAFF_ROLES
-
-
-DOCUMENT_TITLES = {
-    "offer": "Публичная оферта",
-    "privacy": "Политика конфиденциальности",
-    "personal-data-consent": "Согласие на обработку персональных данных",
-    "cookies": "Политика использования cookie",
-}
 
 
 class LegalDocumentService:

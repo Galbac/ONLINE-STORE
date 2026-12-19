@@ -4,6 +4,7 @@ import logging
 import pytest
 from pydantic import ValidationError
 
+from source.config.settings import PasswordResetSettings
 from source.db.models.choises.enum import UserRole
 from source.db.models.user import User
 from source.errors.auth import PasswordResetRateLimitExceededError
@@ -117,7 +118,14 @@ async def execute_forgot_password(
 
 
 @pytest.mark.asyncio
-async def test_forgot_password_by_email_success(monkeypatch) -> None:
+@pytest.mark.parametrize("frontend_url", [None, "https://shop.example.com/reset-password"])
+async def test_forgot_password_by_email_success(monkeypatch, frontend_url) -> None:
+    if frontend_url is None:
+        monkeypatch.delenv("PASSWORD_RESET_FRONTEND_URL", raising=False)
+    else:
+        monkeypatch.setenv("PASSWORD_RESET_FRONTEND_URL", frontend_url)
+    reset_settings = PasswordResetSettings(_env_file=None, PASSWORD_RESET_TOKEN_SECRET="test-only")
+    monkeypatch.setattr("source.services.auth.settings.password_reset", reset_settings)
     monkeypatch.setattr("source.services.auth.token_urlsafe", lambda _length: "plain-reset-token")
 
     response, redis_service, email_service, _, auth_service = await execute_forgot_password(
@@ -129,7 +137,8 @@ async def test_forgot_password_by_email_success(monkeypatch) -> None:
     assert f"password_reset:token:{token_hash}" in redis_service.values
     assert redis_service.values["password_reset:user:1"] == token_hash
     assert email_service.sent[0]["email"] == "ivan@example.com"
-    assert email_service.sent[0]["reset_link"].endswith("?token=plain-reset-token")
+    expected_url = frontend_url or "http://localhost:3000/reset-password"
+    assert email_service.sent[0]["reset_link"] == f"{expected_url}?token=plain-reset-token"
 
 
 @pytest.mark.asyncio

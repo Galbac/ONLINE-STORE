@@ -545,3 +545,27 @@ async def test_admin_settings_get_schedule_default() -> None:
     assert result.response.schedule[0].open_time == "08:00"
     assert isinstance(result.response.is_open_now, bool)
     assert result.response.current_status_text is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("methods", [["email"], ["call"], ["sms", "call"], ["email", "sms", "call"]])
+async def test_registration_methods_persist_independently_of_profile_verification(methods):
+    result = await update_settings(data=AdminSettingsUpdateRequest(registration_verification_methods=methods))
+    assert result.response.registration_verification_methods == methods
+    assert result.settings_repository.store_settings.registration_verification_methods == methods
+    assert result.response.phone_verification_method == "sms"
+
+
+@pytest.mark.parametrize("methods", [[], ["sms", "sms"], ["other"], None])
+def test_registration_requires_at_least_one_distinct_valid_method(methods):
+    with pytest.raises(ValueError):
+        AdminSettingsUpdateRequest(registration_verification_methods=methods)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["call", "sms"])
+async def test_phone_method_is_independent_of_registration(method):
+    result = await update_settings(data=AdminSettingsUpdateRequest(phone_verification_method=method))
+    assert result.response.phone_verification_method == method
+    assert result.settings_repository.store_settings.phone_verification_method == method
+    assert result.response.registration_verification_methods == ["email"]

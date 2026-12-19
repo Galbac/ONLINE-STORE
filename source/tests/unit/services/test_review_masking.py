@@ -64,7 +64,7 @@ async def test_review_service_masks_user_names():
     )
     r2.user = user_2
 
-    repo.get_by_product.return_value = [r1, r2]
+    repo.get_all.return_value = ([r1, r2], 2, 4.5)
 
     service = ReviewService()
     response = await service.get_product_reviews(

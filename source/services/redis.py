@@ -26,23 +26,27 @@ class RedisService:
                 pipeline.set(key, value, ex=ttl_seconds)
             await pipeline.execute()
 
+    async def consume_if_equal(self, key: str, expected: str) -> bool:
+        return bool(await self._redis.eval("""
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+            return redis.call('DEL', KEYS[1])
+        """, 1, key, expected))
+
     async def verify_otp(self, *, code_key: str, attempts_key: str, code: str, max_attempts: int, invalidate_at_limit: bool = False) -> int:
         return int(await self._redis.eval("""
+            local attempts = tonumber(redis.call('GET', KEYS[2]) or '0')
+            if attempts >= tonumber(ARGV[2]) then return -2 end
             local stored = redis.call('GET', KEYS[1])
             if not stored then return 0 end
-            local attempts = tonumber(redis.call('GET', KEYS[2]) or '0')
-            if attempts >= tonumber(ARGV[2]) then
-                redis.call('DEL', KEYS[1], KEYS[2])
-                return -2
-            end
             if stored ~= ARGV[1] then
                 local count = redis.call('INCR', KEYS[2])
-                if ARGV[3] == '1' and count >= tonumber(ARGV[2]) then
-                    redis.call('DEL', KEYS[1], KEYS[2])
-                    return -1
-                end
                 local ttl = redis.call('PTTL', KEYS[1])
-                if ttl > 0 then redis.call('PEXPIRE', KEYS[2], ttl) end
+                redis.call('PEXPIRE', KEYS[2], math.max(ttl, 1))
+                if count >= tonumber(ARGV[2]) then
+                    redis.call('DEL', KEYS[1])
+                    if ARGV[3] == '1' then return -1 end
+                    return -2
+                end
                 return -1
             end
             redis.call('DEL', KEYS[1], KEYS[2])

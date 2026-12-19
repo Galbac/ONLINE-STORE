@@ -20,7 +20,7 @@ class BannerService:
         banners = await banner_repository.get_active_banners(session=session)
         return BannerListResponse(
             items=[BannerResponse.model_validate(b) for b in banners],
-            total=len(banners),
+            total=len(banners), page=1, limit=len(banners), pages=int(bool(banners)),
         )
 
     async def get_all_banners(
@@ -28,11 +28,13 @@ class BannerService:
         *,
         session: AsyncSession,
         banner_repository: BannerRepository,
+        page: int = 1,
+        limit: int = 20,
     ) -> BannerListResponse:
-        banners = await banner_repository.get_all(session=session)
+        banners, total = await banner_repository.get_all(session=session, page=page, limit=limit)
         return BannerListResponse(
             items=[BannerResponse.model_validate(b) for b in banners],
-            total=len(banners),
+            total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
         )
 
     async def create_banner(

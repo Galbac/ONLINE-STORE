@@ -59,3 +59,6 @@ class BannerUpdateRequest(BaseModel):
 class BannerListResponse(BaseModel):
     items: list[BannerResponse]
     total: int
+    page: int = 1
+    limit: int = 20
+    pages: int = 0

@@ -1,14 +1,26 @@
 import re
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic import TypeAdapter
 
 from source.db.models.choises.enum import UserRole
+from source.schemas.pydantic.settings import RegistrationMethod
 from source.utils.user_profile import validate_phone
 
 
+def validate_password_complexity(value: str) -> str:
+    if not (any(map(str.isupper, value)) and any(map(str.islower, value)) and any(map(str.isdecimal, value))):
+        raise ValueError("Пароль должен содержать заглавную и строчную буквы и цифру")
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=8), AfterValidator(validate_password_complexity)]
+
+
 class SendRegisterOtpRequest(BaseModel):
+    verification_method: RegistrationMethod = "email"
     email: EmailStr
     phone: str | None = None
 
@@ -19,22 +31,42 @@ class SendRegisterOtpRequest(BaseModel):
 
 
 class SendRegisterOtpResponse(BaseModel):
+    verification_method: RegistrationMethod = "email"
+    call_phone: str | None = None
+    challenge_id: str | None = None
     message: str = "Код подтверждения отправлен на указанную почту"
     email: EmailStr
-    expires_in: int = 600
+    expires_in: int = 300
     cooldown_seconds: int = 60
 
 
+class RegisterCallStatusRequest(BaseModel):
+    email: EmailStr
+    phone: str = Field(min_length=5, max_length=32)
+    challenge_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{20,64}$")
+
+    @field_validator("phone")
+    @classmethod
+    def validate_registration_phone(cls, value: str) -> str:
+        return validate_phone(value)
+
+
+class RegisterCallStatusResponse(BaseModel):
+    confirmed: bool
+
+
 class UserRegisterRequest(BaseModel):
+    verification_method: RegistrationMethod = "email"
+    challenge_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{20,64}$")
     name: str = Field(min_length=2, max_length=100)
     phone: str = Field(min_length=5, max_length=32)
-    email: EmailStr = Field(description="Электронная почта (обязательно для подтверждения через OTP)")
-    password: str = Field(min_length=8)
+    email: EmailStr = Field(description="Электронная почта покупателя")
+    password: NewPassword
     otp_code: str = Field(
         min_length=4,
         max_length=4,
-        pattern=r"^\d{4}$",
-        description="4-значный OTP код подтверждения email",
+        pattern=r"^([0-9]{4}|call)$",
+        description="Четыре цифры из письма или СМС, либо call для проверки звонка",
     )
     agreed_to_privacy: bool = Field(
         default=True,
@@ -44,6 +76,15 @@ class UserRegisterRequest(BaseModel):
         default=False,
         description="Добровольное согласие на получение рекламных рассылок и акций (38-ФЗ)",
     )
+
+    @model_validator(mode="after")
+    def check_verification_method(self):
+        if self.verification_method == "call":
+            if self.otp_code != "call" or not self.challenge_id:
+                raise ValueError("Запросите номер для звонка")
+        elif self.otp_code == "call":
+            raise ValueError("Введите четыре цифры кода")
+        return self
 
     @field_validator("name", "phone", mode="before")
     @classmethod
@@ -97,18 +138,8 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=1)
-    new_password: str = Field(min_length=8)
+    new_password: NewPassword
     new_password_confirm: str = Field(min_length=8)
-
-    @field_validator("new_password")
-    @classmethod
-    def validate_password_complexity(cls, value: str) -> str:
-        has_upper = any(char.isupper() for char in value)
-        has_lower = any(char.islower() for char in value)
-        has_digit = any(char.isdigit() for char in value)
-        if not (has_upper and has_lower and has_digit):
-            raise ValueError("Пароль слишком слабый")
-        return value
 
     @model_validator(mode="after")
     def validate_passwords_match(self) -> "ResetPasswordRequest":
@@ -119,18 +150,8 @@ class ResetPasswordRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1)
-    new_password: str = Field(min_length=8)
+    new_password: NewPassword
     new_password_confirm: str = Field(min_length=8)
-
-    @field_validator("new_password")
-    @classmethod
-    def validate_password_complexity(cls, value: str) -> str:
-        has_upper = any(char.isupper() for char in value)
-        has_lower = any(char.islower() for char in value)
-        has_digit = any(char.isdigit() for char in value)
-        if not (has_upper and has_lower and has_digit):
-            raise ValueError("Пароль слишком слабый")
-        return value
 
     @model_validator(mode="after")
     def validate_passwords_match(self) -> "ChangePasswordRequest":

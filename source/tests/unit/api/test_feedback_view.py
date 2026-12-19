@@ -7,12 +7,14 @@ from fastapi import HTTPException
 
 from source.api.api_v1.views.feedback import (
     get_admin_feedbacks,
+    get_new_feedback_count,
     reply_to_feedback,
     submit_feedback,
     update_feedback_status,
 )
 from source.db.models.choises.enum import UserRole
 from source.db.models.user import User
+from source.repositories.feedback import FeedbackRepository
 from source.schemas.pydantic.feedback import (
     FeedbackCreateRequest,
     FeedbackListResponse,
@@ -213,3 +215,17 @@ def test_feedback_reply_must_contain_at_least_two_non_padding_characters(text):
 
 def test_feedback_reply_uses_the_same_trimmed_text_as_the_admin_form():
     assert FeedbackReplyRequest(message="  Ваш заказ собран.\n ").message == "Ваш заказ собран."
+
+
+@pytest.mark.asyncio
+async def test_count_only_new_feedback(admin_user):
+    session = AsyncMock()
+    session.scalar.return_value = 51
+    result = await unwrap(get_new_feedback_count)(
+        current_user=admin_user, session=session, feedback_repository=FeedbackRepository(),
+    )
+
+    assert result == {"count": 51}
+    statement = session.scalar.await_args.args[0]
+    assert "feedbacks.status =" in str(statement)
+    assert "new" in statement.compile().params.values()

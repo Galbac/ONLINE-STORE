@@ -240,14 +240,16 @@ class UserService:
         if method == "call":
             check_id, number = await SmsService().start_call(user.phone)
             await redis_service.set(f"phone_call:{user.id}:{user.phone}", check_id, ttl_seconds=300)
-            return PhoneChallengeResponse(message="Позвоните для подтверждения номера", call_phone=number)
+            return PhoneChallengeResponse(
+                verification_method="call", message="Позвоните для подтверждения номера", call_phone=number,
+            )
 
         code = "1234" if self._phone_test_mode_enabled() else f"{secrets.randbelow(10000):04d}"
         code_key = f"phone_otp:code:{user.phone}"
         if not self._phone_test_mode_enabled():
             await SmsService().send_code(phone=user.phone, code=code)
         await redis_service.set_many({code_key: code, f"phone_otp:attempts:{user.phone}": "0"}, ttl_seconds=300)
-        return PhoneChallengeResponse(message=f"Код подтверждения отправлен на номер {user.phone}")
+        return PhoneChallengeResponse(verification_method="sms", message=f"Код подтверждения отправлен на номер {user.phone}")
 
     async def verify_phone_otp(
         self,

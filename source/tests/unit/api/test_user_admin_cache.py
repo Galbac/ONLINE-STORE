@@ -3,9 +3,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
-from source.api.api_v1.views.users import delete_user_me, update_marketing_consent, update_user_me, verify_phone_otp
+from source.errors.auth import PhoneNumberRejectedError
+from source.api.api_v1.views.users import delete_user_me, send_phone_otp, update_marketing_consent, update_user_me, verify_phone_otp
 from source.db.models.choises.enum import UserRole
+from source.errors.auth import PhoneOtpInvalidError
 from source.schemas.pydantic.user import MarketingConsentUpdateRequest, PhoneVerifyOtpRequest, UserMeDeleteRequest, UserMeUpdateRequest
 
 
@@ -75,6 +78,7 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
                       authorization="Bearer test", auth_service=AsyncMock(), user_repository=AsyncMock())
     else:
         fn = verify_phone_otp
+        kwargs["session"].execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
         kwargs.update(body=PhoneVerifyOtpRequest(otp_code="1234"))
 
     if commit_fails:
@@ -102,3 +106,47 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
             assert len(version) == 32
             int(version, 16)
         assert redis.values == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method,disabled_code", [("call", "1234"), ("sms", "call")])
+async def test_profile_enforces_current_admin_method(method, disabled_code):
+    store = SimpleNamespace(phone_verification_method=method)
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: store)
+    service = AsyncMock()
+    kwargs = dict(session=session, current_user=SimpleNamespace(id=1), user_service=service, redis_service=AsyncMock())
+    await send_phone_otp.__dishka_orig_func__(request=SimpleNamespace(client=None), **kwargs)
+    assert service.send_phone_verification_otp.await_args.kwargs["method"] == method
+    with pytest.raises(HTTPException) as exc:
+        await verify_phone_otp.__dishka_orig_func__(body=PhoneVerifyOtpRequest(otp_code=disabled_code), **kwargs)
+    assert exc.value.status_code == 409
+    service.verify_phone_otp.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_phone_waiting_is_not_a_successful_verification():
+    session, service, commiter = AsyncMock(), AsyncMock(), AsyncMock()
+    session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: SimpleNamespace(phone_verification_method="call"))
+    service.verify_phone_otp.side_effect = PhoneOtpInvalidError
+    response = await verify_phone_otp.__dishka_orig_func__(
+        body=PhoneVerifyOtpRequest(otp_code="call", allow_pending=True),
+        current_user=SimpleNamespace(id=1), session=session, user_service=service, commiter=commiter,
+    )
+    assert response.status_code == 202
+    assert response.body == b'{"pending":true}'
+    commiter.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_profile_rejected_phone_returns_bad_request():
+    session, service = AsyncMock(), AsyncMock()
+    session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
+    service.send_phone_verification_otp.side_effect = PhoneNumberRejectedError("Проверьте номер")
+    with pytest.raises(HTTPException) as exc:
+        await send_phone_otp.__dishka_orig_func__(
+            request=SimpleNamespace(client=None), session=session, current_user=SimpleNamespace(id=1),
+            user_service=service, redis_service=AsyncMock(),
+        )
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Проверьте номер"

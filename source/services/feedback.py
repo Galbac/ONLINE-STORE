@@ -2,6 +2,7 @@ import base64
 import binascii
 import io
 import warnings
+from datetime import datetime
 from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
@@ -73,11 +74,23 @@ class FeedbackService:
         session: AsyncSession,
         feedback_repository: FeedbackRepository,
         status: str | None = None,
+        page: int = 1,
+        limit: int = 20,
+        q: str | None = None,
+        subject: str | None = None,
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        with_photos: bool = False,
     ) -> FeedbackListResponse:
-        feedbacks = await feedback_repository.get_all(session=session, status=status)
+        feedbacks, counts, topics = await feedback_repository.get_all(
+            session=session, status=status, page=page, limit=limit, q=q, subject=subject,
+            date_from=date_from, date_to=date_to, with_photos=with_photos,
+        )
+        total = counts.get(status, 0) if status else sum(counts.values())
         return FeedbackListResponse(
             items=[FeedbackResponse.model_validate(f) for f in feedbacks],
-            total=len(feedbacks),
+            total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
+            status_counts=counts, subjects=sorted(topics), overall_total=sum(topics.values()),
         )
 
     async def update_status(

@@ -12,5 +12,6 @@ def test_settings_reject_document_links_unusable_or_unsafe_for_customer_navigati
 
 @pytest.mark.parametrize('field', FIELDS)
 @pytest.mark.parametrize('value', ['/privacy?version=2', 'https://example.com/document', 'http://localhost:3000/document', 'documents/privacy', None])
-def test_settings_preserve_valid_document_links(field, value):
-    assert getattr(AdminSettingsUpdateRequest(**{field: value}), field) == value
+def test_settings_reject_even_valid_document_link_overrides(field, value):
+    with pytest.raises(ValidationError):
+        AdminSettingsUpdateRequest(**{field: value})

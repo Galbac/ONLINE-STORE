@@ -3,10 +3,11 @@ from smtplib import SMTPException
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
+from pydantic import AwareDatetime
 from urllib.parse import quote
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.api.dependencies import require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
@@ -74,6 +75,16 @@ async def get_feedback_attachment(
     })
 
 
+@router.get("/admin/feedback/new-count")
+@inject
+async def get_new_feedback_count(
+    current_user: User = Depends(require_admin_or_manager),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+) -> dict[str, int]:
+    return {"count": await feedback_repository.count_new(session=session)}
+
+
 @router.get("/admin/feedback", response_model=FeedbackListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_feedbacks(
@@ -82,11 +93,20 @@ async def get_admin_feedbacks(
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
     feedback_service: FromDishka[FeedbackService] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
+    q: str | None = Query(default=None, max_length=300, pattern=r"^[^\x00]*$"),
+    subject: str | None = Query(default=None, max_length=255, pattern=r"^[^\x00]*$"),
+    date_from: AwareDatetime | None = Query(default=None, description="Начало периода включительно"),
+    date_to: AwareDatetime | None = Query(default=None, description="Конец периода, не включая эту отметку времени"),
+    with_photos: bool = False,
 ) -> FeedbackListResponse:
     return await feedback_service.get_all_feedbacks(
         session=session,
         feedback_repository=feedback_repository,
         status=status_filter,
+        page=page, limit=limit,
+        q=q, subject=subject, date_from=date_from, date_to=date_to, with_photos=with_photos,
     )
 
 

@@ -508,6 +508,10 @@ class CategoryRepository:
                 Category.is_active.is_(True),
                 Category.is_deleted.is_(False),
                 catalog_matches(Category.name, query),
+                exists(select(Product.id).where(
+                    Product.category_id == Category.id,
+                    *self._available_products(session.info.get("store_id")),
+                )),
             )
             .order_by(Category.sort_order.asc(), Category.name.asc())
             .limit(limit)

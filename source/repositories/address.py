@@ -67,7 +67,7 @@ class AddressRepository:
         if not include_deleted:
             statement = statement.where(Address.is_deleted.is_(False))
         statement = (
-            statement.order_by(desc(Address.is_default), desc(Address.created_date))
+            statement.order_by(desc(Address.is_default), desc(Address.created_date), desc(Address.id))
             .limit(limit)
             .offset(offset)
         )

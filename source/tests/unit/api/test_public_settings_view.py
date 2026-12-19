@@ -79,7 +79,7 @@ async def test_get_public_store_settings_with_delivery_settings() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_public_store_settings_custom_legal_urls() -> None:
+async def test_get_public_store_settings_ignores_custom_legal_urls() -> None:
     session = AsyncMock()
     settings_repo = AsyncMock()
 
@@ -102,9 +102,9 @@ async def test_get_public_store_settings_custom_legal_urls() -> None:
         settings_repository=settings_repo,
     )
 
-    assert response.privacy_policy_url == "https://legal.example.com/privacy"
-    assert response.user_agreement_url == "https://legal.example.com/terms"
-    assert response.personal_data_consent_url == "https://legal.example.com/consent"
+    assert response.privacy_policy_url == "/privacy"
+    assert response.user_agreement_url == "/offer"
+    assert response.personal_data_consent_url == "/personal-data-consent"
 
 
 @pytest.mark.asyncio

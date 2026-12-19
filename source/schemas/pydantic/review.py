@@ -38,6 +38,9 @@ class ReviewModerateRequest(BaseModel):
 class ReviewListResponse(BaseModel):
     items: list[ReviewResponse]
     total: int
+    page: int = 1
+    limit: int = 20
+    pages: int = 0
     average_rating: float = 5.0
 
 

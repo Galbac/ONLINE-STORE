@@ -53,6 +53,8 @@ async def get_public_store_settings(
             current_status_text = None
 
     return PublicStoreSettingsResponse(
+        phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
+        registration_verification_methods=getattr(store_settings, "registration_verification_methods", None) or ["email"],
         shop_name=store_settings.shop_name,
         legal_name=store_settings.legal_name,
         inn=store_settings.inn,
@@ -71,7 +73,4 @@ async def get_public_store_settings(
         promo_codes_enabled=store_settings.promo_codes_enabled is not False and await PromoCodeRepository().has_current(session=session),
         referral_program_enabled=bool(store_settings.referral_program_enabled) if store_settings.referral_program_enabled is not None else True,
         loyalty_program_enabled=bool(store_settings.loyalty_program_enabled) if store_settings.loyalty_program_enabled is not None else True,
-        privacy_policy_url=store_settings.privacy_policy_url,
-        user_agreement_url=store_settings.user_agreement_url,
-        personal_data_consent_url=store_settings.personal_data_consent_url,
     )

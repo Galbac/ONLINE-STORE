@@ -1,13 +1,37 @@
+import sqlite3
 from unittest.mock import AsyncMock, MagicMock
 from types import SimpleNamespace
 
 from source.errors.category import CategoryCycleError
 
 import pytest
+from sqlalchemy.dialects import sqlite
 
+from source.db.models.category import Category
 from source.repositories.category import CategoryRepository
 from source.repositories.product import ProductRepository
 from source.schemas.pydantic.category import CategoryListQueryParams
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("store_id", "expected"), [(None, [3]), (10, [4]), (20, [3]), (30, [])])
+async def test_category_suggestions_require_available_stock_before_limit(store_id, expected):
+    session = AsyncMock(info={"store_id": store_id})
+    session.execute.return_value = MagicMock()
+    await CategoryRepository().search_by_name(session=session, query="Fish", limit=1)
+    statement = session.execute.call_args.args[0].with_only_columns(Category.id)
+    sql = str(statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+    with sqlite3.connect(":memory:") as db:
+        db.executescript("""
+            CREATE TABLE categories (id, name, sort_order, is_active, is_deleted);
+            INSERT INTO categories VALUES (1,'Fish empty',1,1,0), (2,'Fish hidden',2,1,0),
+                                          (3,'Fish A',3,1,0), (4,'Fish B',4,1,0);
+            CREATE TABLE products (id, category_id, is_active, is_deleted, is_available, stock_quantity);
+            INSERT INTO products VALUES (2,2,1,0,0,5), (3,3,1,0,1,5), (4,4,1,0,1,0);
+            CREATE TABLE product_stocks (id, product_id, pickup_point_id, stock_quantity);
+            INSERT INTO product_stocks VALUES (1,2,10,5), (2,3,10,0), (3,3,20,5), (4,4,10,5);
+        """)
+        assert [row[0] for row in db.execute(sql)] == expected
 
 
 def test_category_repository_base_statement_filters_available_in_stock() -> None:

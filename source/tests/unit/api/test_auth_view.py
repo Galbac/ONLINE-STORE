@@ -21,6 +21,11 @@ from source.errors.auth import (
     InvalidCredentialsError,
     InvalidPasswordResetTokenError,
     InvalidRefreshTokenError,
+    PhoneNumberRejectedError,
+    PhoneVerificationUnavailableError,
+    RegisterOtpInvalidError,
+    RegisterOtpExpiredError,
+    RegisterOtpMaxAttemptsError,
     UserEmailAlreadyExistsError,
 )
 from source.schemas.pydantic.auth import (
@@ -157,6 +162,30 @@ async def test_register_user_success():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure, status", [
+    (RegisterOtpInvalidError("Неверный код"), 400),
+    (RegisterOtpExpiredError("Код недействителен"), 410),
+    (RegisterOtpMaxAttemptsError("Пять неверных попыток"), 410),
+])
+async def test_register_signals_when_a_new_challenge_is_required(failure, status):
+    interactor = AsyncMock()
+    interactor.execute.side_effect = failure
+    commiter = AsyncMock()
+    with pytest.raises(HTTPException) as exc:
+        await unwrap(register_user)(
+            body=UserRegisterRequest(
+                name="Иван", phone="+79991234567", email="ivan@example.com",
+                otp_code="1234", password="SecurePassword123!",
+            ),
+            session=AsyncMock(), commiter=commiter, auth_service=AsyncMock(),
+            redis_service=AsyncMock(), auth_register_interactor=interactor,
+        )
+    assert exc.value.status_code == status
+    assert exc.value.detail == str(failure)
+    commiter.rollback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [UserEmailAlreadyExistsError(), RuntimeError("commit failed")])
 async def test_register_failure_does_not_invalidate_admin_caches(failure):
     interactor = AsyncMock()
@@ -189,6 +218,28 @@ async def test_register_failure_does_not_invalidate_admin_caches(failure):
 # ---------------------------------------------------------
 # POST /auth/register/send-otp
 # ---------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["call", "sms"])
+@pytest.mark.parametrize("invalid", [True, False])
+async def test_register_otp_distinguishes_invalid_phone_from_outage(fake_request, method, invalid):
+    interactor = AsyncMock()
+    interactor.execute.side_effect = PhoneNumberRejectedError("Проверьте номер") if invalid else PhoneVerificationUnavailableError()
+    with pytest.raises(HTTPException) as exc:
+        await unwrap(send_register_otp)(
+            request=fake_request, session=AsyncMock(), auth_service=AsyncMock(),
+            redis_service=AsyncMock(), email_service=AsyncMock(),
+            body=SendRegisterOtpRequest(email="ivan@example.com", phone="+79990000003", verification_method=method),
+            auth_send_register_otp_interactor=interactor,
+        )
+    if invalid:
+        assert exc.value.status_code == 400
+        assert exc.value.detail[0]["loc"] == ["body", "phone"]
+        assert exc.value.detail[0]["msg"] == "Проверьте номер"
+    else:
+        assert exc.value.status_code == 503
+        assert ("звонка" if method == "call" else "СМС") in exc.value.detail
+
 
 @pytest.mark.asyncio
 async def test_send_register_otp_success(fake_request):

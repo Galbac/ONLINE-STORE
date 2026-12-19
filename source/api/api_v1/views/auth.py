@@ -23,6 +23,8 @@ from source.errors.auth import (
     RefreshTokenNotFoundError,
     RefreshTokenRateLimitExceededError,
     RefreshTokenUserNotFoundError,
+    PhoneNumberRejectedError,
+    PhoneVerificationUnavailableError,
     RegisterEmailRequiredError,
     RegisterOtpExpiredError,
     RegisterOtpInvalidError,
@@ -48,6 +50,8 @@ from source.schemas.pydantic.auth import (
     LogoutRequest,
     MessageResponse,
     RegisterAuthResponse,
+    RegisterCallStatusRequest,
+    RegisterCallStatusResponse,
     RefreshTokenRequest,
     ResetPasswordRequest,
     SendRegisterOtpRequest,
@@ -148,6 +152,16 @@ async def send_register_otp(
             data=body,
             ip_address=client_ip,
         )
+    except RegisterOtpInvalidError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except PhoneNumberRejectedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=[{"loc": ["body", "phone"], "type": "value_error", "msg": str(error)}],
+        ) from error
+    except PhoneVerificationUnavailableError as error:
+        detail = "Не удалось получить номер для звонка." if body.verification_method == "call" else "Не удалось отправить СМС."
+        raise HTTPException(status_code=503, detail=f"{detail} Попробуйте позже.") from error
     except NotificationSendError as error:
         raise HTTPException(status_code=503, detail="Не удалось отправить код подтверждения. Попробуйте позже") from error
     except UserEmailAlreadyExistsError as error:
@@ -163,8 +177,26 @@ async def send_register_otp(
     except (PasswordResetRateLimitExceededError, RegisterOtpRateLimitError) as error:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Слишком много запросов кода. Пожалуйста, подождите 60 секунд",
+            detail="Слишком много запросов подтверждения. Повторите попытку позже.",
         ) from error
+
+
+@router.post("/register/call-status", response_model=RegisterCallStatusResponse)
+@inject
+async def register_call_status(
+    body: RegisterCallStatusRequest,
+    auth_service: FromDishka[AuthService],
+    redis_service: FromDishka[RedisService],
+) -> RegisterCallStatusResponse:
+    try:
+        confirmed = await auth_service.registration_call_confirmed(redis_service, body)
+        return RegisterCallStatusResponse(confirmed=confirmed)
+    except RegisterOtpExpiredError as error:
+        raise HTTPException(status_code=410, detail=str(error)) from error
+    except RegisterOtpRateLimitError as error:
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except PhoneVerificationUnavailableError as error:
+        raise HTTPException(status_code=503, detail="Не удалось проверить звонок. Попробуйте ещё раз.") from error
 
 
 @router.post(
@@ -172,6 +204,9 @@ async def send_register_otp(
     response_model=RegisterAuthResponse,
     status_code=status.HTTP_201_CREATED,
     responses={
+        410: {"description": "Код или запрос звонка больше не действует. Запросите новый."},
+        429: {"description": "Слишком частая проверка звонка."},
+        503: {"description": "Сервис проверки звонка временно недоступен."},
         status.HTTP_400_BAD_REQUEST: {
             "description": "Неверные входные данные.",
         },
@@ -200,13 +235,16 @@ async def register_user(
         await redis_service.delete_by_pattern("admin:users:list:*")
         await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
         return response
-    except RegisterEmailRequiredError as error:
+    except PhoneVerificationUnavailableError as error:
         await commiter.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(error),
-        ) from error
-    except (RegisterOtpInvalidError, RegisterOtpExpiredError, RegisterOtpMaxAttemptsError) as error:
+        raise HTTPException(status_code=503, detail="Не удалось проверить звонок. Попробуйте ещё раз.") from error
+    except RegisterOtpRateLimitError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except (RegisterOtpExpiredError, RegisterOtpMaxAttemptsError) as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(error)) from error
+    except (RegisterEmailRequiredError, RegisterOtpInvalidError) as error:
         await commiter.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

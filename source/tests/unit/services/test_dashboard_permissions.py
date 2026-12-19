@@ -1,8 +1,10 @@
+import sqlite3
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.dialects import sqlite
 
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import AdminAuthAccessDeniedError
@@ -55,3 +57,46 @@ async def test_full_financial_analytics_requires_sales_permission_before_query(r
             date_from=date(2026, 5, 1), date_to=date(2026, 5, 2),
         )
     session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_navigation_counts_filter_by_permission_and_exclude_deleted():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE products (id INTEGER, is_deleted BOOLEAN);
+        CREATE TABLE categories (id INTEGER, is_deleted BOOLEAN);
+        CREATE TABLE promo_codes (id INTEGER, is_deleted BOOLEAN);
+        CREATE TABLE users (id INTEGER, role TEXT, is_deleted BOOLEAN);
+        CREATE TABLE feedbacks (id INTEGER, status TEXT);
+        INSERT INTO products VALUES (1, 0), (2, 1);
+        INSERT INTO categories VALUES (1, 0), (2, 0);
+        INSERT INTO users VALUES (1, 'admin', 0), (2, 'courier', 0), (3, 'customer', 0),
+                                 (4, 'customer', 1), (5, 'manager', 1);
+        INSERT INTO feedbacks VALUES (1, 'new'), (2, 'resolved');
+    """)
+
+    async def execute(statement):
+        sql = statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True})
+        result = MagicMock()
+        result.mappings.return_value.one.return_value = db.execute(str(sql)).fetchone()
+        return result
+
+    session = AsyncMock()
+    session.execute.side_effect = execute
+
+    async def counts(role):
+        return await AdminDashboardService().get_navigation_counts(
+            session=session, user=build_user(role=role), permission_service=PermissionService(),
+        )
+
+    try:
+        catalog = {"products": 1, "categories": 2}
+        manager = {**catalog, "users": 1, "staff": 2, "feedback": 1}
+        assert await counts(UserRole.ADMIN) == {**manager, "promo_codes": 0}
+        assert await counts(UserRole.MANAGER) == manager
+        assert await counts(UserRole.CONTENT_MANAGER) == catalog
+        assert await counts(UserRole.COURIER) == {}
+        assert session.execute.await_count == 3
+    finally:
+        db.close()

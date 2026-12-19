@@ -1,4 +1,7 @@
-from sqlalchemy import desc, select
+import re
+from datetime import datetime
+
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -15,18 +18,59 @@ class FeedbackRepository:
     async def order_exists(self, *, session: AsyncSession, order_id: int) -> bool:
         return await session.scalar(select(Order.id).where(Order.id == order_id)) is not None
 
+    async def count_new(self, *, session: AsyncSession) -> int:
+        return await session.scalar(select(func.count(Feedback.id)).where(Feedback.status == "new")) or 0
+
     async def get_all(
         self,
         *,
         session: AsyncSession,
-        status: str | None = None,
-    ) -> list[Feedback]:
-        stmt = select(Feedback)
+        status: str | None,
+        page: int,
+        limit: int,
+        q: str | None,
+        subject: str | None,
+        date_from: datetime | None,
+        date_to: datetime | None,
+        with_photos: bool,
+    ) -> tuple[list[Feedback], dict[str, int], dict[str, int]]:
+        conditions = []
+        if subject:
+            conditions.append(Feedback.subject == subject)
+        if date_from:
+            conditions.append(Feedback.created_date >= date_from)
+        if date_to:
+            conditions.append(Feedback.created_date < date_to)
+        if with_photos:
+            conditions.append(Feedback.attachments.any())
+        if query := (q or "").strip():
+            fields = (Feedback.name, Feedback.email, Feedback.subject, Feedback.message)
+            matches = [column.icontains(query, autoescape=True) for column in fields]
+            if ticket := re.fullmatch(r"#?(?:pob-)?(\d+)", query, flags=re.I):
+                number = int(ticket[1])
+                if 0 < number < 2**63:
+                    matches.append(Feedback.id == number)
+                    if "pob-" not in query.lower():
+                        matches.append(Feedback.order_id == number)
+            if re.fullmatch(r"[+\d\s()-]+", query) and (digits := re.sub(r"\D", "", query)):
+                if len(digits) == 11 and digits.startswith("8"):
+                    digits = "7" + digits[1:]
+                matches.append(func.regexp_replace(Feedback.phone, "[^0-9]", "", "g").contains(digits))
+            conditions.append(or_(*matches))
+
+        topics = await session.execute(select(Feedback.subject, func.count()).group_by(Feedback.subject))
+        counts = await session.execute(
+            select(Feedback.status, func.count()).where(*conditions).group_by(Feedback.status)
+        )
         if status:
-            stmt = stmt.where(Feedback.status == status)
-        stmt = stmt.order_by(desc(Feedback.created_date))
+            conditions.append(Feedback.status == status)
+        stmt = (
+            select(Feedback).where(*conditions)
+            .order_by(desc(Feedback.created_date), desc(Feedback.id))
+            .offset((page - 1) * limit).limit(limit)
+        )
         result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return list(result.scalars().all()), dict(counts.all()), dict(topics.all())
 
     async def get_by_id(self, *, session: AsyncSession, feedback_id: int) -> Feedback | None:
         stmt = select(Feedback).where(Feedback.id == feedback_id)

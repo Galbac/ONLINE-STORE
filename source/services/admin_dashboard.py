@@ -8,6 +8,8 @@ from source.config.settings import settings
 from source.utils.date_range import validate_date_range
 from source.db.models.category import Category
 from source.db.models.delivery_zone import DeliveryZone
+from source.db.models.choises.enum import UserRole
+from source.db.models.feedback import Feedback
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
@@ -61,6 +63,25 @@ from source.utils.query_hash import build_query_hash
 
 
 class AdminDashboardService:
+    async def get_navigation_counts(self, *, session, user: User, permission_service) -> dict[str, int]:
+        permissions = permission_service.get_user_permissions(role=user.role)
+        counts = []
+        for key, model in (("products", Product), ("categories", Category), ("promo_codes", PromoCode)):
+            if f"admin:{key}:read" in permissions:
+                counts.append(select(func.count(model.id)).where(model.is_deleted.is_(False)).scalar_subquery().label(key))
+        users = select(func.count(User.id)).where(User.is_deleted.is_(False))
+        if "admin:users:read" in permissions:
+            counts.append(users.where(User.role == UserRole.CUSTOMER).scalar_subquery().label("users"))
+        if "admin:staff:read" in permissions:
+            counts.append(users.where(User.role.in_(STAFF_ROLES)).scalar_subquery().label("staff"))
+        if user.role in {UserRole.ADMIN, UserRole.MANAGER}:
+            new_feedback = select(func.count(Feedback.id)).where(Feedback.status == "new")
+            counts.append(new_feedback.scalar_subquery().label("feedback"))
+        if not counts:
+            return {}
+        result = await session.execute(select(*counts))
+        return dict(result.mappings().one())
+
     def _scope_summary(self, *, response: AdminDashboardResponse, permissions: list[str]) -> AdminDashboardResponse:
         can_read_sales = "admin:dashboard:sales:read" in permissions
         return response.model_copy(update={

@@ -1,12 +1,16 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from source.schemas.pydantic.constraints import MoneyAmount
 from source.utils.schedule import DAY_NAMES
 from source.utils.user_profile import validate_email, validate_phone
-from source.utils.public_link import validate_public_link
+
+
+PhoneMethod = Literal["sms", "call"]
+RegistrationMethod = Literal["email", "sms", "call"]
 
 
 class DayScheduleItem(BaseModel):
@@ -52,11 +56,29 @@ class DayScheduleUpdateItem(BaseModel):
         return self
 
 
-class AdminSettingsResponse(BaseModel):
+class LegalDocumentLinks(BaseModel):
+    @computed_field
+    @property
+    def privacy_policy_url(self) -> str:
+        return "/privacy"
+
+    @computed_field
+    @property
+    def user_agreement_url(self) -> str:
+        return "/offer"
+
+    @computed_field
+    @property
+    def personal_data_consent_url(self) -> str:
+        return "/personal-data-consent"
+
+
+class AdminSettingsResponse(LegalDocumentLinks):
     legal_name: str | None = None
     inn: str | None = None
     ogrn: str | None = None
-    phone_verification_method: str = "sms"
+    registration_verification_methods: list[RegistrationMethod] = Field(default_factory=lambda: ["email"])
+    phone_verification_method: PhoneMethod = "sms"
     shop_name: str
     phone: str | None = None
     email: str | None = None
@@ -73,9 +95,6 @@ class AdminSettingsResponse(BaseModel):
     pay_on_delivery_enabled: bool
     min_order_amount: Decimal
     maintenance_mode: bool
-    privacy_policy_url: str | None = None
-    user_agreement_url: str | None = None
-    personal_data_consent_url: str | None = None
     payment_provider: str = "yookassa"
     robokassa_merchant_login: str | None = None
     robokassa_password_1_configured: bool = False
@@ -88,10 +107,15 @@ class AdminSettingsResponse(BaseModel):
 
 
 class AdminSettingsUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     legal_name: str | None = Field(default=None, max_length=255)
     inn: str | None = Field(default=None, pattern=r"^[0-9]{10}([0-9]{2})?$")
     ogrn: str | None = Field(default=None, pattern=r"^[0-9]{13}([0-9]{2})?$")
-    phone_verification_method: str = Field(default="sms", pattern="^(sms|call)$")
+    registration_verification_methods: list[RegistrationMethod] = Field(
+        default_factory=lambda: ["email"], min_length=1, max_length=3,
+    )
+    phone_verification_method: PhoneMethod = "sms"
     shop_name: str | None = Field(default=None, min_length=1, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=255)
@@ -106,9 +130,6 @@ class AdminSettingsUpdateRequest(BaseModel):
     pay_on_delivery_enabled: bool | None = None
     min_order_amount: MoneyAmount | None = None
     maintenance_mode: bool | None = None
-    privacy_policy_url: str | None = Field(default=None, max_length=500)
-    user_agreement_url: str | None = Field(default=None, max_length=500)
-    personal_data_consent_url: str | None = Field(default=None, max_length=500)
     payment_provider: str | None = Field(default=None, max_length=32)
     robokassa_merchant_login: str | None = Field(default=None, max_length=255)
     robokassa_password_1: str | None = Field(default=None, max_length=255)
@@ -117,7 +138,12 @@ class AdminSettingsUpdateRequest(BaseModel):
     yookassa_shop_id: str | None = Field(default=None, max_length=255)
     yookassa_secret_key: str | None = Field(default=None, max_length=255)
 
-    validate_document_links = field_validator("privacy_policy_url", "user_agreement_url", "personal_data_consent_url")(validate_public_link)
+    @field_validator("registration_verification_methods")
+    @classmethod
+    def validate_registration_methods(cls, methods: list[RegistrationMethod]) -> list[RegistrationMethod]:
+        if len(set(methods)) != len(methods):
+            raise ValueError("Способы подтверждения регистрации не должны повторяться")
+        return methods
 
     @model_validator(mode="after")
     def normalize_and_validate(self) -> "AdminSettingsUpdateRequest":
@@ -129,9 +155,6 @@ class AdminSettingsUpdateRequest(BaseModel):
             "working_hours",
             "default_city",
             "currency",
-            "privacy_policy_url",
-            "user_agreement_url",
-            "personal_data_consent_url",
             "robokassa_merchant_login",
             "robokassa_password_1",
             "robokassa_password_2",

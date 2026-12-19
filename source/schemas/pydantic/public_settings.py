@@ -1,10 +1,10 @@
-from pydantic import BaseModel
-
-from source.schemas.pydantic.settings import DayScheduleItem
+from source.schemas.pydantic.settings import DayScheduleItem, LegalDocumentLinks, PhoneMethod, RegistrationMethod
 
 
-class PublicStoreSettingsResponse(BaseModel):
+class PublicStoreSettingsResponse(LegalDocumentLinks):
     shop_name: str
+    phone_verification_method: PhoneMethod = "sms"
+    registration_verification_methods: list[RegistrationMethod] = ["email"]
     legal_name: str | None = None
     inn: str | None = None
     ogrn: str | None = None
@@ -22,6 +22,3 @@ class PublicStoreSettingsResponse(BaseModel):
     promo_codes_enabled: bool = True
     referral_program_enabled: bool = True
     loyalty_program_enabled: bool = True
-    privacy_policy_url: str | None = None
-    user_agreement_url: str | None = None
-    personal_data_consent_url: str | None = None

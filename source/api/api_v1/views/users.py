@@ -1,5 +1,6 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.api.dependencies import get_current_user
@@ -15,6 +16,7 @@ from source.errors.auth import (
     PhoneOtpExpiredError,
     PhoneOtpInvalidError,
     PhoneOtpRateLimitError,
+    PhoneNumberRejectedError,
     PhoneVerificationUnavailableError,
     UserDeleteConfirmationRequiredError,
     UserEmailAlreadyExistsError,
@@ -286,6 +288,7 @@ async def delete_user_me(
     responses={
         status.HTTP_401_UNAUTHORIZED: {"description": "Пользователь не авторизован."},
         status.HTTP_429_TOO_MANY_REQUESTS: {"description": "Слишком много запросов кода."},
+        status.HTTP_400_BAD_REQUEST: {"description": "Номер телефона не подходит для подтверждения."},
         503: {"description": "Подтверждение телефона временно недоступно"},
     },
 )
@@ -298,20 +301,24 @@ async def send_phone_otp(
     user_service: FromDishka[UserService] = None,
 ) -> PhoneChallengeResponse:
     client_ip = request.client.host if request.client else "127.0.0.1"
+    store = await SettingsRepository().get(session=session)
+    method = store.phone_verification_method if store else "sms"
     try:
-        store = await SettingsRepository().get(session=session)
         return await user_service.send_phone_verification_otp(
-            method=store.phone_verification_method if store else "sms",
+            method=method,
             redis_service=redis_service,
             user=current_user,
             ip_address=client_ip,
         )
+    except PhoneNumberRejectedError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except PhoneVerificationUnavailableError as error:
-        raise HTTPException(status_code=503, detail="Подтверждение телефона временно недоступно") from error
+        detail = "Не удалось получить номер для звонка." if method == "call" else "Не удалось отправить СМС."
+        raise HTTPException(status_code=503, detail=f"{detail} Попробуйте позже.") from error
     except PhoneOtpRateLimitError as error:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Слишком много запросов кода. Пожалуйста, подождите 60 секунд",
+            detail="Слишком много запросов. Пожалуйста, подождите 60 секунд",
         ) from error
 
 
@@ -320,7 +327,10 @@ async def send_phone_otp(
     response_model=UserMeResponse,
     status_code=status.HTTP_200_OK,
     responses={
-        status.HTTP_400_BAD_REQUEST: {"description": "Неверный или истёкший код."},
+        status.HTTP_400_BAD_REQUEST: {"description": "Неверный код или звонок ещё не получен."},
+        status.HTTP_202_ACCEPTED: {"description": "Ожидаем звонок."},
+        status.HTTP_409_CONFLICT: {"description": "Способ подтверждения изменился."},
+        status.HTTP_410_GONE: {"description": "Время ожидания звонка истекло."},
         status.HTTP_401_UNAUTHORIZED: {"description": "Пользователь не авторизован."},
         503: {"description": "Подтверждение телефона временно недоступно"},
     },
@@ -336,7 +346,11 @@ async def verify_phone_otp(
     user_cache_service: FromDishka[UserCacheService] = None,
     auth_cache_service: FromDishka[AuthCacheService] = None,
     profile_cache_service: FromDishka[ProfileCacheService] = None,
-) -> UserMeResponse:
+) -> UserMeResponse | JSONResponse:
+    store = await SettingsRepository().get(session=session)
+    method = store.phone_verification_method if store else "sms"
+    if method != ("call" if body.otp_code == "call" else "sms"):
+        raise HTTPException(status_code=409, detail="Способ подтверждения изменился. Запросите подтверждение заново.")
     try:
         response = await user_service.verify_phone_otp(
             session=session,
@@ -359,12 +373,14 @@ async def verify_phone_otp(
     except PhoneOtpExpiredError as error:
         await commiter.rollback()
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=410 if body.otp_code == "call" else 400,
             detail="Время подтверждения истекло. Повторите запрос" if body.otp_code == "call" else "Срок действия кода истёк. Запросите новый код",
         ) from error
     except PhoneOtpInvalidError as error:
         await commiter.rollback()
         if body.otp_code == "call":
+            if body.allow_pending:
+                return JSONResponse(status_code=202, content={"pending": True})
             raise HTTPException(status_code=400, detail="Звонок пока не получен. Повторите проверку.") from error
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

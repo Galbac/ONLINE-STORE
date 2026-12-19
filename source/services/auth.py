@@ -41,6 +41,7 @@ from source.errors.auth import (
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
 )
+from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.auth import (
     AuthResponse,
     ChangePasswordRequest,
@@ -50,6 +51,7 @@ from source.schemas.pydantic.auth import (
     RegisterAuthResponse,
     ResetPasswordRequest,
     RefreshTokenRequest,
+    RegisterCallStatusRequest,
     SendRegisterOtpRequest,
     SendRegisterOtpResponse,
     TokenPairResponse,
@@ -59,6 +61,7 @@ from source.schemas.pydantic.auth import (
 )
 from source.services.notifications import EmailService, TelegramNotificationService
 from source.services.redis import RedisService
+from source.services.sms import SmsService
 
 
 PASSWORD_RESET_SUCCESS_MESSAGE = "Если пользователь найден, инструкция по восстановлению пароля будет отправлена"
@@ -78,6 +81,12 @@ class AuthService:
     def verify_password(self, password: str, password_hash: str) -> bool:
         return self._password_context.verify(password, password_hash)
 
+    async def _check_registration_method(self, session: AsyncSession, method: str) -> None:
+        store = await SettingsRepository().get(session=session)
+        methods = store.registration_verification_methods if store else ["email"]
+        if method not in methods:
+            raise RegisterOtpInvalidError("Этот способ подтверждения отключён. Вернитесь к выбору способа.")
+
     async def send_register_otp(
         self,
         *,
@@ -92,7 +101,18 @@ class AuthService:
         if data.phone:
             await self._ensure_phone_is_unique(session=session, phone=data.phone)
 
-        # Rate limiting by email and ip
+        method = data.verification_method
+        await self._check_registration_method(session, method)
+        if method != "email":
+            if not data.phone:
+                raise RegisterOtpInvalidError("Укажите телефон для подтверждения регистрации")
+            await self._check_password_reset_rate_limit(
+                redis_service=redis_service,
+                key=f"register_otp:rate:phone:{data.phone.lstrip('+')}",
+                limit=settings.register_otp.rate_limit_by_phone,
+                window_seconds=settings.register_otp.rate_limit_window_seconds,
+            )
+
         email_key = f"register_otp:rate:email:{email}"
         ip_key = f"register_otp:rate:ip:{ip_address}"
         await self._check_password_reset_rate_limit(
@@ -108,21 +128,60 @@ class AuthService:
             window_seconds=settings.register_otp.rate_limit_window_seconds,
         )
 
-        # Generate 4-digit code (1000 - 9999)
-        code = str(1000 + randbelow(9000))
-        code_key = f"register_otp:code:{email}"
-        attempts_key = f"register_otp:attempts:{email}"
         ttl = settings.register_otp.otp_ttl_seconds
-
-        await email_service.send_register_otp_email(email=email, code=code)
-        await redis_service.set_many({code_key: code, attempts_key: "0"}, ttl_seconds=ttl)
+        call_phone = challenge_id = None
+        if method == "call":
+            check_id, call_phone = await SmsService().start_call(data.phone)
+            challenge_id = token_urlsafe(24)
+            await redis_service.set(
+                f"register_otp:call:{data.phone}:{email}", f"{challenge_id}:{check_id}", ttl_seconds=ttl,
+            )
+            message = "Позвоните с указанного телефона для подтверждения регистрации"
+        else:
+            code = str(1000 + randbelow(9000))
+            if method == "sms":
+                await SmsService().send_code(phone=data.phone, code=code)
+                target = f"sms:{data.phone}:{email}"
+                message = "Код отправлен в СМС"
+            else:
+                await email_service.send_register_otp_email(email=email, code=code)
+                target = email
+                message = "Код отправлен на вашу электронную почту"
+            await redis_service.set_many({
+                f"register_otp:code:{target}": code, f"register_otp:attempts:{target}": "0",
+            }, ttl_seconds=ttl)
 
         return SendRegisterOtpResponse(
-            message="Код подтверждения отправлен на вашу электронную почту",
-            email=email,
-            expires_in=ttl,
-            cooldown_seconds=60,
+            message=message, email=email, verification_method=method,
+            call_phone=call_phone, challenge_id=challenge_id,
+            expires_in=ttl, cooldown_seconds=60,
         )
+
+    async def registration_call_confirmed(
+        self, redis_service: RedisService, data: RegisterCallStatusRequest | UserRegisterRequest,
+        *, consume: bool = False,
+    ) -> bool:
+        key = f"register_otp:call:{data.phone}:{str(data.email).strip().lower()}"
+        saved = await redis_service.get(key)
+        if isinstance(saved, bytes):
+            saved = saved.decode("ascii")
+        if not saved or not saved.startswith(f"{data.challenge_id}:"):
+            raise RegisterOtpExpiredError("Запрос звонка недействителен. Запросите номер ещё раз.")
+        # Only the final registration consumes the original, still live challenge.
+        confirmed_key = f"{key}:confirmed:{data.challenge_id}"
+        if not await redis_service.exists(confirmed_key):
+            if not await redis_service.set_if_not_exists(key + ":poll", "1", ttl_seconds=2):
+                raise RegisterOtpRateLimitError("Повторите проверку через пару секунд.")
+            status = await SmsService().call_status(saved.split(":", 1)[1])
+            if status == "402":
+                raise RegisterOtpExpiredError("Срок ожидания звонка истёк. Запросите номер ещё раз.")
+            if status != "401":
+                return False
+            if not consume:
+                await redis_service.set(confirmed_key, "1", ttl_seconds=30)
+        if consume and not await redis_service.consume_if_equal(key, saved):
+            raise RegisterOtpExpiredError("Запрос звонка изменился или уже использован.")
+        return True
 
     async def verify_register_otp(
         self,
@@ -130,20 +189,22 @@ class AuthService:
         redis_service: RedisService,
         email: str,
         otp_code: str,
+        sms_phone: str | None = None,
     ) -> None:
         email = email.strip().lower()
-        code_key = f"register_otp:code:{email}"
-        attempts_key = f"register_otp:attempts:{email}"
+        target = f"sms:{sms_phone}:{email}" if sms_phone else email
+        code_key = f"register_otp:code:{target}"
+        attempts_key = f"register_otp:attempts:{target}"
 
         result = await redis_service.verify_otp(
             code_key=code_key, attempts_key=attempts_key, code=otp_code.strip(), max_attempts=5,
         )
         if result == 0:
-            raise RegisterOtpExpiredError("Срок действия кода подтверждения истёк или код не был запрошен")
+            raise RegisterOtpExpiredError("Код больше не действует. Запросите новый код.")
         if result == -2:
-            raise RegisterOtpMaxAttemptsError("Превышено максимальное число попыток ввода кода. Запросите новый код")
+            raise RegisterOtpMaxAttemptsError("Пять неверных попыток. Запросите новый код.")
         if result == -1:
-            raise RegisterOtpInvalidError("Неверный проверочный код. Проверьте почту и повторите ввод")
+            raise RegisterOtpInvalidError("Неверный проверочный код. Введите четыре цифры из последнего сообщения.")
         if result != 1:
             raise RegisterOtpExpiredError("Не удалось подтвердить код. Запросите новый код")
 
@@ -152,7 +213,7 @@ class AuthService:
         *,
         session: AsyncSession,
         data: UserRegisterRequest,
-        redis_service: RedisService | None = None,
+        redis_service: RedisService,
     ) -> RegisterAuthResponse:
         await self._ensure_phone_is_unique(session=session, phone=data.phone)
 
@@ -162,14 +223,17 @@ class AuthService:
         email = str(data.email).strip().lower()
         await self._ensure_email_is_unique(session=session, email=email)
 
-        if not data.otp_code:
-            raise RegisterOtpInvalidError("Требуется 4-значный проверочный код из email")
-
-        if redis_service is not None:
+        method = data.verification_method
+        await self._check_registration_method(session, method)
+        if method == "call":
+            if not await self.registration_call_confirmed(redis_service, data, consume=True):
+                raise RegisterOtpInvalidError("Звонок пока не получен. Позвоните с указанного телефона и повторите проверку.")
+        else:
             await self.verify_register_otp(
                 redis_service=redis_service,
                 email=email,
                 otp_code=data.otp_code,
+                sms_phone=data.phone if method == "sms" else None,
             )
 
         now = datetime.now(UTC)
@@ -180,6 +244,8 @@ class AuthService:
             password_hash=self.hash_password(data.password),
             role=UserRole.CUSTOMER,
             is_active=True,
+            is_phone_verified=method in {"sms", "call"},
+            phone_verified_at=now if method in {"sms", "call"} else None,
             agreed_to_privacy=data.agreed_to_privacy,
             agreed_to_privacy_at=now if data.agreed_to_privacy else None,
             marketing_consent=data.marketing_consent,

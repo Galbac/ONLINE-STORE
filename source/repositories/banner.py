@@ -1,4 +1,4 @@
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.banner import Banner
@@ -14,10 +14,11 @@ class BannerRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_all(self, *, session: AsyncSession) -> list[Banner]:
+    async def get_all(self, *, session: AsyncSession, page: int, limit: int) -> tuple[list[Banner], int]:
+        total = await session.scalar(select(func.count(Banner.id))) or 0
         stmt = select(Banner).order_by(Banner.sort_order.asc(), desc(Banner.id))
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
+        result = await session.execute(stmt.offset((page - 1) * limit).limit(limit))
+        return list(result.scalars().all()), total
 
     async def get_by_id(self, *, session: AsyncSession, banner_id: int) -> Banner | None:
         stmt = select(Banner).where(Banner.id == banner_id)
