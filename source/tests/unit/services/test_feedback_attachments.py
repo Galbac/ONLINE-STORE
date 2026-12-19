@@ -59,3 +59,8 @@ async def test_invalid_second_file_does_not_create_partial_feedback():
         await FeedbackService().create_feedback(session=AsyncMock(), feedback_repository=repository, commiter=commiter, data=data)
     repository.create.assert_not_called()
     commiter.commit.assert_not_called()
+
+
+def test_maximum_png_name_still_fits_after_webp_conversion():
+    attachment, = FeedbackService().prepare_attachments(payload(filename="а" * 251 + ".png"))
+    assert attachment.filename == "а" * 250 + ".webp"

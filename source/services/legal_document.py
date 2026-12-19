@@ -14,6 +14,14 @@ from source.schemas.pydantic.legal_document import (
 from source.services.admin_auth import AuditLogService, PermissionService, STAFF_ROLES
 
 
+DOCUMENT_TITLES = {
+    "offer": "Публичная оферта",
+    "privacy": "Политика конфиденциальности",
+    "personal-data-consent": "Согласие на обработку персональных данных",
+    "cookies": "Политика использования cookie",
+}
+
+
 class LegalDocumentService:
     def _check_read_permission(self, *, user: User, permission_service: PermissionService) -> None:
         if not user.is_active or user.is_deleted or user.is_blocked:
@@ -40,6 +48,8 @@ class LegalDocumentService:
     ) -> LegalDocumentResponse:
         doc = await repository.get_active_by_slug(session=session, slug=slug)
         if not doc:
+            if slug in DOCUMENT_TITLES:
+                return LegalDocumentResponse(slug=slug, title=DOCUMENT_TITLES[slug], content_html="", is_active=False)
             raise LegalDocumentNotFoundError
         return LegalDocumentResponse.model_validate(doc)
 
@@ -53,7 +63,11 @@ class LegalDocumentService:
     ) -> list[AdminLegalDocumentListItemResponse]:
         self._check_read_permission(user=user, permission_service=permission_service)
         docs = await repository.get_all(session=session)
-        return [AdminLegalDocumentListItemResponse.model_validate(d) for d in docs]
+        items = [AdminLegalDocumentListItemResponse.model_validate(d) for d in docs]
+        existing = {item.slug for item in items}
+        items.extend(AdminLegalDocumentListItemResponse(slug=key, title=title, is_active=False)
+                     for key, title in DOCUMENT_TITLES.items() if key not in existing)
+        return items
 
     async def get_admin_document(
         self,
@@ -67,6 +81,8 @@ class LegalDocumentService:
         self._check_read_permission(user=user, permission_service=permission_service)
         doc = await repository.get_by_slug(session=session, slug=slug)
         if not doc:
+            if slug in DOCUMENT_TITLES:
+                return LegalDocumentResponse(slug=slug, title=DOCUMENT_TITLES[slug], content_html="", is_active=False)
             raise LegalDocumentNotFoundError
         return LegalDocumentResponse.model_validate(doc)
 
@@ -84,13 +100,16 @@ class LegalDocumentService:
     ) -> LegalDocumentResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
         doc = await repository.get_by_slug(session=session, slug=slug)
-        if not doc:
+        if not doc and slug not in DOCUMENT_TITLES:
             raise LegalDocumentNotFoundError
 
         update_fields = data.model_dump(exclude_unset=True)
         if not update_fields:
             raise EmptyLegalDocumentUpdateError
 
+        if not doc:
+            doc = await repository.create(session=session, slug=slug, title=DOCUMENT_TITLES[slug],
+                                          content_html="", is_active=False)
         before_state = {k: getattr(doc, k) for k in update_fields.keys()}
         updated_doc = await repository.update(session=session, document=doc, **update_fields)
 

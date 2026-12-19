@@ -41,6 +41,10 @@ class DeliveryTimeSlotUnavailableError(Exception):
     pass
 
 
+class InvalidFreeDeliveryThresholdError(ValueError):
+    pass
+
+
 class EmptyDeliverySettingsUpdateError(Exception):
     pass
 

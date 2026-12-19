@@ -9,6 +9,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 class StoreSettings(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "store_settings"
 
+    phone_verification_method: Mapped[str] = mapped_column(String(8), default="sms", server_default="sms", nullable=False)
     shop_name: Mapped[str] = mapped_column(String(255), default="Супермаркет", server_default="Супермаркет", nullable=False)
     legal_name: Mapped[str | None] = mapped_column(String(255), default="ИП Победа", server_default="ИП Победа")
     inn: Mapped[str | None] = mapped_column(String(12), default="000000000000", server_default="000000000000")

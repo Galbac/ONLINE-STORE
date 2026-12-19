@@ -201,3 +201,15 @@ async def test_reply_to_feedback_not_found(admin_user):
             commiter=AsyncMock(),
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("text", ["    ", " а ", "\n\t "])
+def test_feedback_reply_must_contain_at_least_two_non_padding_characters(text):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        FeedbackReplyRequest(message=text)
+
+
+def test_feedback_reply_uses_the_same_trimmed_text_as_the_admin_form():
+    assert FeedbackReplyRequest(message="  Ваш заказ собран.\n ").message == "Ваш заказ собран."

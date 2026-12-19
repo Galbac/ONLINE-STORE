@@ -3,12 +3,18 @@ import hashlib
 import urllib.parse
 import pytest
 
+from source.config.settings import settings
 from source.errors.auth import PaymentProviderCreateError
 from source.services.payment import PaymentProviderService, ProviderPayment
 
 
 @pytest.mark.asyncio
-async def test_robokassa_create_payment_success():
+@pytest.mark.parametrize(
+    ("forced", "saved", "is_test"),
+    [(False, True, True), (True, False, True), (True, True, True), (False, False, False)],
+)
+async def test_robokassa_create_payment_success(monkeypatch, forced, saved, is_test):
+    monkeypatch.setattr(settings.payments, "robokassa_is_test", forced)
     service = PaymentProviderService()
     payment = await service.create_payment(
         amount=Decimal("1500.50"),
@@ -21,7 +27,7 @@ async def test_robokassa_create_payment_success():
         provider="robokassa",
         robokassa_login="demo_merchant",
         robokassa_password_1="secret_pass_1",
-        robokassa_is_test=True,
+        robokassa_is_test=saved,
         payment_id=777,
     )
 
@@ -38,7 +44,10 @@ async def test_robokassa_create_payment_success():
     assert qs["OutSum"] == ["1500.50"]
     assert qs["InvId"] == ["777"]
     assert qs["Description"] == ["Оплата заказа ORD-000999"]
-    assert qs["IsTest"] == ["1"]
+    if is_test:
+        assert qs["IsTest"] == ["1"]
+    else:
+        assert "IsTest" not in qs
     assert qs["Email"] == ["user@example.com"]
     assert qs["Shp_order_number"] == ["ORD-000999"]
     assert qs["Shp_payment_id"] == ["777"]

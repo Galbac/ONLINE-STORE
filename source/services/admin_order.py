@@ -44,6 +44,7 @@ from source.schemas.pydantic.order import (
     AdminOrderUpdateResponse,
 )
 from source.services.admin_auth import STAFF_ROLES
+from source.services.one_c import commit_one_c_changes, confirmed_order_id, one_c_error_message
 from source.services.redis import RedisService
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
@@ -742,6 +743,11 @@ class AdminOrderService:
         order_repository,
         order_item_repository,
         payment_repository,
+        product_repository,
+        address_repository,
+        pickup_point_repository,
+        delivery_time_slot_repository,
+        order_payload_builder,
         integration_log_repository,
         one_c_integration_service,
         order_cache_service,
@@ -751,7 +757,7 @@ class AdminOrderService:
         if not settings.one_c.sync_enabled or not settings.one_c.api_url:
             raise OneCIntegrationDisabledError
 
-        order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
+        order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             raise OrderNotFoundError
         if order.sync_status == "synced" and not data.force:
@@ -759,12 +765,33 @@ class AdminOrderService:
 
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
-        payload = self._build_1c_order_payload(order=order, order_items=order_items, payment=payment)
+        products = await product_repository.get_by_ids(
+            session=session, product_ids=[item.product_id for item in order_items],
+        )
+        store_id = getattr(order, "fulfilling_store_id", None) or order.pickup_point_id
+        pickup_point = await pickup_point_repository.get_by_id(
+            session=session, pickup_point_id=store_id,
+        ) if store_id is not None else None
+        address = await address_repository.get_by_id(
+            session=session, address_id=order.address_id,
+        ) if order.address_id is not None else None
+        slot = await delivery_time_slot_repository.get_by_id(
+            session=session, slot_id=order.delivery_time_slot_id,
+        ) if order.delivery_time_slot_id is not None else None
+        payload = order_payload_builder.build(
+            order=order,
+            order_items=order_items,
+            products_by_id={product.id: product for product in products},
+            address=address,
+            pickup_point=pickup_point,
+            payment=payment,
+            delivery_time_slot=slot,
+        ).model_dump(mode="json")
         now = datetime.now(settings.tz)
 
         try:
             sync_response = await one_c_integration_service.sync_order(payload=payload)
-            external_1c_id = sync_response.get("external_1c_id") or sync_response.get("id") or order.external_1c_id
+            external_1c_id = confirmed_order_id(payload=payload, response=sync_response)
             order = await order_repository.update_sync_status(
                 session=session,
                 order=order,
@@ -784,9 +811,9 @@ class AdminOrderService:
                 response_payload=sync_response,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
         except Exception as error:
-            error_message = str(error)
+            error_message = one_c_error_message(error)
             order = await order_repository.update_sync_status(
                 session=session,
                 order=order,
@@ -806,7 +833,8 @@ class AdminOrderService:
                 response_payload=None,
                 error_message=error_message,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
+            await order_cache_service.invalidate_order(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
             raise OneCSyncError(error_message) from error
 
         await order_cache_service.invalidate_admin_orders(redis_service=redis_service)
@@ -822,55 +850,6 @@ class AdminOrderService:
             sync_status=order.sync_status,
             external_1c_id=order.external_1c_id,
             last_sync_at=order.last_sync_at,
-        )
-
-    def _build_1c_order_payload(self, *, order, order_items: list, payment) -> dict:
-        return self._serialize_json_value(
-            {
-                "order_number": order.order_number,
-                "status": order.status,
-                "customer": {
-                    "id": order.user_id,
-                    "name": order.customer_name,
-                    "phone": order.customer_phone,
-                    "email": order.customer_email,
-                },
-                "items": [
-                    {
-                        "product_id": item.product_id,
-                        "name": item.product_name,
-                        "quantity": item.quantity,
-                        "unit": item.unit,
-                        "price": item.price,
-                        "discount_amount": getattr(item, "discount_amount", None),
-                        "total_price": getattr(item, "total_price", None),
-                        "final_price": item.final_price,
-                    }
-                    for item in order_items
-                ],
-                "delivery": {
-                    "type": order.delivery_type,
-                    "date": order.delivery_date,
-                    "time_slot_id": order.delivery_time_slot_id,
-                    "price": order.delivery_price,
-                    "address_id": order.address_id,
-                    "pickup_point_id": order.pickup_point_id,
-                },
-                "payment": {
-                    "method": order.payment_method,
-                    "status": order.payment_status,
-                    "payment_id": getattr(payment, "id", None) if payment is not None else None,
-                    "provider": getattr(payment, "provider", None) if payment is not None else None,
-                    "provider_payment_id": getattr(payment, "provider_payment_id", None) if payment is not None else None,
-                },
-                "totals": {
-                    "subtotal": order.subtotal,
-                    "discount_amount": order.discount_amount,
-                    "promo_discount_amount": order.promo_discount_amount,
-                    "delivery_price": order.delivery_price,
-                    "final_price": order.final_price,
-                },
-            },
         )
 
     def _build_update_diff(self, *, order, update_data: dict) -> dict:
@@ -890,13 +869,6 @@ class AdminOrderService:
         if isinstance(value, Decimal):
             return str(value)
         return value
-
-    def _serialize_json_value(self, value):
-        if isinstance(value, dict):
-            return {key: self._serialize_json_value(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [self._serialize_json_value(item) for item in value]
-        return self._serialize_audit_value(value)
 
     def _build_address_response(self, address) -> AdminOrderAddressResponse | None:
         if address is None:

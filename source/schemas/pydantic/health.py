@@ -15,6 +15,12 @@ class HealthDbResponse(BaseModel):
     message: str | None = None
 
 
+class HealthRedisResponse(BaseModel):
+    status: str
+    service: str
+    latency_ms: float
+
+
 class HealthStorageResponse(BaseModel):
     status: str
     storage_type: str

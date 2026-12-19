@@ -39,7 +39,12 @@ async def list_admin_legal_documents(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Доступ запрещен") from err
 
 
-@router.get("/{slug}", response_model=LegalDocumentResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/{slug}",
+    response_model=LegalDocumentResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Документ не найден"}},
+)
 @inject
 async def get_admin_legal_document(
     slug: str,
@@ -63,7 +68,12 @@ async def get_admin_legal_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Документ '{slug}' не найден") from err
 
 
-@router.patch("/{slug}", response_model=LegalDocumentResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/{slug}",
+    response_model=LegalDocumentResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Документ не найден"}},
+)
 @inject
 async def update_admin_legal_document(
     slug: str,

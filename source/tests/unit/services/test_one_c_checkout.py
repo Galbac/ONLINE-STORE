@@ -19,6 +19,15 @@ PRODUCT, WAREHOUSE = str(UUID(int=1)), str(UUID(int=2))
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enabled, expected", [(True, "pending_cancel"), (False, "cancelled")])
+async def test_cancel_before_first_acknowledgement(monkeypatch, enabled, expected):
+    monkeypatch.setattr(settings.one_c, "sync_enabled", enabled)
+    order = SimpleNamespace(sync_status="pending")
+    await OneCIntegrationService().mark_order_cancel_pending_sync(order=order)
+    assert order.sync_status == expected
+
+
+@pytest.mark.asyncio
 async def test_disabled_checkout_validation_never_contacts_one_c(monkeypatch):
     monkeypatch.setattr(settings.one_c, "checkout_validation_enabled", False)
     send = Mock(side_effect=AssertionError("Network call"))
@@ -28,8 +37,13 @@ async def test_disabled_checkout_validation_never_contacts_one_c(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reason,exception", [("price_changed", OrderPriceChangedError), ("insufficient_stock", OrderUnavailableItemsError)])
-async def test_checkout_uses_live_response_and_store_mapping(monkeypatch, reason, exception):
+@pytest.mark.parametrize("reason,exception,message", [
+    ("price_changed", OrderPriceChangedError, None),
+    ("insufficient_stock", OrderUnavailableItemsError, "Недостаточно товара в магазине"),
+    ("unavailable", OrderUnavailableItemsError, "Товар сейчас недоступен"),
+    ("invalid_quantity", OrderUnavailableItemsError, "Выберите другое количество"),
+])
+async def test_checkout_uses_live_response_and_store_mapping(monkeypatch, reason, exception, message):
     monkeypatch.setattr(settings.one_c, "checkout_validation_enabled", True)
     monkeypatch.setattr(settings.one_c, "sync_enabled", True)
     monkeypatch.setattr(settings.one_c, "api_url", "http://localhost:8010")
@@ -42,13 +56,19 @@ async def test_checkout_uses_live_response_and_store_mapping(monkeypatch, reason
             "reason": reason, "available_quantity": "0", "current_price": "10.00"}]}).encode())
 
     monkeypatch.setattr("source.services.one_c.urlopen", send)
-    with pytest.raises(exception):
+    with pytest.raises(exception) as exc:
         await OneCIntegrationService().validate_checkout(
             cart_items=[SimpleNamespace(product_id=1, quantity=Decimal(2))],
-            products_by_id={1: SimpleNamespace(id=1, external_1c_id=PRODUCT, price=Decimal(10), name="Товар", unit="шт")},
+            products_by_id={1: SimpleNamespace(id=1, external_1c_id=PRODUCT.replace("-", ""), price=Decimal(10), name="Товар", unit="шт")},
             warehouse_external_1c_id=WAREHOUSE,
         )
     assert requests[0]["warehouse_external_1c_id"] == WAREHOUSE
+    assert requests[0]["items"][0]["product_external_1c_id"] == PRODUCT
+    if message:
+        assert exc.value.items == [{
+            "product_id": 1, "name": "Товар", "reason": message,
+            "requested_quantity": Decimal(2), "available_quantity": Decimal(0),
+        }]
 
 
 @pytest.mark.asyncio

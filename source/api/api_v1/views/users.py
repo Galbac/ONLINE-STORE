@@ -20,9 +20,11 @@ from source.errors.auth import (
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
 )
+from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.auth import MessageResponse
 from source.schemas.pydantic.user import (
     MarketingConsentUpdateRequest,
+    PhoneChallengeResponse,
     PhoneVerifyOtpRequest,
     UserMeDeleteRequest,
     UserMeResponse,
@@ -201,6 +203,7 @@ async def update_user_me(
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "Внутренняя ошибка сервера.",
         },
+        404: {"description": "Пользователь не найден"},
     },
 )
 @inject
@@ -278,23 +281,27 @@ async def delete_user_me(
 
 @router.post(
     "/phone/send-otp",
-    response_model=MessageResponse,
+    response_model=PhoneChallengeResponse,
     status_code=status.HTTP_200_OK,
     responses={
         status.HTTP_401_UNAUTHORIZED: {"description": "Пользователь не авторизован."},
         status.HTTP_429_TOO_MANY_REQUESTS: {"description": "Слишком много запросов кода."},
+        503: {"description": "Подтверждение телефона временно недоступно"},
     },
 )
 @inject
 async def send_phone_otp(
     request: Request,
+    session: FromDishka[AsyncSession],
     current_user: User = Depends(get_current_user),
     redis_service: FromDishka[RedisService] = None,
     user_service: FromDishka[UserService] = None,
-) -> MessageResponse:
+) -> PhoneChallengeResponse:
     client_ip = request.client.host if request.client else "127.0.0.1"
     try:
+        store = await SettingsRepository().get(session=session)
         return await user_service.send_phone_verification_otp(
+            method=store.phone_verification_method if store else "sms",
             redis_service=redis_service,
             user=current_user,
             ip_address=client_ip,
@@ -315,6 +322,7 @@ async def send_phone_otp(
     responses={
         status.HTTP_400_BAD_REQUEST: {"description": "Неверный или истёкший код."},
         status.HTTP_401_UNAUTHORIZED: {"description": "Пользователь не авторизован."},
+        503: {"description": "Подтверждение телефона временно недоступно"},
     },
 )
 @inject
@@ -345,6 +353,9 @@ async def verify_phone_otp(
     except PhoneVerificationUnavailableError as error:
         await commiter.rollback()
         raise HTTPException(status_code=503, detail="Подтверждение телефона временно недоступно") from error
+    except PhoneOtpRateLimitError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=429, detail="Повторите проверку через пару секунд") from error
     except PhoneOtpExpiredError as error:
         await commiter.rollback()
         raise HTTPException(
@@ -353,6 +364,8 @@ async def verify_phone_otp(
         ) from error
     except PhoneOtpInvalidError as error:
         await commiter.rollback()
+        if body.otp_code == "call":
+            raise HTTPException(status_code=400, detail="Звонок пока не получен. Повторите проверку.") from error
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Неверный код подтверждения",

@@ -656,9 +656,9 @@ async def test_admin_category_create_slug_generated_from_name() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_category_create_slug_taken_error() -> None:
-    with pytest.raises(CategorySlugAlreadyExistsError):
-        await create_category(data=AdminCategoryCreateRequest(name="Фрукты", slug="frukty"))
+async def test_admin_category_create_slug_suffix() -> None:
+    response = await create_category(data=AdminCategoryCreateRequest(name="Фрукты", slug="frukty"))
+    assert response.slug == "frukty-2"
 
 
 @pytest.mark.asyncio

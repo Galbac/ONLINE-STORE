@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import Settings, settings
-from source.schemas.pydantic.health import HealthDbResponse, HealthOneCResponse, HealthResponse, HealthStorageResponse
+from source.schemas.pydantic.health import HealthDbResponse, HealthOneCResponse, HealthRedisResponse, HealthResponse, HealthStorageResponse
 from source.services.health_cache import HealthCacheService
 from source.services.health import HealthService
 from source.services.one_c import OneCIntegrationService
@@ -101,50 +101,40 @@ async def get_one_c_health(
         authorization=authorization,
         x_internal_token=x_internal_token,
     )
-    cached_status = await health_cache_service.get_1c_status(redis_service=redis_service)
-    if cached_status is not None:
-        if cached_status.status == "error":
-            return JSONResponse(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                content=cached_status.model_dump(exclude_none=True),
+    use_cache = (
+        config.one_c.sync_enabled
+        and bool(config.one_c.api_url)
+        and config.app.health_1c_cache_ttl_seconds > 0
+    )
+    response = await health_cache_service.get_1c_status(redis_service=redis_service) if use_cache else None
+    if response is None or not response.enabled:
+        try:
+            response = await health_service.check_1c(
+                config=config,
+                one_c_integration_service=one_c_integration_service,
             )
-        return cached_status
-
-    try:
-        response = await health_service.check_1c(
-            config=config,
-            one_c_integration_service=one_c_integration_service,
-        )
-        await health_cache_service.set_1c_status(
-            redis_service=redis_service,
-            response=response,
-            ttl_seconds=config.app.health_1c_cache_ttl_seconds,
-        )
-        if response.status == "error":
-            return JSONResponse(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                content=response.model_dump(exclude_none=True),
+        except Exception:
+            response = HealthOneCResponse(
+                status="error",
+                enabled=True,
+                available=False,
+                message="Сервис 1С недоступен",
             )
-        return response
-    except Exception:
-        response = HealthOneCResponse(
-            status="error",
-            enabled=True,
-            available=False,
-            message="Сервис 1С недоступен",
-        )
-        await health_cache_service.set_1c_status(
-            redis_service=redis_service,
-            response=response,
-            ttl_seconds=config.app.health_1c_cache_ttl_seconds,
-        )
+        if use_cache:
+            await health_cache_service.set_1c_status(
+                redis_service=redis_service,
+                response=response,
+                ttl_seconds=config.app.health_1c_cache_ttl_seconds,
+            )
+    if response.status == "error":
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=response.model_dump(exclude_none=True),
         )
+    return response
 
 
-@router.get("/health/redis")
+@router.get("/health/redis", response_model=HealthRedisResponse)
 @inject
 async def get_redis_health(
     authorization: str | None = Header(default=None),

@@ -204,8 +204,9 @@ async def test_get_me_with_refresh_token_instead_of_access_token() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_me_with_blacklisted_access_token(monkeypatch) -> None:
-    monkeypatch.setattr(settings.change_password, "jwt_access_blacklist_enabled", True)
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_get_me_with_blacklisted_access_token(monkeypatch, enabled) -> None:
+    monkeypatch.setattr(settings.change_password, "jwt_access_blacklist_enabled", enabled)
     access_token = build_access_token()
     payload = jwt.decode(
         token=access_token,

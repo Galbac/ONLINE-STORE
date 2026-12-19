@@ -43,7 +43,9 @@ class FeedbackService:
             if mime_type != "image/webp" or detect_mime_type(content) != "image/webp":
                 raise UploadInvalidImageError
             validate_file_size(content=content, max_size_bytes=5 * 1024 * 1024)
-            attachments.append(FeedbackAttachment(filename=Path(item.filename).stem + extension, mime_type=mime_type, size=len(content), content=content))
+            # .webp is longer than .png or .jpg. Keep the converted name within VARCHAR(255).
+            filename = Path(item.filename).stem[:255 - len(extension)] + extension
+            attachments.append(FeedbackAttachment(filename=filename, mime_type=mime_type, size=len(content), content=content))
         return attachments
 
     async def create_feedback(

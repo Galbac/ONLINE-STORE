@@ -2,7 +2,7 @@ from decimal import Decimal
 from datetime import date as date_type, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from source.config.settings import settings
 from source.schemas.pydantic.constraints import PaginationPage
@@ -94,7 +94,12 @@ class OneCPriceImportItem(BaseModel):
         normalized_value = " ".join(value.strip().split())
         if not normalized_value:
             return None
-        return normalized_value.upper() if len(normalized_value) == 3 else normalized_value
+        return normalized_value
+
+    @field_validator("currency")
+    @classmethod
+    def normalize_currency(cls, value: str) -> str:
+        return value.upper()
 
 
 class OneCPriceImportRequest(BaseModel):
@@ -184,7 +189,7 @@ class OneCImportResultResponse(BaseModel):
 
 
 class AdminOneCSyncResponse(BaseModel):
-    status: Literal["started", "success", "error"]
+    status: Literal["started", "success", "partial", "error"]
     job_id: int
     message: str | None = None
     created: int | None = None
@@ -200,7 +205,7 @@ class AdminOneCOrderSyncRequest(BaseModel):
 
 
 class AdminOneCOrderSyncResponse(BaseModel):
-    status: Literal["success"]
+    status: Literal["success", "partial", "error"]
     job_id: int
     processed: int
     synced: int
@@ -337,6 +342,7 @@ class OneCOrderPayloadResponse(BaseModel):
     items: list[OneCOrderItemResponse]
     totals: OneCOrderTotalsResponse
     created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class OneCOrdersPendingResponse(BaseModel):
@@ -349,6 +355,7 @@ class OneCMarkOrderSyncedRequest(BaseModel):
 
     external_1c_id: str | None = Field(default=None, max_length=100)
     message: str | None = Field(default=None, max_length=500)
+    source_updated_at: AwareDatetime | None = None
 
     @field_validator("external_1c_id", "message", mode="before")
     @classmethod
@@ -364,6 +371,7 @@ class OneCOrderSyncErrorRequest(BaseModel):
 
     error: str = Field(min_length=1, max_length=2000)
     error_code: str | None = Field(default=None, max_length=100)
+    source_updated_at: AwareDatetime | None = None
 
     @field_validator("error", mode="before")
     @classmethod

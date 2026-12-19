@@ -1,3 +1,5 @@
+from pydantic import ValidationError
+
 from source.schemas.pydantic.settings import AdminSettingsResponse
 from source.services.redis import RedisService
 
@@ -10,9 +12,15 @@ class SettingsCacheService:
         cached_settings = await redis_service.get(self._admin_settings_key)
         if cached_settings is None:
             return None
-        if isinstance(cached_settings, bytes):
-            cached_settings = cached_settings.decode("utf-8")
-        return AdminSettingsResponse.model_validate_json(cached_settings)
+        try:
+            response = AdminSettingsResponse.model_validate_json(cached_settings)
+        except ValidationError:
+            return None
+        # Rebuild older entries that contained payment credentials.
+        flags = {"robokassa_password_1_configured", "robokassa_password_2_configured", "yookassa_secret_key_configured"}
+        if not flags.issubset(response.model_fields_set):
+            return None
+        return response
 
     async def set_admin_settings(
         self,

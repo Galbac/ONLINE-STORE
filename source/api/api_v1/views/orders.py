@@ -115,7 +115,12 @@ from source.services.web_push import WebPushService
 router = APIRouter(tags=["orders"], dependencies=[Depends(select_store_context)])
 
 
-@router.get("/orders/my", response_model=OrderMyListResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/my",
+    response_model=OrderMyListResponse,
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Пользователь заблокирован или удалён"}},
+)
 @inject
 async def get_my_orders(
     current_user: User = Depends(get_current_user),
@@ -155,7 +160,15 @@ async def get_my_orders(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error
 
 
-@router.get("/orders/{order_id}/status", response_model=OrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}/status",
+    response_model=OrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Пользователь заблокирован или удалён"},
+        404: {"description": "Заказ не найден"},
+    },
+)
 @inject
 async def get_order_status(
     order_id: DatabaseId,
@@ -185,7 +198,12 @@ async def get_order_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
 
 
-@router.get("/orders/{order_id}/tracking", response_model=OrderTrackingResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}/tracking",
+    response_model=OrderTrackingResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
+)
 @inject
 async def get_order_tracking(
     order_id: DatabaseId,
@@ -209,7 +227,12 @@ async def get_order_tracking(
     return tracking
 
 
-@router.get("/orders/{order_id}/receipt", response_model=OrderReceiptResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}/receipt",
+    response_model=OrderReceiptResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
+)
 @inject
 async def get_order_receipt(
     order_id: DatabaseId,
@@ -236,7 +259,16 @@ async def get_order_receipt(
     )
 
 
-@router.post("/orders/{order_id}/repeat", response_model=RepeatOrderResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/repeat",
+    response_model=RepeatOrderResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Пользователь заблокирован или удалён"},
+        404: {"description": "Заказ не найден или не содержит товаров"},
+        409: {"description": "Все товары из заказа недоступны для повторения"},
+    },
+)
 @inject
 async def repeat_order(
     order_id: DatabaseId,
@@ -294,7 +326,15 @@ async def repeat_order(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Все товары из заказа недоступны для повторения") from error
 
 
-@router.get("/orders/{order_id}", response_model=OrderDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}",
+    response_model=OrderDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Пользователь заблокирован или удалён"},
+        404: {"description": "Заказ не найден"},
+    },
+)
 @inject
 async def get_order_detail(
     order_id: DatabaseId,
@@ -336,8 +376,16 @@ async def get_order_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
 
 
-@router.post("/orders/{order_id}/cancel", response_model=OrderCancelResponse, status_code=status.HTTP_200_OK,
-    responses={409: {"description": "Сначала отмените активный платёж либо оформите возврат через менеджера"}})
+@router.post(
+    "/orders/{order_id}/cancel",
+    response_model=OrderCancelResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Пользователь заблокирован или удалён"},
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Сначала отмените активный платёж либо оформите возврат через менеджера"},
+    },
+)
 @inject
 async def cancel_order(
     order_id: DatabaseId,
@@ -429,18 +477,21 @@ async def cancel_order(
     "/orders",
     response_model=OrderCreateResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={409: {
-        "description": "Изменение корзины, недействительный промокод или конфликт ключа оформления",
-        "content": {"application/json": {"examples": {
-            "invalidPromo": {"summary": "Недействительный промокод", "value": {
-                "code": "PROMO_CODE_INVALID", "detail": "Промокод больше недействителен",
-            }},
-        }}},
-    }, 400: {
-        "description": "Некорректные данные запроса или пустая корзина",
-    }, 422: {
-        "description": "Сумма заказа меньше минимальной для доставки или адрес доставки недоступен",
-    }},
+    responses={
+        400: {"description": "Некорректные данные запроса или пустая корзина"},
+        403: {"description": "Покупка запрещена или требуется подтверждение телефона"},
+        404: {"description": "Корзина или данные заказа не найдены"},
+        409: {
+            "description": "Изменение корзины, недействительный промокод или конфликт ключа оформления",
+            "content": {"application/json": {"examples": {
+                "invalidPromo": {"summary": "Недействительный промокод", "value": {
+                    "code": "PROMO_CODE_INVALID", "detail": "Промокод больше недействителен",
+                }},
+            }}},
+        },
+        422: {"description": "Сумма заказа меньше минимальной для доставки или адрес доставки недоступен"},
+        503: {"description": "Оформление заказов временно недоступно"},
+    },
 )
 @inject
 async def create_order(
@@ -662,7 +713,7 @@ async def create_order(
     except OneCSyncError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Не удалось проверить цены и остатки в 1С. Повторите оформление позже",
+            detail="Не удалось проверить цены и остатки в магазине. Повторите оформление позже",
         ) from error
     except OrderPriceChangedError as error:
         raise HTTPException(

@@ -121,7 +121,7 @@ def create_app() -> FastAPI:
 app = create_app()
 
 
-from source.utils.validation import format_validation_error_message
+from source.utils.validation import FIELD_NAMES_RU, format_validation_error_message
 from source.errors.auth import CalculatedAmountLimitError
 
 
@@ -157,7 +157,8 @@ async def validation_exception_handler(
         if first_readable_message is None:
             loc_items = [str(item) for item in err_copy.get("loc", []) if str(item) and str(item) not in ("body", "query", "path")]
             loc = " -> ".join(loc_items)
-            first_readable_message = f"Поле \"{loc}\": {cleaned_msg}" if loc else cleaned_msg
+            field_title = FIELD_NAMES_RU.get(loc, f'"{loc}"')
+            first_readable_message = f"Поле {field_title}: {cleaned_msg}" if loc else cleaned_msg
 
     return JSONResponse(
         status_code=status.HTTP_400_BAD_REQUEST,
@@ -205,18 +206,88 @@ async def get_prometheus_metrics():
 _framework_openapi = app.openapi
 
 
+def _document_access(path: str, method: str, operation: dict) -> None:
+    headers = {"authorization", "x-internal-token"}
+    parameters = operation.get("parameters", [])
+    remaining = [
+        item for item in parameters
+        if item.get("in") != "header" or item["name"].lower() not in headers
+    ]
+    if len(remaining) == len(parameters):
+        return
+    # OpenAPI clients send Authorization through security schemes, not header parameters.
+    operation["parameters"] = remaining
+    responses = operation["responses"]
+    if path.startswith("/health/"):
+        unavailable = responses.setdefault("503", {"description": "Проверяемый сервис недоступен"})
+        if path == "/health/redis":
+            unavailable["content"] = {"application/json": {"schema": {
+                "type": "object", "required": ["status", "message"],
+                "properties": {"status": {"type": "string"}, "message": {"type": "string"}},
+            }}}
+        else:
+            unavailable["content"] = responses["200"]["content"]
+        if not settings.app.health_protect_internal_endpoints:
+            return
+        operation["security"] = [{"HealthToken": []}, {"HealthBearer": []}]
+    elif path.startswith("/integration/1c/"):
+        operation["security"] = [{"OneCToken": []}]
+    else:
+        operation["security"] = [{"AccessToken": []}]
+        if (method, path) in {
+            ("post", "/delivery/calculate"), ("post", "/promo-codes/check"), ("get", "/uploads/{file_id}"),
+        }:
+            operation["security"].insert(0, {})
+        if path.startswith("/admin/"):
+            responses.setdefault("403", {"description": "Недостаточно прав для этого действия"})
+    responses.setdefault("401", {"description": "Нужна авторизация или передан недействительный токен"})
+
+
 def _openapi_with_validation_responses() -> dict:
-    """Обработчик RequestValidationError возвращает 400 вместо стандартного 422."""
+    """Документирует проверку заголовков и ответ обработчика RequestValidationError."""
     schema = _framework_openapi()
-    for path in schema.get("paths", {}).values():
-        for operation in path.values():
+    models = schema["components"]["schemas"]
+    models["ApiError"] = {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {"detail": {"type": "string"}, "code": {"type": "string"}},
+    }
+    models["RequestError"] = {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {
+            "detail": {"anyOf": [
+                {"type": "string"},
+                {"type": "array", "items": {"$ref": "#/components/schemas/ValidationError"}},
+            ]},
+            "message": {"type": "string"},
+            "code": {"type": "string"},
+        },
+    }
+    schemes = schema["components"].setdefault("securitySchemes", {})
+    schemes.update({
+        "AccessToken": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
+        "OneCToken": {"type": "http", "scheme": "bearer", "description": "Токен обмена с 1С"},
+    })
+    if settings.app.health_protect_internal_endpoints:
+        schemes["HealthToken"] = {"type": "apiKey", "in": "header", "name": "X-Internal-Token"}
+        schemes["HealthBearer"] = {"type": "http", "scheme": "bearer", "description": "Токен проверки сервисов"}
+    for path, methods in schema.get("paths", {}).items():
+        for method, operation in methods.items():
             if not isinstance(operation, dict):
                 continue
+            _document_access(path.removeprefix(settings.api.prefix), method, operation)
             responses = operation.get("responses", {})
             validation_schema = responses.get("422", {}).get("content", {}).get("application/json", {}).get("schema", {})
             if validation_schema.get("$ref") == "#/components/schemas/HTTPValidationError":
                 responses.pop("422")
                 responses.setdefault("400", {"description": "Некорректные данные запроса"})
+            for code, response in responses.items():
+                if not code.startswith(("4", "5")):
+                    continue
+                media = response.setdefault("content", {}).setdefault("application/json", {})
+                model = "RequestError" if code == "400" else "ApiError"
+                media.setdefault("schema", {"$ref": f"#/components/schemas/{model}"})
     return schema
 
 

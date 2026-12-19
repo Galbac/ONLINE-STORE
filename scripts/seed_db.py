@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import sys
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -54,7 +54,8 @@ from source.db.models.choises.enum import UserRole
 from source.db.models.discount import Discount, DiscountCategory, DiscountProduct
 from source.db.models.promo_code import PromoCodeCategory, PromoCodeProduct
 from source.services.password import PasswordService
-from source.utils.schedule import get_default_schedule
+from source.utils.promo_code import calculate_promo_discount
+from source.utils.schedule import format_schedule_summary, get_default_schedule
 
 ModelT = TypeVar("ModelT")
 
@@ -120,6 +121,8 @@ async def seed_users(session: AsyncSession) -> dict[str, User]:
                 "password_hash": password_hash,
                 "role": UserRole.CUSTOMER,
                 "is_active": True,
+                "is_phone_verified": True,
+                "phone_verified_at": NOW,
             },
         ),
         "courier": await get_or_create(
@@ -142,23 +145,26 @@ async def seed_users(session: AsyncSession) -> dict[str, User]:
 async def seed_settings(session: AsyncSession) -> None:
     store_settings = await get_one(session, StoreSettings)
     if store_settings is None:
+        schedule = get_default_schedule()
         session.add(
             StoreSettings(
                 shop_name="Победа",
                 legal_name="ИП Магомедов А. М.",
                 inn="054702841980",
                 ogrn="324054700018920",
-                phone="+7 (928) 519-14-85",
+                phone="+79285191485",
                 email="info@eda-pobeda.ru",
                 address="ул. Победы, 87А, Кизляр",
-                schedule=get_default_schedule(),
-                working_hours="Круглосуточно",
+                schedule=schedule,
+                working_hours=format_schedule_summary(schedule),
             )
         )
     else:
         store_settings.address = "ул. Победы, 87А, Кизляр"
         store_settings.shop_name = "Победа"
         store_settings.legal_name = "ИП Магомедов А. М."
+        if store_settings.schedule:
+            store_settings.working_hours = format_schedule_summary(store_settings.schedule)
         session.add(store_settings)
 
     delivery_settings = await get_one(session, DeliverySettings)
@@ -167,7 +173,7 @@ async def seed_settings(session: AsyncSession) -> None:
             DeliverySettings(
                 min_order_amount=Decimal("1000.00"),
                 base_price=Decimal("199.00"),
-                free_delivery_from=Decimal("3000.00"),
+                free_from_amount=Decimal("3000.00"),
                 default_city="Кизляр",
             )
         )
@@ -175,7 +181,7 @@ async def seed_settings(session: AsyncSession) -> None:
         delivery_settings.default_city = "Кизляр"
         delivery_settings.base_price = Decimal("199.00")
         delivery_settings.min_order_amount = Decimal("1000.00")
-        delivery_settings.free_delivery_from = Decimal("3000.00")
+        delivery_settings.free_from_amount = Decimal("3000.00")
         session.add(delivery_settings)
     if await get_one(session, NotificationSettings) is None:
         session.add(NotificationSettings(email_from="noreply@eda-pobeda.ru", telegram_admin_chat_id="100000001"))
@@ -488,6 +494,41 @@ async def seed_marketing(
     return discount, promo_code
 
 
+async def default_store_id(session: AsyncSession) -> int | None:
+    return await session.scalar(select(PickupPoint.id).where(
+        PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
+    ).order_by(PickupPoint.sort_order, PickupPoint.id).limit(1))
+
+
+async def seed_customer_lists(
+    session: AsyncSession,
+    user_id: int,
+    store_id: int | None,
+    products: list[Product],
+    *,
+    fill_cart: bool,
+) -> None:
+    if store_id is None:
+        return
+    cart = await get_or_create(session, Cart, user_id=user_id, store_id=store_id) if fill_cart else None
+    for product in products:
+        await get_or_create(session, Favorite, user_id=user_id, store_id=store_id, product_id=product.id)
+        if cart is not None:
+            await get_or_create(
+                session,
+                CartItem,
+                cart_id=cart.id,
+                product_id=product.id,
+                defaults={
+                    "name": product.name,
+                    "quantity": Decimal("1.000"),
+                    "unit": product.unit,
+                    "price": product.price,
+                    "total_price": product.price,
+                },
+            )
+
+
 async def seed_customer_flow(
     session: AsyncSession,
     users: dict[str, User],
@@ -513,26 +554,21 @@ async def seed_customer_flow(
             "is_default": True,
         },
     )
-    cart = await get_or_create(session, Cart, user_id=customer.id, defaults={"promo_code_id": promo_code.id})
-    for product in (products["apple-gala"], products["milk-32"]):
-        quantity = Decimal("1.000")
-        await get_or_create(
-            session,
-            CartItem,
-            cart_id=cart.id,
-            product_id=product.id,
-            defaults={
-                "name": product.name,
-                "quantity": quantity,
-                "unit": product.unit,
-                "price": product.price,
-                "total_price": product.price * quantity,
-            },
-        )
-        await get_or_create(session, Favorite, user_id=customer.id, product_id=product.id)
+    await seed_customer_lists(
+        session, customer.id, await default_store_id(session), [products["apple-gala"], products["milk-32"]],
+        fill_cart=False,
+    )
 
-    subtotal = Decimal("239.80")
-    final_price = Decimal("414.82")
+    apple_quantity = Decimal("7.000")
+    items = ((products["apple-gala"], apple_quantity), (products["milk-32"], Decimal("1.000")))
+    subtotal = sum(product.price * quantity for product, quantity in items)
+    promo_discount = calculate_promo_discount(
+        discount_type=promo_code.discount_type,
+        discount_value=promo_code.discount_value,
+        amount=products["apple-gala"].price * apple_quantity,
+        max_discount_amount=promo_code.max_discount_amount,
+    )
+    delivery_price = zone.price or Decimal("0.00")
     order = await get_or_create(
         session,
         Order,
@@ -540,28 +576,28 @@ async def seed_customer_flow(
         defaults={
             "user_id": customer.id,
             "address_id": address.id,
-            "pickup_point_id": pickup.id,
+            "fulfilling_store_id": pickup.id,
             "delivery_zone_id": zone.id,
-            "status": "created",
-            "payment_method": "card",
+            "status": "new",
+            "payment_method": "online",
             "payment_status": "paid",
             "delivery_type": "delivery",
             "delivery_date": date.today() + timedelta(days=1),
             "delivery_time_slot_id": slot.id,
-            "delivery_price": Decimal("199.00"),
+            "delivery_price": delivery_price,
             "subtotal": subtotal,
             "discount_amount": Decimal("0.00"),
-            "promo_discount_amount": Decimal("23.98"),
-            "final_price": final_price,
+            "promo_discount_amount": promo_discount,
+            "final_price": subtotal + delivery_price - promo_discount,
             "customer_name": customer.name,
             "customer_phone": customer.phone,
             "customer_email": customer.email,
             "comment": "Демо-заказ",
             "sync_status": "pending",
-            "items_count": 2,
+            "items_count": len(items),
         },
     )
-    for product, quantity in ((products["apple-gala"], Decimal("1.000")), (products["milk-32"], Decimal("1.000"))):
+    for product, quantity in items:
         await get_or_create(
             session,
             OrderItem,
@@ -580,7 +616,7 @@ async def seed_customer_flow(
                 "final_price": product.price * quantity,
             },
         )
-    await get_or_create(session, OrderStatusHistory, order_id=order.id, status="created", defaults={"comment": "Заказ создан", "changed_by": customer.id})
+    await get_or_create(session, OrderStatusHistory, order_id=order.id, status=order.status, defaults={"comment": "Заказ создан", "changed_by": customer.id})
     await get_or_create(session, PromoCodeUsage, promo_code_id=promo_code.id, user_id=customer.id, order_id=order.id, defaults={"status": "applied"})
     await session.flush()
     return order
@@ -1026,6 +1062,7 @@ async def seed_bulk_marketing(
 async def seed_bulk_customers_and_orders(
     session: AsyncSession,
     admin: User,
+    demo_customer: User,
     products: dict[str, Product],
     zones: list[DeliveryZone],
     pickups: list[PickupPoint],
@@ -1034,8 +1071,9 @@ async def seed_bulk_customers_and_orders(
 ) -> None:
     password_hash = PasswordService().hash_password(PASSWORD)
     product_list = list(products.values())
-    statuses = ("created", "confirmed", "assembling", "delivering", "completed", "cancelled")
-    payment_statuses = ("pending", "paid", "paid", "paid", "paid", "cancelled")
+    statuses = ("new", "confirmed", "assembling", "delivering", "completed", "cancelled")
+    payment_statuses = ("unpaid", "paid", "unpaid", "paid", "paid", "cancelled")
+    store_id = await default_store_id(session)
     customers = []
 
     for index in range(1, 41):
@@ -1069,39 +1107,52 @@ async def seed_bulk_customers_and_orders(
                 "is_default": True,
             },
         )
-        cart = await get_or_create(session, Cart, user_id=customer.id, defaults={"promo_code_id": promo_codes[index % len(promo_codes)].id})
-        for offset in range(2):
-            product = product_list[(index + offset) % len(product_list)]
-            quantity = Decimal("1.000")
-            await get_or_create(
-                session,
-                CartItem,
-                cart_id=cart.id,
-                product_id=product.id,
-                defaults={
-                    "name": product.name,
-                    "quantity": quantity,
-                    "unit": product.unit,
-                    "price": product.price,
-                    "total_price": product.price * quantity,
-                },
-            )
-            await get_or_create(session, Favorite, user_id=customer.id, product_id=product.id)
+        await seed_customer_lists(
+            session, customer.id, store_id,
+            [product_list[(index + offset) % len(product_list)] for offset in range(2)],
+            fill_cart=True,
+        )
 
-    for index in range(1, 81):
-        customer = customers[(index - 1) % len(customers)]
+    pickup_slot = await get_one(session, DeliveryTimeSlot, delivery_type="pickup", pickup_point_id=None)
+    # Keep two orders per bulk customer and a second history page for the demo login.
+    bulk_count = 2 * len(customers)
+    order_count = bulk_count + 20
+    for index in range(1, order_count + 1):
+        customer = customers[(index - 1) % len(customers)] if index <= bulk_count else demo_customer
+        is_pickup = index % 4 == 0
+        online = bool(index % 2)
         zone = zones[index % len(zones)]
         pickup = pickups[index % len(pickups)]
-        slot = slots[index % len(slots)]
+        slot = pickup_slot if is_pickup else slots[index % len(slots)]
         items = [product_list[(index + offset * 7) % len(product_list)] for offset in range(3)]
         quantities = [Decimal("1.000"), Decimal("2.000"), Decimal("1.500") if items[2].product_type == "weight" else Decimal("1.000")]
-        subtotal = sum(product.price * quantity for product, quantity in zip(items, quantities, strict=True)).quantize(Decimal("1.00"))
-        promo_discount = (subtotal * Decimal("0.05")).quantize(Decimal("1.00")) if index % 3 == 0 else Decimal("0.00")
-        delivery_price = zone.price or Decimal("199.00")
+        totals = [
+            (product.price * quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            for product, quantity in zip(items, quantities, strict=True)
+        ]
+        subtotal = sum(totals, Decimal("0.00"))
+        promo_code = None
+        promo_discount = Decimal("0.00")
+        if index % 3 == 0:
+            for product, amount in zip(items, totals, strict=True):
+                product_index = product_list.index(product)
+                if 1 <= product_index <= len(promo_codes):
+                    candidate = promo_codes[product_index - 1]
+                    if subtotal >= candidate.min_order_amount:
+                        promo_code = candidate
+                        promo_discount = calculate_promo_discount(
+                            discount_type=promo_code.discount_type,
+                            discount_value=promo_code.discount_value,
+                            amount=amount,
+                            max_discount_amount=promo_code.max_discount_amount,
+                        )
+                        break
+        free_delivery = zone.free_delivery_from is not None and subtotal - promo_discount >= zone.free_delivery_from
+        delivery_price = Decimal("0.00") if is_pickup or free_delivery else zone.price
         final_price = subtotal + delivery_price - promo_discount
         status = statuses[index % len(statuses)]
         payment_status = payment_statuses[index % len(payment_statuses)]
-        address = await get_one(session, Address, user_id=customer.id, title="Основной адрес")
+        address = None if is_pickup else await get_one(session, Address, user_id=customer.id, is_default=True)
 
         order = await get_or_create(
             session,
@@ -1110,14 +1161,15 @@ async def seed_bulk_customers_and_orders(
             defaults={
                 "user_id": customer.id,
                 "address_id": address.id if address else None,
-                "pickup_point_id": pickup.id if index % 4 == 0 else None,
-                "delivery_zone_id": zone.id,
+                "pickup_point_id": pickup.id if is_pickup else None,
+                "fulfilling_store_id": pickup.id,
+                "delivery_zone_id": None if is_pickup else zone.id,
                 "status": status,
-                "payment_method": "card" if index % 2 else "cash",
+                "payment_method": "online" if online else "on_delivery",
                 "payment_status": payment_status,
-                "delivery_type": "pickup" if index % 4 == 0 else "delivery",
+                "delivery_type": "pickup" if is_pickup else "delivery",
                 "delivery_date": date.today() + timedelta(days=index % 7),
-                "delivery_time_slot_id": slot.id,
+                "delivery_time_slot_id": slot.id if slot else None,
                 "delivery_price": delivery_price,
                 "subtotal": subtotal,
                 "discount_amount": Decimal("0.00"),
@@ -1139,8 +1191,7 @@ async def seed_bulk_customers_and_orders(
             },
         )
 
-        for product, quantity in zip(items, quantities, strict=True):
-            total = (product.price * quantity).quantize(Decimal("1.00"))
+        for product, quantity, total in zip(items, quantities, totals, strict=True):
             await get_or_create(
                 session,
                 OrderItem,
@@ -1161,7 +1212,12 @@ async def seed_bulk_customers_and_orders(
             )
 
         old_status = None
-        for history_status in ("created", "confirmed", status):
+        history = ["new"]
+        if order.status not in {"new", "created", "cancelled"}:
+            history.append("confirmed")
+        if order.status not in history:
+            history.append(order.status)
+        for history_status in history:
             await get_or_create(
                 session,
                 OrderStatusHistory,
@@ -1171,39 +1227,39 @@ async def seed_bulk_customers_and_orders(
             )
             old_status = history_status
 
-        if index % 3 == 0:
-            promo_code = promo_codes[index % len(promo_codes)]
+        if promo_code is not None:
             await get_or_create(session, PromoCodeUsage, promo_code_id=promo_code.id, user_id=customer.id, order_id=order.id, defaults={"status": "applied"})
 
-        provider_payment_id = f"seed-payment-{index + 1:04}"
-        payment = await get_or_create(
-            session,
-            Payment,
-            provider_payment_id=provider_payment_id,
-            defaults={
-                "order_id": order.id,
-                "amount": final_price,
-                "currency": "RUB",
-                "status": payment_status,
-                "provider": "yookassa" if index % 2 else "cash",
-                "payment_url": f"https://payment.example.com/{provider_payment_id}",
-                "paid_at": NOW - timedelta(days=index % 10) if payment_status == "paid" else None,
-                "cancelled_at": NOW if payment_status == "cancelled" else None,
-                "refund_status": "none",
-            },
-        )
-        await get_or_create(
-            session,
-            PaymentWebhookLog,
-            provider_event_id=f"seed-webhook-{index + 1:04}",
-            defaults={
-                "event_type": f"payment.{payment_status}",
-                "provider_payment_id": provider_payment_id,
-                "payment_id": payment.id,
-                "payload": {"event": f"payment.{payment_status}", "order_number": order.order_number},
-                "processing_status": "processed",
-            },
-        )
+        if online:
+            provider_payment_id = f"seed-payment-{index + 1:04}"
+            payment = await get_or_create(
+                session,
+                Payment,
+                provider_payment_id=provider_payment_id,
+                defaults={
+                    "order_id": order.id,
+                    "amount": final_price,
+                    "currency": "RUB",
+                    "status": payment_status,
+                    "provider": "yookassa",
+                    "payment_url": f"https://payment.example.com/{provider_payment_id}",
+                    "paid_at": NOW - timedelta(days=index % 10) if payment_status == "paid" else None,
+                    "cancelled_at": NOW if payment_status == "cancelled" else None,
+                    "refund_status": "none",
+                },
+            )
+            await get_or_create(
+                session,
+                PaymentWebhookLog,
+                provider_event_id=f"seed-webhook-{index + 1:04}",
+                defaults={
+                    "event_type": f"payment.{payment_status}",
+                    "provider_payment_id": provider_payment_id,
+                    "payment_id": payment.id,
+                    "payload": {"event": f"payment.{payment_status}", "order_number": order.order_number},
+                    "processing_status": "processed",
+                },
+            )
         await get_or_create(
             session,
             Notification,
@@ -1249,7 +1305,7 @@ async def seed_bulk_customers_and_orders(
             "full_sync": True,
             "started_at": NOW - timedelta(minutes=15),
             "finished_at": NOW,
-            "result_payload": {"orders_exported": 80, "products_created": len(product_list)},
+            "result_payload": {"orders_exported": order_count, "products_created": len(product_list)},
         },
     )
     await session.flush()
@@ -1259,14 +1315,12 @@ async def seed_bulk_data(session: AsyncSession, users: dict[str, User]) -> dict[
     products = await seed_bulk_catalog(session, users["admin"])
     zones, pickups, slots = await seed_bulk_delivery(session, users["admin"])
     _, promo_codes = await seed_bulk_marketing(session, products)
-    await seed_bulk_customers_and_orders(session, users["admin"], products, zones, pickups, slots, promo_codes)
+    await seed_bulk_customers_and_orders(session, users["admin"], users["customer"], products, zones, pickups, slots, promo_codes)
     return products
 
 
 async def seed_store_stocks(session: AsyncSession, products: list[Product]) -> None:
-    pickup_id = await session.scalar(select(PickupPoint.id).where(
-        PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
-    ).order_by(PickupPoint.sort_order, PickupPoint.id).limit(1))
+    pickup_id = await default_store_id(session)
     if pickup_id is None or not products:
         return
     assigned = set((await session.scalars(select(ProductStock.product_id).where(

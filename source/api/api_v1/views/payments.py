@@ -68,8 +68,17 @@ from source.services.redis import RedisService
 router = APIRouter(tags=["payments"])
 
 
-@router.post("/payments/create", response_model=PaymentCreateResponse, status_code=status.HTTP_201_CREATED,
-    responses={503: {"description": "Платёжный провайдер временно недоступен"}})
+@router.post(
+    "/payments/create",
+    response_model=PaymentCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Заказ нельзя оплатить в текущем статусе"},
+        503: {"description": "Платёжный провайдер временно недоступен"},
+    },
+)
 @inject
 async def create_payment(
     body: PaymentCreateRequest,
@@ -133,7 +142,11 @@ async def create_payment(
 
 @router.get(
     "/payments/{payment_id:int}", response_model=PaymentDetailResponse, status_code=status.HTTP_200_OK,
-    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"}},
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Платёж не найден"},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"},
+    },
 )
 @inject
 async def get_payment_detail(
@@ -188,8 +201,17 @@ async def get_payment_detail(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось проверить платёж у провайдера") from error
 
 
-@router.post("/payments/{payment_id}/confirm", response_model=PaymentConfirmResponse, status_code=status.HTTP_200_OK,
-    responses={503: {"description": "Платёжный провайдер временно недоступен"}})
+@router.post(
+    "/payments/{payment_id}/confirm",
+    response_model=PaymentConfirmResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Платёж не найден"},
+        409: {"description": "Платёж уже подтверждён"},
+        503: {"description": "Платёжный провайдер временно недоступен"},
+    },
+)
 @inject
 async def confirm_payment(
     payment_id: DatabaseId,
@@ -255,7 +277,12 @@ async def confirm_payment(
 
 @router.post(
     "/payments/{payment_id}/cancel", response_model=PaymentCancelResponse, status_code=status.HTTP_200_OK,
-    responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"}},
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Платёж не найден"},
+        409: {"description": "Платёж уже оплачен, нужен возврат"},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {"description": "Платёжный провайдер временно недоступен"},
+    },
 )
 @inject
 async def cancel_payment(
@@ -302,8 +329,17 @@ async def cancel_payment(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось отменить платёж у провайдера. Попробуйте позже") from error
 
 
-@router.post("/payments/{payment_id}/refund", response_model=PaymentRefundResponse, status_code=status.HTTP_200_OK,
-    responses={503: {"description": "Платёжный провайдер временно недоступен"}})
+@router.post(
+    "/payments/{payment_id}/refund",
+    response_model=PaymentRefundResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Платёж не найден"},
+        409: {"description": "Статус платежа или сумма не позволяют выполнить возврат"},
+        503: {"description": "Платёжный провайдер временно недоступен"},
+    },
+)
 @inject
 async def refund_payment(
     payment_id: DatabaseId,
@@ -363,10 +399,28 @@ async def refund_payment(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось оформить возврат у провайдера") from error
 
 
-@router.get("/payments/webhook", response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
-            responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
-@router.post("/payments/webhook", response_model=PaymentWebhookResponse, status_code=status.HTTP_200_OK,
-             responses={200: {"content": {"text/plain": {"schema": {"type": "string"}}}}})
+@router.get(
+    "/payments/webhook",
+    response_model=PaymentWebhookResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        200: {"content": {"text/plain": {"schema": {"type": "string"}}}},
+        401: {"description": "Неверная подпись webhook"},
+        413: {"description": "Webhook слишком большой"},
+        503: {"description": "Не удалось проверить платёж у провайдера"},
+    },
+)
+@router.post(
+    "/payments/webhook",
+    response_model=PaymentWebhookResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        200: {"content": {"text/plain": {"schema": {"type": "string"}}}},
+        401: {"description": "Неверная подпись webhook"},
+        413: {"description": "Webhook слишком большой"},
+        503: {"description": "Не удалось проверить платёж у провайдера"},
+    },
+)
 @inject
 async def process_payment_webhook(
     request: Request,

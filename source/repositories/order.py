@@ -53,7 +53,7 @@ class OrderRepository:
     ) -> Order | None:
         statement = select(Order).where(Order.id == order_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(populate_existing=True)
         result = await session.execute(statement)
         return result.scalar_one_or_none()
 
@@ -268,11 +268,12 @@ class OrderRepository:
         order: Order,
         external_1c_id: str | None,
         last_sync_at,
+        sync_status: str = "synced",
     ) -> Order:
         return await self.update_sync_status(
             session=session,
             order=order,
-            sync_status="synced",
+            sync_status=sync_status,
             external_1c_id=external_1c_id,
             sync_error=None,
             last_sync_at=last_sync_at,

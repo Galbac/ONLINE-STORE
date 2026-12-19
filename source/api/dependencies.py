@@ -192,9 +192,6 @@ async def check_access_token_blacklist(
     payload: dict[str, Any],
     redis_service: RedisService | None = None,
 ) -> None:
-    if not settings.change_password.jwt_access_blacklist_enabled:
-        return
-
     jti = payload.get("jti")
     if not jti:
         raise_unauthorized()

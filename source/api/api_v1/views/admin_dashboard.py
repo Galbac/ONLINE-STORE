@@ -24,6 +24,7 @@ from source.errors.delivery import (
     EmptyDeliverySettingsUpdateError,
     EmptyDeliveryZoneUpdateError,
     EmptyPickupPointUpdateError,
+    InvalidFreeDeliveryThresholdError,
     PickupPointAlreadyExistsError,
     PickupPointAdminNotFoundError,
     PickupPointActiveOrdersError,
@@ -243,7 +244,7 @@ from source.services.order_cache import OrderCacheService
 from source.services.order_status import OrderStatusService
 from source.services.notifications import EmailService, NotificationService, TelegramNotificationService
 from source.services.web_push import WebPushService
-from source.services.one_c import OneCIntegrationService
+from source.services.one_c import OneCIntegrationService, OneCOrderPayloadBuilder
 from source.services.payment import PaymentService
 from source.services.password import PasswordService
 from source.services.profile_cache import ProfileCacheService
@@ -372,6 +373,9 @@ async def update_admin_settings(
         await commiter.rollback()
         detail = format_pydantic_validation_error(error)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from error
+    except InvalidFreeDeliveryThresholdError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except EmptyAdminSettingsUpdateError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Не передано ни одного поля для обновления") from error
@@ -393,6 +397,7 @@ async def update_admin_settings(
     "/delivery/zones",
     response_model=AdminDeliveryZoneResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "Зона доставки с таким названием уже существует"}},
 )
 @inject
 async def create_admin_delivery_zone(
@@ -457,6 +462,10 @@ async def create_admin_delivery_zone(
     "/delivery/zones/{zone_id}",
     response_model=AdminDeliveryZoneResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Зона доставки не найдена"},
+        409: {"description": "Зона доставки с таким названием уже существует"},
+    },
 )
 @inject
 async def update_admin_delivery_zone(
@@ -529,6 +538,10 @@ async def update_admin_delivery_zone(
     "/delivery/zones/{zone_id}",
     response_model=AdminDeliveryMessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Зона доставки не найдена"},
+        409: {"description": "Зона доставки используется в активных заказах"},
+    },
 )
 @inject
 async def delete_admin_delivery_zone(
@@ -594,6 +607,7 @@ async def delete_admin_delivery_zone(
     "/delivery/pickup-points",
     response_model=AdminPickupPointResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "Точка самовывоза с таким адресом уже существует"}},
 )
 @inject
 async def create_admin_delivery_pickup_point(
@@ -655,6 +669,10 @@ async def create_admin_delivery_pickup_point(
     "/delivery/pickup-points/{point_id}",
     response_model=AdminPickupPointResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Точка самовывоза не найдена"},
+        409: {"description": "Точка самовывоза с таким адресом уже существует"},
+    },
 )
 @inject
 async def update_admin_delivery_pickup_point(
@@ -727,6 +745,10 @@ async def update_admin_delivery_pickup_point(
     "/delivery/pickup-points/{point_id}",
     response_model=AdminDeliveryMessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Точка самовывоза не найдена"},
+        409: {"description": "Точка самовывоза используется в активных заказах"},
+    },
 )
 @inject
 async def delete_admin_delivery_pickup_point(
@@ -1069,7 +1091,15 @@ async def get_admin_promo_codes(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.post("/promo-codes", response_model=AdminPromoCodeDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/promo-codes",
+    response_model=AdminPromoCodeDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Промокод или связанные данные не найдены"},
+        409: {"description": "Промокод с таким code уже существует"},
+    },
+)
 @inject
 async def create_admin_promo_code(
     request: Request,
@@ -1137,7 +1167,12 @@ async def create_admin_promo_code(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.get("/promo-codes/{promo_code_id}", response_model=AdminPromoCodeDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/promo-codes/{promo_code_id}",
+    response_model=AdminPromoCodeDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Промокод не найден"}},
+)
 @inject
 async def get_admin_promo_code_detail(
     promo_code_id: int = Path(..., gt=0, le=2**63 - 1),
@@ -1178,7 +1213,15 @@ async def get_admin_promo_code_detail(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.patch("/promo-codes/{promo_code_id}", response_model=AdminPromoCodeDetailResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/promo-codes/{promo_code_id}",
+    response_model=AdminPromoCodeDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Промокод или связанные данные не найдены"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
+)
 @inject
 async def update_admin_promo_code(
     request: Request,
@@ -1259,7 +1302,12 @@ async def update_admin_promo_code(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.delete("/promo-codes/{promo_code_id}", response_model=AdminPromoCodeMessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/promo-codes/{promo_code_id}",
+    response_model=AdminPromoCodeMessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Промокод не найден"}},
+)
 @inject
 async def delete_admin_promo_code(
     request: Request,
@@ -1360,7 +1408,15 @@ async def get_admin_discounts(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
 
 
-@router.post("/discounts", response_model=AdminDiscountDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/discounts",
+    response_model=AdminDiscountDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Скидка или связанные данные не найдены"},
+        409: {"description": "Конфликт скидок"},
+    },
+)
 @inject
 async def create_admin_discount(
     request: Request,
@@ -1432,7 +1488,12 @@ async def create_admin_discount(
         raise
 
 
-@router.get("/discounts/{discount_id}", response_model=AdminDiscountDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/discounts/{discount_id}",
+    response_model=AdminDiscountDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Скидка не найдена"}},
+)
 @inject
 async def get_admin_discount_detail(
     token_payload: dict = Depends(verify_access_token),
@@ -1471,7 +1532,15 @@ async def get_admin_discount_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Скидка не найдена") from error
 
 
-@router.patch("/discounts/{discount_id}", response_model=AdminDiscountDetailResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/discounts/{discount_id}",
+    response_model=AdminDiscountDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Скидка или связанные данные не найдены"},
+        409: {"description": "Конфликт скидок"},
+    },
+)
 @inject
 async def update_admin_discount(
     request: Request,
@@ -1551,7 +1620,15 @@ async def update_admin_discount(
         raise
 
 
-@router.post("/discounts/{discount_id}/activate", response_model=AdminDiscountStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/discounts/{discount_id}/activate",
+    response_model=AdminDiscountStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Скидка не найдена"},
+        409: {"description": "Активация скидки недоступна"},
+    },
+)
 @inject
 async def activate_admin_discount(
     request: Request,
@@ -1614,7 +1691,12 @@ async def activate_admin_discount(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.post("/discounts/{discount_id}/deactivate", response_model=AdminDiscountStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/discounts/{discount_id}/deactivate",
+    response_model=AdminDiscountStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Скидка не найдена"}},
+)
 @inject
 async def deactivate_admin_discount(
     request: Request,
@@ -1665,7 +1747,12 @@ async def deactivate_admin_discount(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.delete("/discounts/{discount_id}", response_model=AdminDiscountMessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/discounts/{discount_id}",
+    response_model=AdminDiscountMessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Скидка не найдена"}},
+)
 @inject
 async def delete_admin_discount(
     request: Request,
@@ -1764,7 +1851,12 @@ async def get_admin_staff(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
 
 
-@router.post("/staff", response_model=AdminStaffDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/staff",
+    response_model=AdminStaffDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "Контакты уже заняты или роль недоступна"}},
+)
 @inject
 async def create_admin_staff(
     payload: AdminStaffCreateRequest = Body(...),
@@ -1820,7 +1912,12 @@ async def create_admin_staff(
         raise
 
 
-@router.get("/staff/{staff_id}", response_model=AdminStaffDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/staff/{staff_id}",
+    response_model=AdminStaffDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Сотрудник не найден"}},
+)
 @inject
 async def get_admin_staff_detail(
     staff_id: int = Path(..., gt=0, le=2**63 - 1),
@@ -1859,6 +1956,10 @@ async def get_admin_staff_detail(
     "/staff/{staff_id}",
     response_model=AdminStaffDetailResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Сотрудник не найден"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
 )
 @inject
 async def update_admin_staff(
@@ -1935,6 +2036,10 @@ async def update_admin_staff(
     "/staff/{staff_id}/role",
     response_model=AdminStaffDetailResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Сотрудник или роль не найдены"},
+        409: {"description": "Смена роли недопустима"},
+    },
 )
 @inject
 async def change_admin_staff_role(
@@ -2015,7 +2120,15 @@ async def change_admin_staff_role(
         raise
 
 
-@router.delete("/staff/{staff_id}", response_model=AdminStaffMessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/staff/{staff_id}",
+    response_model=AdminStaffMessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Сотрудник не найден"},
+        409: {"description": "Удаление этого сотрудника запрещено"},
+    },
+)
 @inject
 async def delete_admin_staff(
     request: Request,
@@ -2131,7 +2244,15 @@ async def get_admin_categories(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
 
 
-@router.post("/categories", response_model=AdminCategoryDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/categories",
+    response_model=AdminCategoryDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Родительская категория или изображение не найдены"},
+        409: {"description": "Slug уже занят"},
+    },
+)
 @inject
 async def create_admin_category(
     payload: AdminCategoryCreateRequest = Body(...),
@@ -2190,6 +2311,7 @@ async def create_admin_category(
     "/categories/sort",
     response_model=AdminCategoryMessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Категория не найдена"}},
 )
 @inject
 async def sort_admin_categories(
@@ -2244,6 +2366,7 @@ async def sort_admin_categories(
     response_model=AdminCategoryDetailResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Категория не найдена"}},
 )
 @inject
 async def get_admin_category_detail(
@@ -2288,6 +2411,10 @@ async def get_admin_category_detail(
     response_model=AdminCategoryDetailResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Категория или изображение не найдены"},
+        409: {"description": "Slug уже занят"},
+    },
 )
 @inject
 async def update_admin_category(
@@ -2356,6 +2483,10 @@ async def update_admin_category(
     "/categories/{category_id}",
     response_model=AdminCategoryMessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Категория не найдена"},
+        409: {"description": "В категории есть товары или дочерние категории"},
+    },
 )
 @inject
 async def delete_admin_category(
@@ -2577,7 +2708,12 @@ async def get_admin_users(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
 
 
-@router.get("/users/{user_id}", response_model=AdminUserDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/users/{user_id}",
+    response_model=AdminUserDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Пользователь не найден"}},
+)
 @inject
 async def get_admin_user_detail(
     user_id: int = Path(..., gt=0, le=2**63 - 1),
@@ -2614,7 +2750,12 @@ async def get_admin_user_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден") from error
 
 
-@router.get("/users/{user_id}/orders", response_model=AdminUserOrdersResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/users/{user_id}/orders",
+    response_model=AdminUserOrdersResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Пользователь не найден"}},
+)
 @inject
 async def get_admin_user_orders(
     user_id: int = Path(..., gt=0, le=2**63 - 1),
@@ -2666,7 +2807,15 @@ async def get_admin_user_orders(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден") from error
 
 
-@router.patch("/users/{user_id}", response_model=AdminUserUpdateResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUserUpdateResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Пользователь не найден"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
+)
 @inject
 async def update_admin_user(
     payload: AdminUserUpdateRequest = Body(...),
@@ -2731,7 +2880,15 @@ async def update_admin_user(
         raise
 
 
-@router.patch("/users/{user_id}/block", response_model=AdminUserBlockResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/users/{user_id}/block",
+    response_model=AdminUserBlockResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Пользователь не найден"},
+        409: {"description": "Пользователь уже заблокирован"},
+    },
+)
 @inject
 async def block_admin_user(
     payload: AdminUserBlockRequest = Body(...),
@@ -2794,7 +2951,15 @@ async def block_admin_user(
         raise
 
 
-@router.patch("/users/{user_id}/unblock", response_model=AdminUserBlockResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/users/{user_id}/unblock",
+    response_model=AdminUserBlockResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Пользователь не найден"},
+        409: {"description": "Пользователь не заблокирован"},
+    },
+)
 @inject
 async def unblock_admin_user(
     payload: AdminUserUnblockRequest = Body(...),
@@ -2853,7 +3018,12 @@ async def unblock_admin_user(
         raise
 
 
-@router.get("/orders/{order_id}", response_model=AdminOrderDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/orders/{order_id}",
+    response_model=AdminOrderDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
+)
 @inject
 async def get_admin_order_detail(
     token_payload: dict = Depends(verify_access_token),
@@ -2905,7 +3075,10 @@ async def get_admin_order_detail(
 @router.get(
     "/orders/{order_id}/print",
     response_model=AdminOrderPrintResponse,
-    responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+    responses={
+        200: {"content": {"text/html": {"schema": {"type": "string"}}}},
+        404: {"description": "Заказ не найден"},
+    },
     status_code=status.HTTP_200_OK,
 )
 @inject
@@ -2953,7 +3126,15 @@ async def get_admin_order_print(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден") from error
 
 
-@router.post("/orders/{order_id}/confirm", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/confirm",
+    response_model=AdminOrderActionResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Проблемы с остатками"},
+    },
+)
 @inject
 async def confirm_admin_order(
     payload: AdminOrderConfirmRequest = Body(default_factory=dict),
@@ -3029,8 +3210,15 @@ async def confirm_admin_order(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Проблемы с остатками") from error
 
 
-@router.post("/orders/{order_id}/cancel", response_model=AdminOrderActionResponse, status_code=status.HTTP_200_OK,
-    responses={409: {"description": "Перед отменой заказа необходимо отменить активный платёж"}})
+@router.post(
+    "/orders/{order_id}/cancel",
+    response_model=AdminOrderActionResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Перед отменой заказа необходимо отменить активный платёж"},
+    },
+)
 @inject
 async def cancel_admin_order(
     payload: AdminOrderCancelRequest = Body(...),
@@ -3120,7 +3308,16 @@ async def cancel_admin_order(
         ) from error
 
 
-@router.post("/orders/{order_id}/sync-1c", response_model=AdminOrderSync1CResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/sync-1c",
+    response_model=AdminOrderSync1CResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Заказ уже синхронизирован"},
+        502: {"description": "1С не подтвердила обработку заказа"},
+    },
+)
 @inject
 async def sync_admin_order_1c(
     payload: AdminOrderSync1CRequest = Body(default_factory=dict),
@@ -3135,6 +3332,11 @@ async def sync_admin_order_1c(
     order_repository: FromDishka[OrderRepository] = None,
     order_item_repository: FromDishka[OrderItemRepository] = None,
     payment_repository: FromDishka[PaymentRepository] = None,
+    product_repository: FromDishka[ProductRepository] = None,
+    address_repository: FromDishka[AddressRepository] = None,
+    pickup_point_repository: FromDishka[PickupPointRepository] = None,
+    delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
+    order_payload_builder: FromDishka[OneCOrderPayloadBuilder] = None,
     integration_log_repository: FromDishka[IntegrationLogRepository] = None,
     one_c_integration_service: FromDishka[OneCIntegrationService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
@@ -3154,6 +3356,11 @@ async def sync_admin_order_1c(
             order_repository=order_repository,
             order_item_repository=order_item_repository,
             payment_repository=payment_repository,
+            product_repository=product_repository,
+            address_repository=address_repository,
+            pickup_point_repository=pickup_point_repository,
+            delivery_time_slot_repository=delivery_time_slot_repository,
+            order_payload_builder=order_payload_builder,
             integration_log_repository=integration_log_repository,
             one_c_integration_service=one_c_integration_service,
             order_cache_service=order_cache_service,
@@ -3174,10 +3381,15 @@ async def sync_admin_order_1c(
     except OrderAlreadySyncedError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Заказ уже синхронизирован") from error
     except OneCSyncError as error:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка 1С") from error
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="1С не подтвердила обработку заказа") from error
 
 
-@router.patch("/orders/{order_id}/status", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=AdminOrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
+)
 @inject
 async def update_admin_order_status(
     payload: AdminOrderStatusUpdateRequest = Body(...),
@@ -3248,7 +3460,15 @@ async def update_admin_order_status(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Недопустимый переход статуса") from error
 
 
-@router.patch("/orders/{order_id}", response_model=AdminOrderUpdateResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/orders/{order_id}",
+    response_model=AdminOrderUpdateResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Заказ нельзя редактировать в текущем статусе"},
+    },
+)
 @inject
 async def update_admin_order(
     payload: AdminOrderUpdateRequest = Body(...),
@@ -3300,7 +3520,12 @@ async def update_admin_order(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Заказ нельзя редактировать в текущем статусе") from error
 
 
-@router.get("/products/{product_id}", response_model=AdminProductDetailResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/products/{product_id}",
+    response_model=AdminProductDetailResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def get_admin_product_detail(
     token_payload: dict = Depends(verify_access_token),
@@ -3339,7 +3564,12 @@ async def get_admin_product_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден") from error
 
 
-@router.post("/products/{product_id}/images", response_model=AdminProductImageResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/products/{product_id}/images",
+    response_model=AdminProductImageResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def add_admin_product_image(
     token_payload: dict = Depends(verify_access_token),
@@ -3418,7 +3648,12 @@ async def add_admin_product_image(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден") from error
 
 
-@router.delete("/products/{product_id}/images/{image_id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/products/{product_id}/images/{image_id}",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар или изображение не найдены"}},
+)
 @inject
 async def delete_admin_product_image(
     token_payload: dict = Depends(verify_access_token),
@@ -3473,7 +3708,12 @@ async def delete_admin_product_image(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Изображение не принадлежит товару") from error
 
 
-@router.patch("/products/{product_id}/images/sort", response_model=AdminProductImagesSortResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/products/{product_id}/images/sort",
+    response_model=AdminProductImagesSortResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар или изображение не найдены"}},
+)
 @inject
 async def sort_admin_product_images(
     payload: ProductImagesSortRequest = Body(...),
@@ -3531,7 +3771,12 @@ async def sort_admin_product_images(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Изображение не принадлежит товару") from error
 
 
-@router.patch("/products/{product_id}/stock", response_model=ProductStockResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/products/{product_id}/stock",
+    response_model=ProductStockResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def update_admin_product_stock(
     payload: ProductStockUpdateRequest = Body(...),
@@ -3588,7 +3833,15 @@ async def update_admin_product_stock(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден") from error
 
 
-@router.post("/products", response_model=AdminProductDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/products",
+    response_model=AdminProductDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"description": "Категория не найдена"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
+)
 @inject
 async def create_admin_product(
     payload: AdminProductCreateRequest = Body(...),
@@ -3645,7 +3898,15 @@ async def create_admin_product(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Barcode уже занят") from error
 
 
-@router.delete("/products/{product_id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/products/{product_id}",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Товар не найден"},
+        409: {"description": "Товар используется в активных заказах"},
+    },
+)
 @inject
 async def delete_admin_product(
     token_payload: dict = Depends(verify_access_token),
@@ -3692,7 +3953,12 @@ async def delete_admin_product(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Товар используется в активных заказах") from error
 
 
-@router.patch("/products/{product_id}/availability", response_model=ProductAvailabilityResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/products/{product_id}/availability",
+    response_model=ProductAvailabilityResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def update_admin_product_availability(
     payload: ProductAvailabilityUpdateRequest = Body(...),
@@ -3739,7 +4005,15 @@ async def update_admin_product_availability(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден") from error
 
 
-@router.patch("/products/{product_id}", response_model=AdminProductUpdateResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/products/{product_id}",
+    response_model=AdminProductUpdateResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Товар или связанные данные не найдены"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
+)
 @inject
 async def update_admin_product(
     payload: AdminProductUpdateRequest = Body(...),
@@ -3960,7 +4234,11 @@ async def get_admin_dashboard_analytics(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
 
 
-@router.get("/products/{product_id}/stores", response_model=list[AdminProductStoreResponse])
+@router.get(
+    "/products/{product_id}/stores",
+    response_model=list[AdminProductStoreResponse],
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def get_admin_product_stores(
     product_id: int = Path(ge=1, le=2**63 - 1),
@@ -3981,7 +4259,11 @@ async def get_admin_product_stores(
         raise HTTPException(status_code=404, detail="Товар не найден") from error
 
 
-@router.patch("/products/{product_id}/stores/{store_id}", response_model=AdminProductStoreResponse)
+@router.patch(
+    "/products/{product_id}/stores/{store_id}",
+    response_model=AdminProductStoreResponse,
+    responses={404: {"description": "Товар или магазин не найден"}},
+)
 @inject
 async def update_admin_product_store(
     product_id: int = Path(ge=1, le=2**63 - 1),

@@ -116,7 +116,13 @@ async def add_to_favorites(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.get("/favorites", response_model=FavoritesResponse, response_model_exclude_none=True, status_code=status.HTTP_200_OK)
+@router.get(
+    "/favorites",
+    response_model=FavoritesResponse,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Пользователь заблокирован или удалён"}},
+)
 @inject
 async def get_favorites(
     page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),

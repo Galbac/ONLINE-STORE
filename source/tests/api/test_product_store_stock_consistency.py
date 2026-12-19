@@ -1,5 +1,7 @@
 from uuid import uuid4
 import asyncio
+import os
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import delete, select
@@ -10,6 +12,46 @@ from source.db.models.product_stock import ProductStock
 from source.tests.api.test_profile_address_concurrency import address_database
 from source.tests.api.test_staff_operation_boundaries import staff_api
 from source.tests.api.test_telegram_notification_channels import call
+
+
+@pytest.mark.asyncio
+async def test_store_import_keeps_available_and_reserved_stock_separate(address_database, staff_api):
+    token = os.environ.get("GROCERY_AUDIT_ONE_C_TOKEN")
+    if not token:
+        pytest.skip("Requires the local 1C integration token")
+    factory, _ = address_database
+    api, admin = staff_api
+    key = uuid4().hex
+    point = PickupPoint(name="Импорт " + key, external_1c_id="store-" + key, sort_order=9999)
+    product = Product(name="Импорт " + key, slug="import-" + key, external_1c_id=key, price=100, unit="шт")
+    async with factory() as session:
+        session.add_all([point, product])
+        await session.commit()
+    try:
+        item = {"product_external_1c_id": key, "warehouse_external_1c_id": point.external_1c_id}
+        status, result = await call(api, "/api/integration/1c/prices", "POST",
+                                    {"items": [dict(item, price="129.90", currency="RUB")]}, token)
+        assert status == 200 and result["updated"] == 1
+        for available, fields, reserved in [(37, {"reserved_quantity": 3}, 3), (25, {}, 3), (25, {"reserved_quantity": 0}, 0)]:
+            status, result = await call(api, "/api/integration/1c/stocks", "POST",
+                                        {"items": [dict(item, stock_quantity=available, **fields)]}, token)
+            assert status == 200 and result["updated"] == 1 and not result["errors"]
+            status, stores = await call(api, f"/api/admin/products/{product.id}/stores", token=admin)
+            assert status == 200
+            store = next(row for row in stores if row["store_id"] == point.id)
+            assert Decimal(store["reserved_quantity"]) == reserved
+            assert Decimal(store["stock_quantity"]) == available
+            status, detail = await call(api, f"/api/products/{product.id}?store_id={point.id}")
+            assert status == 200 and Decimal(detail["stock_quantity"]) == available
+            assert Decimal(detail["price"]) == Decimal("129.90")
+            async with factory() as session:
+                aggregate = await session.get(Product, product.id)
+                assert aggregate.stock_quantity == available and aggregate.reserved_quantity == reserved
+    finally:
+        async with factory() as session:
+            await session.execute(delete(Product).where(Product.id == product.id))
+            await session.execute(delete(PickupPoint).where(PickupPoint.id == point.id))
+            await session.commit()
 
 
 @pytest.mark.asyncio

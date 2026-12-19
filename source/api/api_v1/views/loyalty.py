@@ -35,7 +35,12 @@ async def get_my_loyalty(
     )
 
 
-@router.post("/profile/telegram/connect", response_model=TelegramConnectResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/profile/telegram/connect",
+    response_model=TelegramConnectResponse,
+    status_code=status.HTTP_200_OK,
+    responses={503: {"description": "Подключение Telegram временно недоступно"}},
+)
 @inject
 async def connect_telegram(
     current_user: User = Depends(get_current_user),
@@ -60,7 +65,12 @@ async def get_telegram_status(
     return await telegram_connect_service.get_status(user=current_user)
 
 
-@router.get("/profile/referral", response_model=ReferralResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/profile/referral",
+    response_model=ReferralResponse,
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Реферальная программа временно отключена администратором"}},
+)
 @inject
 async def get_my_referral(
     current_user: User = Depends(get_current_user),

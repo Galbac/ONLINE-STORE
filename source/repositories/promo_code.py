@@ -12,6 +12,18 @@ from source.utils.search import text_matches
 
 
 class PromoCodeRepository:
+    async def has_current(self, *, session: AsyncSession) -> bool:
+        usages = select(func.count(PromoCodeUsage.id)).where(
+            PromoCodeUsage.promo_code_id == PromoCode.id, PromoCodeUsage.status != "cancelled",
+        ).correlate(PromoCode).scalar_subquery()
+        current = select(PromoCode.id).where(
+            PromoCode.is_active.is_(True), PromoCode.is_deleted.is_(False),
+            or_(PromoCode.starts_at.is_(None), PromoCode.starts_at <= func.now()),
+            or_(PromoCode.ends_at.is_(None), PromoCode.ends_at > func.now()),
+            or_(PromoCode.usage_limit.is_(None), usages < PromoCode.usage_limit),
+        )
+        return bool(await session.scalar(select(current.exists())))
+
     async def create(
         self,
         *,

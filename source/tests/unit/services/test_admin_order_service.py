@@ -33,6 +33,8 @@ from source.services.admin_auth import PermissionService
 from source.services.admin_order import AdminOrderService
 from source.config.settings import settings
 from source.services.admin_order_print import AdminOrderPrintService
+from source.schemas.pydantic.one_c import OneCOrderPayloadResponse
+from source.services.one_c import OneCOrderPayloadBuilder
 from source.services.order_cache import OrderCacheService
 from source.services.order_status import OrderStatusService
 from source.services.product_cache import ProductCacheService
@@ -236,7 +238,8 @@ class FakeAddressRepository:
 
 class FakePickupPointRepository:
     async def get_by_id(self, *, session, pickup_point_id: int):
-        return SimpleNamespace(id=pickup_point_id, name="ПВЗ", city="Москва", address="Тверская, 10")
+        return SimpleNamespace(id=pickup_point_id, name="ПВЗ", city="Москва", address="Тверская, 10",
+                               external_1c_id=f"warehouse-{pickup_point_id}")
 
 
 class FakePaymentRepository:
@@ -704,6 +707,13 @@ async def sync_order_1c(
         order_repository=repository,
         order_item_repository=FakeOrderItemRepository([build_order_item()]),
         payment_repository=FakePaymentRepository(build_payment()),
+        product_repository=FakeProductRepository([SimpleNamespace(id=55, external_1c_id="product-55")]),
+        address_repository=FakeAddressRepository(),
+        pickup_point_repository=FakePickupPointRepository(),
+        delivery_time_slot_repository=SimpleNamespace(
+            get_by_id=AsyncMock(return_value=SimpleNamespace(label="10:00–12:00")),
+        ),
+        order_payload_builder=OneCOrderPayloadBuilder(),
         integration_log_repository=integration_log_repository,
         one_c_integration_service=one_c_service,
         order_cache_service=OrderCacheService(),
@@ -1258,6 +1268,42 @@ async def test_admin_sync_order_1c_success(monkeypatch) -> None:
     assert order.last_sync_at is not None
     assert result.one_c_service.payloads[0]["order_number"] == "ORD-000101"
     assert "api_token" not in result.integration_log_repository.logs[0]["request_payload"]
+
+
+@pytest.mark.asyncio
+async def test_manual_sync_sends_the_bridge_contract_with_fulfillment_warehouse(monkeypatch) -> None:
+    monkeypatch.setattr(settings.one_c, "sync_enabled", True)
+    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed")
+    order.fulfilling_store_id = 7
+    order.delivery_time_slot_id = 4
+    result = await sync_order_1c(order=order)
+    payload = OneCOrderPayloadResponse.model_validate(result.one_c_service.payloads[0])
+    assert (payload.id, payload.sync_status) == (101, "pending")
+    assert payload.delivery.warehouse_external_1c_id == "warehouse-7"
+    assert payload.delivery.address == "Москва, Тверская 10, кв. 15"
+    assert payload.delivery.time_slot == "10:00–12:00"
+    assert payload.items[0].product_external_1c_id == "product-55"
+    assert payload.items[0].quantity == Decimal("1.5")
+    assert payload.totals.final_price == order.final_price
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    {"external_1c_id": "doc", "status": "cancelled"},
+    {"external_1c_id": "doc", "status": "error"},
+    {"external_1c_id": "   "},
+    {"external_1c_id": "x" * 101},
+    {"status": "reserved"},
+    {"external_1c_id": "doc", "success": False},
+])
+async def test_manual_sync_rejects_unconfirmed_reservation(monkeypatch, reply) -> None:
+    monkeypatch.setattr(settings.one_c, "sync_enabled", True)
+    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed")
+    order.external_1c_id = "previous"
+    with pytest.raises(OneCSyncError):
+        await sync_order_1c(order=order, one_c_service=FakeOneCIntegrationService(response=reply))
+    assert order.sync_status == "error"
+    assert order.external_1c_id == "previous"
 
 
 @pytest.mark.asyncio

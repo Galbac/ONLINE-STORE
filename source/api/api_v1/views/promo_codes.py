@@ -32,7 +32,16 @@ from source.utils.validation import format_pydantic_validation_error
 router = APIRouter(tags=["promo-codes"])
 
 
-@router.post("/promo-codes/check", response_model=PromoCodeCheckResponse, response_model_exclude_none=True, status_code=status.HTTP_200_OK)
+@router.post(
+    "/promo-codes/check",
+    response_model=PromoCodeCheckResponse,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Промокод не найден"},
+        409: {"description": "Промокод нельзя применить к заказу"},
+    },
+)
 @inject
 async def check_promo_code(
     body: PromoCodeCheckRequest = Body(),
@@ -78,7 +87,17 @@ async def check_promo_code(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
 
 
-@router.post("/promo-codes/apply", response_model=PromoCodeApplyResponse, status_code=status.HTTP_200_OK, dependencies=[Depends(select_store_context)])
+@router.post(
+    "/promo-codes/apply",
+    response_model=PromoCodeApplyResponse,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(select_store_context)],
+    responses={
+        403: {"description": "Пользователь заблокирован или удалён"},
+        404: {"description": "Промокод не найден"},
+        409: {"description": "Промокод нельзя применить к корзине"},
+    },
+)
 @inject
 async def apply_promo_code(
     body: PromoCodeApplyRequest = Body(),

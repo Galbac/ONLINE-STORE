@@ -1,5 +1,8 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, status
+from sqlalchemy import select
+from source.db.models.pickup_point import PickupPoint
+from source.repositories.promo_code import PromoCodeRepository
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.repositories.settings import SettingsRepository
@@ -41,6 +44,14 @@ async def get_public_store_settings(
     ]
     working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
+    has_store = await session.scalar(select(select(PickupPoint.id).where(
+        PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
+    ).exists()))
+    if not has_store:
+        working_hours, schedule_items, is_open_now = None, [], False
+        if not maintenance:
+            current_status_text = None
+
     return PublicStoreSettingsResponse(
         shop_name=store_settings.shop_name,
         legal_name=store_settings.legal_name,
@@ -57,7 +68,7 @@ async def get_public_store_settings(
         online_payment_enabled=bool(store_settings.online_payment_enabled) if store_settings.online_payment_enabled is not None else True,
         pay_on_delivery_enabled=bool(store_settings.pay_on_delivery_enabled) if store_settings.pay_on_delivery_enabled is not None else True,
         maintenance_mode=bool(store_settings.maintenance_mode) if store_settings.maintenance_mode is not None else False,
-        promo_codes_enabled=bool(store_settings.promo_codes_enabled) if store_settings.promo_codes_enabled is not None else True,
+        promo_codes_enabled=store_settings.promo_codes_enabled is not False and await PromoCodeRepository().has_current(session=session),
         referral_program_enabled=bool(store_settings.referral_program_enabled) if store_settings.referral_program_enabled is not None else True,
         loyalty_program_enabled=bool(store_settings.loyalty_program_enabled) if store_settings.loyalty_program_enabled is not None else True,
         privacy_policy_url=store_settings.privacy_policy_url,

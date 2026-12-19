@@ -95,7 +95,7 @@ class ProductStockRepository:
         product_id: int,
         pickup_point_id: int,
         stock_quantity: Decimal,
-        reserved_quantity: Decimal = Decimal("0"),
+        reserved_quantity: Decimal | None = None,
         low_stock_threshold: Decimal = Decimal("5"),
     ) -> ProductStock:
         now = datetime.now(timezone.utc)
@@ -105,7 +105,7 @@ class ProductStockRepository:
                 product_id=product_id,
                 pickup_point_id=pickup_point_id,
                 stock_quantity=stock_quantity,
-                reserved_quantity=reserved_quantity,
+                reserved_quantity=reserved_quantity if reserved_quantity is not None else Decimal("0"),
                 low_stock_threshold=low_stock_threshold,
                 stock_updated_at=now,
             )
@@ -113,10 +113,12 @@ class ProductStockRepository:
                 constraint="uq_product_pickup_point_stock",
                 set_={
                     "stock_quantity": stock_quantity,
+                    "reserved_quantity": reserved_quantity if reserved_quantity is not None else ProductStock.reserved_quantity,
                     "stock_updated_at": now,
                 },
             )
             .returning(ProductStock)
+            .execution_options(populate_existing=True)
         )
         result = await session.execute(stmt)
         return result.scalar_one()

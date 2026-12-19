@@ -44,6 +44,7 @@ async def test_advanced_dashboard_sections_match_independent_known_business_fixt
                 session.add(product)
                 products.append(product)
             await session.flush()
+            products[1].unit = "уп."
             configurations = [
                 ("completed", "paid", "90", base, "delivery", [(0, 2, 20), (1, 1, 70)]),
                 ("completed", "partial_refunded", "110", base + timedelta(hours=2), "pickup", [(0, 1, 10), (1, 1, 100)]),
@@ -56,7 +57,8 @@ async def test_advanced_dashboard_sections_match_independent_known_business_fixt
             for index, (order_status, payment_status, amount, created, delivery, lines) in enumerate(configurations):
                 order = Order(user_id=owner_id, order_number=prefix + str(index), status=order_status,
                     payment_status=payment_status, payment_method="online", delivery_type=delivery,
-                    delivery_zone_id=zone_id if delivery == "delivery" else None,
+                    # A legacy pickup may still reference its customer's delivery zone.
+                    delivery_zone_id=zone_id if delivery == "delivery" or index == 1 else None,
                     customer_name="Advanced analytics fixture", customer_phone="+79990000003",
                     subtotal=Decimal(amount), final_price=Decimal(amount), items_count=sum(line[1] for line in lines), created_date=created)
                 session.add(order)
@@ -64,7 +66,8 @@ async def test_advanced_dashboard_sections_match_independent_known_business_fixt
                 orders.append(order)
                 for product_index, quantity, total in lines:
                     product = products[product_index]
-                    session.add(OrderItem(order_id=order.id, product_id=product.id, product_name=product.name,
+                    historical_name = prefix + "Old" if index == 0 and product_index == 0 else product.name
+                    session.add(OrderItem(order_id=order.id, product_id=product.id, product_name=historical_name,
                         product_slug=product.slug, product_type="piece", unit="шт", quantity=quantity,
                         price=Decimal(total) / quantity, total_price=total, final_price=total))
             for order_index, amount in [(1, 20), (4, 50)]:
@@ -101,10 +104,14 @@ async def test_advanced_dashboard_sections_match_independent_known_business_fixt
         assert Decimal(financial["net_revenue"]) == 680
         assert Decimal(financial["gmv"]) == 10750
         top = {item["id"]: item for item in report["top_products"]}
+        assert len(top) == len(report["top_products"])
+        assert top[products[0].id]["name"] == products[0].name
         assert set(top) == {products[index].id for index in [0, 1, 4]}
         assert Decimal(top[products[0].id]["sold_quantity"]) == 3
         assert Decimal(top[products[0].id]["total_sales"]) == 30
         assert Decimal(top[products[1].id]["total_sales"]) == 170
+        assert top[products[1].id]["unit"] == "шт"
+        assert top[products[1].id]["stock_unit"] == "уп."
         assert sum(Decimal(item["total_amount"]) for item in report["category_sales"]) == 250
         assert report["category_sales"][0]["orders_count"] == 3
         assert report["market_basket"] == [{"product_a": products[0].name, "product_b": products[1].name, "frequency": 2}]
@@ -125,6 +132,7 @@ async def test_advanced_dashboard_sections_match_independent_known_business_fixt
         assert loyalty["total_points_accrued"] == 100 and loyalty["total_points_spent"] == 30
         assert loyalty["points_payment_share_percent"] == 3.1
         assert loyalty["active_accounts_count"] == baseline["loyalty"]["active_accounts_count"] + 1
+        assert report["customers"]["period_buyers"] == 1
         assert report["customers"]["repeat_customers"] == 1 and report["customers"]["repeat_purchase_rate"] == 100
         for field, delta in [("regular_count", 1), ("vip_count", 0), ("newbies_count", 0), ("at_risk_count", 0)]:
             assert report["rfm_segments"][field] == baseline["rfm_segments"][field] + delta, field

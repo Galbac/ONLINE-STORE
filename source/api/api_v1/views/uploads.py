@@ -39,7 +39,12 @@ router = APIRouter(tags=["uploads"])
 AdminUploadEntityType = Literal["product", "category", "banner", "pickup_point", "other"]
 
 
-@router.post("/uploads/image", response_model=UploadImageResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/uploads/image",
+    response_model=UploadImageResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={403: {"description": "Нет доступа к этому действию"}},
+)
 @inject
 async def upload_image(
     file: UploadFile | None = File(default=None),
@@ -141,7 +146,15 @@ async def admin_upload_image(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
 
 
-@router.delete("/admin/uploads/{file_id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/admin/uploads/{file_id}",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Файл не найден"},
+        409: {"description": "Файл используется и не может быть удалён"},
+    },
+)
 @inject
 async def admin_delete_upload(
     request: Request,
@@ -195,7 +208,16 @@ async def admin_delete_upload(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
 
 
-@router.delete("/uploads/{file_id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.delete(
+    "/uploads/{file_id}",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Файл не найден"},
+        409: {"description": "Файл используется и не может быть удалён"},
+    },
+)
 @inject
 async def delete_upload(
     file_id: DatabaseId,
@@ -237,7 +259,15 @@ async def delete_upload(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка удаления файла") from error
 
 
-@router.get("/uploads/{file_id}", response_model=UploadFileResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/uploads/{file_id}",
+    response_model=UploadFileResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Нет доступа"},
+        404: {"description": "Файл не найден"},
+    },
+)
 @inject
 async def get_upload_detail(
     file_id: DatabaseId,

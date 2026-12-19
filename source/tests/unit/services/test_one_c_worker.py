@@ -18,7 +18,7 @@ def test_worker_retries_order_after_lost_ack_without_changing_payload():
 
 
 def test_worker_never_acknowledges_rejected_order():
-    payload = {"id": 1, "status": "cancelled", "sync_status": "pending_cancel"}
+    payload = {"id": 1, "status": "cancelled", "sync_status": "pending_cancel", "updated_at": "2026-03-01T10:00:01Z"}
     backend = Mock()
     backend.request.side_effect = [{"items": [payload]}, {}, {"items": []}]
     bridge = Mock()
@@ -26,7 +26,20 @@ def test_worker_never_acknowledges_rejected_order():
     sync_orders(backend, bridge)
     paths = [call.args[0] for call in backend.request.call_args_list]
     assert "/orders/1/sync-error" in paths
+    assert backend.request.call_args_list[1].args[1]["source_updated_at"] == payload["updated_at"]
     assert "/orders/1/mark-synced" not in paths
+
+
+def test_worker_confirms_the_version_it_actually_sent():
+    payload = {"id": 7, "status": "new", "sync_status": "pending", "updated_at": "2026-03-01T10:00:00Z"}
+    backend = Mock()
+    backend.request.side_effect = [{"items": [payload]}, {}, {"items": []}]
+    bridge = Mock()
+    bridge.request.return_value = {"external_1c_id": "doc-7", "status": "reserved"}
+    sync_orders(backend, bridge)
+    acknowledgement = backend.request.call_args_list[1].args
+    assert acknowledgement[0] == "/orders/7/mark-synced"
+    assert acknowledgement[1]["source_updated_at"] == payload["updated_at"]
 
 
 def test_worker_validates_every_snapshot_before_importing_anything():

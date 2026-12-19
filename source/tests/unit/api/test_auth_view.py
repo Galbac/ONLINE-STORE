@@ -323,6 +323,9 @@ async def test_refresh_tokens_invalid(fake_request):
 async def test_logout_user_success(active_user):
     interactor = AsyncMock()
     commiter = AsyncMock()
+    blacklist = AsyncMock()
+    redis = AsyncMock()
+    payload = {"jti": "logout-test"}
 
     body = LogoutRequest(refresh_token="some_token")
     response = await unwrap(logout_user)(
@@ -332,9 +335,13 @@ async def test_logout_user_success(active_user):
         commiter=commiter,
         auth_service=AsyncMock(),
         auth_logout_interactor=interactor,
+        token_payload=payload,
+        jwt_blacklist_service=blacklist,
+        redis_service=redis,
     )
 
     assert response.message == "Вы успешно вышли из аккаунта"
+    blacklist.blacklist_access_token.assert_awaited_once_with(redis_service=redis, token_payload=payload)
     assert commiter.commit.called
 
 

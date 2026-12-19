@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -7,7 +9,40 @@ from source.config.settings import settings
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import AdminAuthAccessDeniedError, OneCIntegrationDisabledError, OneCSyncAlreadyRunningError, OneCSyncError
 from source.schemas.pydantic.one_c import AdminOneCLogsQueryParams, AdminOneCOrderSyncRequest, AdminOneCSyncRequest, OneCImportResultResponse, OneCPriceImportRequest, OneCProductImportRequest, OneCStockImportRequest
-from source.services.one_c import AdminOneCIntegrationService, IntegrationJobService
+from source.services.admin_one_c_integration_cache import AdminOneCIntegrationCacheService
+from source.services.one_c import AdminOneCIntegrationService, IntegrationJobService, OneCClient, OneCIntegrationService
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource", ["products", "prices", "stocks"])
+@pytest.mark.parametrize("response", [b'{"items":[{"wrong":"private-value"}]}', b"private-value"])
+async def test_invalid_import_payload_never_reaches_job_error(monkeypatch, resource, response):
+    monkeypatch.setattr(settings.one_c, "api_url", "http://localhost")
+    monkeypatch.setattr("source.services.one_c.urlopen", lambda *args, **kwargs: BytesIO(response))
+    with pytest.raises(OneCSyncError, match="Некорректный ответ от 1С") as error:
+        await getattr(OneCClient(), "fetch_" + resource)()
+    assert "private-value" not in str(error.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [b'{"status":"error"}', b'{}', b'[]', b'not-json', b''])
+async def test_http_success_without_healthy_bridge_status_is_unavailable(monkeypatch, response):
+    monkeypatch.setattr(settings.one_c, "api_url", "http://localhost")
+    result = BytesIO(response)
+    result.status = 200
+    monkeypatch.setattr("source.services.one_c.urlopen", lambda *args, **kwargs: result)
+    with pytest.raises(OneCSyncError):
+        await OneCIntegrationService().health_check(timeout_seconds=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writes_enabled", [True, False])
+async def test_bridge_health_supports_read_only_imports(monkeypatch, writes_enabled):
+    monkeypatch.setattr(settings.one_c, "api_url", "http://localhost")
+    result = BytesIO(b'{"status":"ok","writes_enabled":' + (b'true' if writes_enabled else b'false') + b'}')
+    result.status = 200
+    monkeypatch.setattr("source.services.one_c.urlopen", lambda *args, **kwargs: result)
+    await OneCIntegrationService().health_check(timeout_seconds=2)
 
 
 class FakeCommiter:
@@ -236,10 +271,13 @@ class FakeAdminOneCIntegrationCacheService:
         self.status_response = None
         self.set_status_calls: list[dict] = []
 
-    async def get_status(self, *, redis_service):
+    async def get_version(self, *, redis_service):
+        return "0"
+
+    async def get_status(self, *, redis_service, version):
         return self.status_response
 
-    async def set_status(self, *, redis_service, response, ttl_seconds: int) -> None:
+    async def set_status(self, *, redis_service, version, response, ttl_seconds: int) -> None:
         self.status_response = response
         self.set_status_calls.append({"ttl_seconds": ttl_seconds})
 
@@ -272,8 +310,12 @@ class FakeOrderRepository:
         self.error_calls.append({"limit": limit})
         return [order for order in self.orders if order.sync_status == "error"][:limit]
 
-    async def update_sync_success(self, *, session, order, external_1c_id: str | None, last_sync_at):
-        order.sync_status = "synced"
+    async def get_by_id(self, *, session, order_id, for_update):
+        assert for_update is True
+        return next(order for order in self.orders if order.id == order_id)
+
+    async def update_sync_success(self, *, session, order, external_1c_id: str | None, last_sync_at, sync_status="synced"):
+        order.sync_status = sync_status
         order.external_1c_id = external_1c_id
         order.sync_error = None
         order.last_sync_at = last_sync_at
@@ -335,6 +377,8 @@ def build_order(*, order_id: int, sync_status: str = "pending"):
     return SimpleNamespace(
         id=order_id,
         order_number=f"ORD-{order_id}",
+        status="new",
+        updated_date=datetime.now(UTC),
         sync_status=sync_status,
         external_1c_id=None,
         sync_error=None,
@@ -396,7 +440,7 @@ class FakeOneCIntegrationService:
 def build_dependencies(**overrides):
     deps = {
         "session": object(),
-        "redis_service": object(),
+        "redis_service": AsyncMock(),
         "user": build_user(),
         "data": AdminOneCSyncRequest(full_sync=False),
         "commiter": FakeCommiter(),
@@ -424,7 +468,7 @@ def build_dependencies(**overrides):
 def build_price_dependencies(**overrides):
     deps = {
         "session": object(),
-        "redis_service": object(),
+        "redis_service": AsyncMock(),
         "user": build_user(),
         "data": AdminOneCSyncRequest(full_sync=False),
         "commiter": FakeCommiter(),
@@ -452,7 +496,7 @@ def build_price_dependencies(**overrides):
 def build_stock_dependencies(**overrides):
     deps = {
         "session": object(),
-        "redis_service": object(),
+        "redis_service": AsyncMock(),
         "user": build_user(),
         "data": AdminOneCSyncRequest(full_sync=False),
         "commiter": FakeCommiter(),
@@ -483,7 +527,7 @@ def build_stock_dependencies(**overrides):
 def build_order_dependencies(**overrides):
     deps = {
         "session": object(),
-        "redis_service": object(),
+        "redis_service": AsyncMock(),
         "user": build_user(),
         "data": AdminOneCOrderSyncRequest(limit=50, only_errors=False),
         "commiter": FakeCommiter(),
@@ -634,6 +678,15 @@ async def test_admin_one_c_sync_products_does_not_return_api_token(monkeypatch) 
 
     assert "secret-token" not in str(exc_info.value)
     assert "secret-token" not in deps["integration_log_repository"].logs[-1]["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_is_not_copied_to_integration_log():
+    deps = build_dependencies(one_c_client=FakeOneCClient(error=RuntimeError("private-value")))
+    with pytest.raises(OneCSyncError) as error:
+        await AdminOneCIntegrationService().sync_products(**deps)
+    assert "private-value" not in str(error.value)
+    assert "private-value" not in deps["integration_log_repository"].logs[-1]["error_message"]
 
 
 @pytest.mark.asyncio
@@ -805,6 +858,42 @@ async def test_admin_one_c_sync_orders_pending_success() -> None:
 
 
 @pytest.mark.asyncio
+async def test_batch_does_not_consume_a_cancellation_during_remote_call():
+    order = build_order(order_id=701)
+    repo = FakeOrderRepository([order])
+
+    async def reserve(**kwargs):
+        order.status = "cancelled"
+        order.sync_status = "cancelled"
+        order.updated_date += timedelta(seconds=1)
+        return {"external_1c_id": "doc-701", "status": "reserved"}
+
+    deps = build_order_dependencies(order_repository=repo, one_c_client=SimpleNamespace(sync_order=reserve))
+    result = await AdminOneCIntegrationService().sync_orders(**deps)
+    assert result.synced == 0 and result.errors == 1
+    assert order.sync_status == "pending_cancel"
+    assert order.external_1c_id == "doc-701"
+
+
+@pytest.mark.asyncio
+async def test_batch_timeout_preserves_newer_cancellation():
+    order = build_order(order_id=702)
+    repo = FakeOrderRepository([order])
+
+    async def timeout(**kwargs):
+        order.status = "cancelled"
+        order.sync_status = "pending_cancel"
+        order.updated_date += timedelta(seconds=1)
+        raise TimeoutError
+
+    deps = build_order_dependencies(order_repository=repo, one_c_client=SimpleNamespace(sync_order=timeout))
+    result = await AdminOneCIntegrationService().sync_orders(**deps)
+    assert result.synced == 0 and result.errors == 1
+    assert order.sync_status == "pending_cancel"
+    assert repo.error_updates == []
+
+
+@pytest.mark.asyncio
 async def test_admin_one_c_sync_orders_only_errors_uses_error_orders() -> None:
     service = AdminOneCIntegrationService()
     order_repository = FakeOrderRepository([build_order(order_id=201, sync_status="error")])
@@ -836,6 +925,7 @@ async def test_admin_one_c_sync_orders_one_error_does_not_stop_others() -> None:
     assert response.processed == 2
     assert response.synced == 1
     assert response.errors == 1
+    assert response.status == "partial"
     assert order_repository.error_updates == [301]
     assert order_repository.success_updates == [302]
 
@@ -1171,3 +1261,67 @@ async def test_admin_one_c_get_status_without_permission_error() -> None:
 
     with pytest.raises(AdminAuthAccessDeniedError):
         await service.get_status(**deps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("updated", "expected"), [(2, "partial"), (0, "error")])
+@pytest.mark.parametrize("kind", ["products", "prices", "stocks"])
+async def test_manual_import_job_response_and_log_agree_on_failed_rows(kind, updated, expected):
+    service = AdminOneCIntegrationService()
+    deps = {
+        "products": build_dependencies, "prices": build_price_dependencies, "stocks": build_stock_dependencies,
+    }[kind]()
+    result = OneCImportResultResponse(updated=updated, skipped=1, errors=[{"message": "Товар не найден"}])
+    setattr(deps["one_c_import_service"], f"import_{kind}", AsyncMock(return_value=result))
+
+    response = await getattr(service, f"sync_{kind}")(**deps)
+
+    assert response.status == expected
+    assert response.updated == updated
+    assert response.errors == result.errors
+    assert deps["integration_job_repository"].updated[-1]["status"] == expected
+    assert deps["integration_log_repository"].logs[-1]["status"] == expected
+
+
+@pytest.mark.asyncio
+async def test_batch_does_not_report_success_for_opposite_receipt_or_missing_id():
+    deps = build_order_dependencies()
+    deps["one_c_client"].sync_order = AsyncMock(side_effect=[
+        {"status": "cancelled", "external_1c_id": "doc"}, {"status": "reserved"},
+    ])
+    result = await AdminOneCIntegrationService().sync_orders(**deps)
+    assert (result.status, result.synced, result.errors) == ("error", 0, 2)
+    assert deps["integration_job_repository"].updated[-1]["status"] == "error"
+    assert deps["integration_log_repository"].logs[-1]["status"] == "error"
+    assert deps["order_repository"].success_updates == []
+
+
+@pytest.mark.asyncio
+async def test_new_exchange_hides_cached_status_and_log_pages_even_after_late_read():
+    service = AdminOneCIntegrationService()
+    cache = AdminOneCIntegrationCacheService()
+    values = {}
+
+    async def put(key, value, **_):
+        values[key] = value
+
+    redis = SimpleNamespace(get=AsyncMock(side_effect=values.get), set=put)
+    params = {"redis_service": redis, "admin_one_c_integration_cache_service": cache}
+    status_deps = build_status_dependencies(**params)
+    log_deps = build_logs_dependencies(**params)
+    previous = await service.get_status(**status_deps)
+    logs = await service.get_logs(**log_deps)
+    assert logs.total
+    assert await service.get_status(**status_deps) == previous
+    previous_values = dict(values)
+
+    await service.sync_products(**build_dependencies(redis_service=redis))
+    status_deps["integration_job_repository"].active_count = 8
+    log_deps["integration_log_repository"].logs.clear()
+    # A query started before the import may still finish writing its old page.
+    for key, value in previous_values.items():
+        if key.endswith("version"):
+            continue
+        values[key] = value
+    assert (await service.get_status(**status_deps)).active_jobs_count == 8
+    assert (await service.get_logs(**log_deps)).total == 0

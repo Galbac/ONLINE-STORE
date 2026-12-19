@@ -5,10 +5,12 @@ import json
 from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, unquote, urlparse
 from urllib.request import Request, urlopen
 
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from source.db.models.product_stock import ProductStock
 from sqlalchemy import select, func
@@ -54,6 +56,7 @@ from source.schemas.pydantic.one_c import (
 )
 from source.schemas.pydantic.one_c_bridge import OneCAvailabilityRequest, OneCAvailabilityResponse
 from source.services.admin_auth import STAFF_ROLES
+from source.services.admin_one_c_integration_cache import AdminOneCIntegrationCacheService
 from source.services.admin_category import CategoryTreeService
 from source.utils.query_hash import build_query_hash
 from source.utils.upload import (
@@ -64,6 +67,57 @@ from source.utils.upload import (
     validate_file_size,
 )
 from source.utils.slug import generate_slug, normalize_slug
+
+
+async def commit_one_c_changes(*, commiter, redis_service) -> None:
+    await commiter.commit()
+    await AdminOneCIntegrationCacheService.invalidate_all(redis_service=redis_service)
+
+
+def _sync_result_status(*, accepted: int, errors: int) -> Literal["success", "partial", "error"]:
+    if not errors:
+        return "success"
+    return "partial" if accepted else "error"
+
+
+def one_c_error_message(error: Exception) -> str:
+    if not isinstance(error, OneCSyncError):
+        return "Не удалось выполнить обмен с 1С"
+    message = str(error)
+    if settings.one_c.api_token:
+        return message.replace(settings.one_c.api_token, "***")
+    return message
+
+
+def _order_operation(payload: dict) -> str:
+    cancel = payload.get("status") == "cancelled" or payload.get("sync_status") == "pending_cancel"
+    return "cancelled" if cancel else "reserved"
+
+
+def confirmed_order_id(*, payload: dict, response: dict) -> str:
+    if not isinstance(response, dict) or response.get("error") or response.get("success", True) is not True:
+        raise OneCSyncError("1С не подтвердила обработку заказа")
+    # Older adapters return only the document ID. A supplied operation must match the request.
+    if "status" in response and response["status"] != _order_operation(payload):
+        raise OneCSyncError("1С подтвердила другую операцию")
+    document_id = response.get("external_1c_id", response.get("id"))
+    if type(document_id) is int and document_id > 0:
+        document_id = str(document_id)
+    if not isinstance(document_id, str) or not 1 <= len(document_id.strip()) <= 100:
+        raise OneCSyncError("1С не вернула идентификатор документа")
+    return document_id.strip()
+
+
+def _status_after_confirmation(order, operation: str | None, source_updated_at: datetime | None) -> str:
+    # A reservation confirms the snapshot sent to 1C, not a later edit or cancellation.
+    if order.status in {"cancelled", "canceled"} and operation == "reserved":
+        return "pending_cancel"
+    if source_updated_at is not None and order.updated_date != source_updated_at:
+        if order.sync_status in {"pending_cancel", "pending_update", "pending_status_update"}:
+            return order.sync_status
+        if order.sync_status == "pending":
+            return "pending_update"
+    return "synced"
 
 
 class OneCIntegrationService:
@@ -104,61 +158,47 @@ class OneCIntegrationService:
             raise OneCSyncError("Противоречивый ответ проверки 1С")
         if not result.available and not result.issues:
             raise OneCSyncError("Не получены причины отказа 1С")
-        products_by_external_id = {p.external_1c_id: p for p in products_by_id.values()}
-        if any(str(issue.product_external_1c_id) not in products_by_external_id for issue in result.issues):
+        requested = {
+            entry.product_external_1c_id: item
+            for entry, item in zip(payload.items, cart_items, strict=True)
+        }
+        if any(issue.product_external_1c_id not in requested for issue in result.issues):
             raise OneCSyncError("Ответ 1С содержит неизвестный товар")
         if any(issue.reason == "price_changed" for issue in result.issues):
             raise OrderPriceChangedError
         if result.issues:
-            requested = {item.product_id: item.quantity for item in cart_items}
-            raise OrderUnavailableItemsError([{
-                "product_id": (product := products_by_external_id[str(issue.product_external_1c_id)]).id,
-                "name": product.name, "reason": "Товар недоступен в 1С или изменилось доступное количество",
-                "requested_quantity": requested[product.id], "available_quantity": issue.available_quantity,
-            } for issue in result.issues])
+            reasons = {
+                "unavailable": "Товар сейчас недоступен",
+                "invalid_quantity": "Выберите другое количество",
+                "insufficient_stock": "Недостаточно товара в магазине",
+            }
+            unavailable = []
+            for issue in result.issues:
+                item = requested[issue.product_external_1c_id]
+                unavailable.append({
+                    "product_id": item.product_id,
+                    "name": products_by_id[item.product_id].name,
+                    "reason": reasons[issue.reason],
+                    "requested_quantity": item.quantity,
+                    "available_quantity": issue.available_quantity,
+                })
+            raise OrderUnavailableItemsError(unavailable)
 
     async def mark_order_pending_sync(self, *, order) -> None:
         order.sync_status = "pending"
 
     async def mark_order_cancel_pending_sync(self, *, order) -> None:
-        order.sync_status = "pending_cancel" if order.sync_status not in {"pending", "cancelled", "no_sync_needed"} else "cancelled"
+        # A pending order may already be in transit even when no acknowledgement has arrived.
+        skip = order.sync_status in {"cancelled", "no_sync_needed"} or (
+            order.sync_status == "pending" and not settings.one_c.sync_enabled
+        )
+        order.sync_status = "cancelled" if skip else "pending_cancel"
 
     async def mark_cancel_pending(self, *, order) -> None:
         await self.mark_order_cancel_pending_sync(order=order)
 
     async def sync_order(self, *, payload: dict) -> dict:
-        return await asyncio.to_thread(self._sync_order, payload=payload)
-
-    def _sync_order(self, *, payload: dict) -> dict:
-        if not settings.one_c.api_url:
-            raise OneCSyncError("URL API 1С не настроен")
-
-        url = settings.one_c.api_url.rstrip("/") + "/orders"
-        headers = {"Content-Type": "application/json"}
-        if settings.one_c.api_token:
-            headers["Authorization"] = f"Bearer {settings.one_c.api_token}"
-
-        request = Request(
-            url,
-            data=json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            with urlopen(request, timeout=20) as response:
-                response_body = response.read().decode("utf-8")
-        except HTTPError as error:
-            error_body = error.read().decode("utf-8", errors="ignore")
-            raise OneCSyncError(error_body or f"1C HTTP error {error.code}") from error
-        except URLError as error:
-            raise OneCSyncError(str(error.reason)) from error
-
-        if not response_body:
-            return {}
-        try:
-            return json.loads(response_body)
-        except json.JSONDecodeError as error:
-            raise OneCSyncError("Некорректный ответ от 1С") from error
+        return await OneCClient().sync_order(payload=payload)
 
     async def health_check(self, *, timeout_seconds: int) -> None:
         return await asyncio.to_thread(self._health_check, timeout_seconds=timeout_seconds)
@@ -174,12 +214,15 @@ class OneCIntegrationService:
         request = Request(url, headers=headers, method="GET")
         try:
             with urlopen(request, timeout=timeout_seconds) as response:
-                if response.status >= 400:
-                    raise OneCSyncError("Ошибка проверки работоспособности 1С")
+                result = json.loads(response.read())
+                if response.status != 200 or not isinstance(result, dict) or result.get("status") != "ok":
+                    raise OneCSyncError("Сервис 1С не подтвердил готовность")
         except HTTPError as error:
-            raise OneCSyncError(f"1C HTTP error {error.code}") from error
-        except URLError as error:
+            raise OneCSyncError(f"Ошибка HTTP {error.code} при проверке 1С") from error
+        except OSError as error:
             raise OneCSyncError("Сервис 1С недоступен") from error
+        except ValueError:
+            raise OneCSyncError("Некорректный ответ от 1С") from None
 
 
 class OneCClient:
@@ -205,10 +248,9 @@ class OneCClient:
             with urlopen(request, timeout=20) as response:
                 response_body = response.read().decode("utf-8")
         except HTTPError as error:
-            error_body = error.read().decode("utf-8", errors="ignore")
-            raise OneCSyncError(error_body or f"1C HTTP error {error.code}") from error
-        except URLError as error:
-            raise OneCSyncError(str(error.reason)) from error
+            raise OneCSyncError(f"Ошибка HTTP {error.code} при обмене с 1С") from error
+        except (OSError, UnicodeError) as error:
+            raise OneCSyncError("Не удалось получить ответ от 1С") from error
 
         if not response_body:
             return {}
@@ -218,78 +260,20 @@ class OneCClient:
             raise OneCSyncError("Некорректный ответ от 1С") from error
 
     async def fetch_products(self, *, full_sync: bool = False) -> OneCProductImportRequest:
-        return await asyncio.to_thread(self._fetch_products, full_sync=full_sync)
-
-    def _fetch_products(self, *, full_sync: bool = False) -> OneCProductImportRequest:
-        if not settings.one_c.api_url:
-            raise OneCSyncError("URL API 1С не настроен")
-
-        query = urlencode({"full_sync": str(full_sync).lower()})
-        url = settings.one_c.api_url.rstrip("/") + f"/products?{query}"
-        headers = {"Accept": "application/json"}
-        if settings.one_c.api_token:
-            headers["Authorization"] = f"Bearer {settings.one_c.api_token}"
-
-        request = Request(url, headers=headers, method="GET")
-        try:
-            with urlopen(request, timeout=30) as response:
-                response_body = response.read().decode("utf-8")
-        except HTTPError as error:
-            error_body = error.read().decode("utf-8", errors="ignore")
-            raise OneCSyncError(error_body or f"1C HTTP error {error.code}") from error
-        except URLError as error:
-            raise OneCSyncError(str(error.reason)) from error
-
-        try:
-            payload = json.loads(response_body)
-        except json.JSONDecodeError as error:
-            raise OneCSyncError("Некорректный ответ от 1С") from error
-
-        if isinstance(payload, list):
-            payload = {"items": payload}
-        return OneCProductImportRequest.model_validate(payload)
+        return await asyncio.to_thread(self._fetch_import, "products", OneCProductImportRequest, full_sync=full_sync)
 
     async def fetch_prices(self, *, full_sync: bool = False) -> OneCPriceImportRequest:
-        return await asyncio.to_thread(self._fetch_prices, full_sync=full_sync)
-
-    def _fetch_prices(self, *, full_sync: bool = False) -> OneCPriceImportRequest:
-        if not settings.one_c.api_url:
-            raise OneCSyncError("URL API 1С не настроен")
-
-        query = urlencode({"full_sync": str(full_sync).lower()})
-        url = settings.one_c.api_url.rstrip("/") + f"/prices?{query}"
-        headers = {"Accept": "application/json"}
-        if settings.one_c.api_token:
-            headers["Authorization"] = f"Bearer {settings.one_c.api_token}"
-
-        request = Request(url, headers=headers, method="GET")
-        try:
-            with urlopen(request, timeout=30) as response:
-                response_body = response.read().decode("utf-8")
-        except HTTPError as error:
-            error_body = error.read().decode("utf-8", errors="ignore")
-            raise OneCSyncError(error_body or f"1C HTTP error {error.code}") from error
-        except URLError as error:
-            raise OneCSyncError(str(error.reason)) from error
-
-        try:
-            payload = json.loads(response_body)
-        except json.JSONDecodeError as error:
-            raise OneCSyncError("Некорректный ответ от 1С") from error
-
-        if isinstance(payload, list):
-            payload = {"items": payload}
-        return OneCPriceImportRequest.model_validate(payload)
+        return await asyncio.to_thread(self._fetch_import, "prices", OneCPriceImportRequest, full_sync=full_sync)
 
     async def fetch_stocks(self, *, full_sync: bool = False) -> OneCStockImportRequest:
-        return await asyncio.to_thread(self._fetch_stocks, full_sync=full_sync)
+        return await asyncio.to_thread(self._fetch_import, "stocks", OneCStockImportRequest, full_sync=full_sync)
 
-    def _fetch_stocks(self, *, full_sync: bool = False) -> OneCStockImportRequest:
+    def _fetch_import[T: BaseModel](self, resource: str, model: type[T], *, full_sync: bool) -> T:
         if not settings.one_c.api_url:
             raise OneCSyncError("URL API 1С не настроен")
 
         query = urlencode({"full_sync": str(full_sync).lower()})
-        url = settings.one_c.api_url.rstrip("/") + f"/stocks?{query}"
+        url = settings.one_c.api_url.rstrip("/") + f"/{resource}?{query}"
         headers = {"Accept": "application/json"}
         if settings.one_c.api_token:
             headers["Authorization"] = f"Bearer {settings.one_c.api_token}"
@@ -299,19 +283,17 @@ class OneCClient:
             with urlopen(request, timeout=30) as response:
                 response_body = response.read().decode("utf-8")
         except HTTPError as error:
-            error_body = error.read().decode("utf-8", errors="ignore")
-            raise OneCSyncError(error_body or f"1C HTTP error {error.code}") from error
-        except URLError as error:
-            raise OneCSyncError(str(error.reason)) from error
+            raise OneCSyncError(f"Ошибка HTTP {error.code} при обмене с 1С") from error
+        except (OSError, UnicodeError) as error:
+            raise OneCSyncError("Не удалось получить ответ от 1С") from error
 
         try:
             payload = json.loads(response_body)
-        except json.JSONDecodeError as error:
-            raise OneCSyncError("Некорректный ответ от 1С") from error
-
-        if isinstance(payload, list):
-            payload = {"items": payload}
-        return OneCStockImportRequest.model_validate(payload)
+            if isinstance(payload, list):
+                payload = {"items": payload}
+            return model.model_validate(payload)
+        except ValueError:
+            raise OneCSyncError("Некорректный ответ от 1С") from None
 
 
 class OneCOrderPayloadBuilder:
@@ -389,6 +371,7 @@ class OneCOrderPayloadBuilder:
                 final_price=order.final_price,
             ),
             created_at=order.created_date,
+            updated_at=getattr(order, "updated_date", None),
         )
 
     def _build_delivery_address(self, *, order, address, pickup_point) -> str | None:
@@ -489,7 +472,7 @@ class OneCOrderService:
         integration_log_repository,
         order_cache_service,
     ) -> OneCOrderSyncResponse | None:
-        order = await order_repository.get_by_id(session=session, order_id=order_id)
+        order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             return None
 
@@ -500,6 +483,7 @@ class OneCOrderService:
             order=order,
             external_1c_id=external_1c_id,
             last_sync_at=now,
+            sync_status=_status_after_confirmation(order, data.message, data.source_updated_at),
         )
         response = OneCOrderSyncResponse(
             order_id=order.id,
@@ -514,7 +498,7 @@ class OneCOrderService:
             entity_type="orders",
             entity_id=order.id,
             action="inbound_mark_synced",
-            status="success",
+            status="success" if order.sync_status == "synced" else "partial",
             request_payload={
                 "direction": "inbound",
                 "order_id": order.id,
@@ -522,9 +506,9 @@ class OneCOrderService:
                 "message": data.message,
             },
             response_payload=response.model_dump(mode="json"),
-            error_message=None,
+            error_message=None if order.sync_status == "synced" else "Заказ изменился во время обмена и остался в очереди",
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await order_cache_service.invalidate_order(
             redis_service=redis_service,
@@ -546,18 +530,18 @@ class OneCOrderService:
         order_cache_service,
         admin_order_cache_service,
     ) -> OneCOrderSyncResponse | None:
-        order = await order_repository.get_by_id(session=session, order_id=order_id)
+        order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
         if order is None:
             return None
 
-        now = datetime.now(settings.tz)
-        order = await order_repository.update_sync_error(
-            session=session,
-            order=order,
-            sync_error=data.error,
-            sync_error_code=data.error_code,
-            last_sync_at=now,
-        )
+        if data.source_updated_at is None or order.updated_date == data.source_updated_at:
+            order = await order_repository.update_sync_error(
+                session=session,
+                order=order,
+                sync_error=data.error,
+                sync_error_code=data.error_code,
+                last_sync_at=datetime.now(settings.tz),
+            )
         response = OneCOrderSyncResponse(
             order_id=order.id,
             order_number=order.order_number,
@@ -583,7 +567,7 @@ class OneCOrderService:
             response_payload=response.model_dump(mode="json"),
             error_message=data.error,
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await admin_order_cache_service.invalidate_order(
             redis_service=redis_service,
@@ -1202,7 +1186,7 @@ class ProductStockSyncService:
                     skipped += 1
                     continue
                 stock_quantity = item.stock_quantity
-                reserved_quantity = item.reserved_quantity if item.reserved_quantity is not None else Decimal(0)
+                reserved_quantity = item.reserved_quantity
                 if item.deduct_unmirrored_site_orders:
                     snapshot_key = (pickup_point.id, item.source_snapshot_at)
                     if snapshot_key not in pending_by_snapshot:
@@ -1212,7 +1196,7 @@ class ProductStockSyncService:
                         )
                     pending_quantity = pending_by_snapshot[snapshot_key].get(product.id, Decimal(0))
                     stock_quantity = max(Decimal(0), stock_quantity - pending_quantity)
-                    reserved_quantity += pending_quantity
+                    reserved_quantity = (reserved_quantity or Decimal(0)) + pending_quantity
                 previous_quantity = previous_store_stock.stock_quantity if previous_store_stock else Decimal("0")
                 if previous_quantity != stock_quantity:
                     movement_payloads.append({
@@ -1616,7 +1600,7 @@ class OneCImportService:
             data=data,
             category_repository=category_repository,
         )
-        status = "partial" if result.errors else "success"
+        status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
         await integration_log_service.create_log(
             session=session,
             integration_log_repository=integration_log_repository,
@@ -1624,7 +1608,7 @@ class OneCImportService:
             request_payload=data.model_dump(mode="json"),
             response_payload=result.model_dump(),
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await category_cache_service.invalidate_all(redis_service=redis_service)
         await admin_category_cache_service.invalidate_all(redis_service=redis_service)
@@ -1655,7 +1639,7 @@ class OneCImportService:
             category_repository=category_repository,
             slug_service=slug_service,
         )
-        status = "partial" if result.errors else "success"
+        status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
         await integration_log_service.create_log(
             session=session,
             integration_log_repository=integration_log_repository,
@@ -1664,7 +1648,7 @@ class OneCImportService:
             response_payload=result.model_dump(),
             entity_type="products",
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await product_cache_service.invalidate_all(redis_service=redis_service)
         await admin_product_cache_service.invalidate_all(redis_service=redis_service)
@@ -1693,7 +1677,7 @@ class OneCImportService:
             product_repository=product_repository,
             product_price_history_repository=product_price_history_repository,
         )
-        status = "partial" if result.errors else "success"
+        status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
         await integration_log_service.create_log(
             session=session,
             integration_log_repository=integration_log_repository,
@@ -1702,7 +1686,7 @@ class OneCImportService:
             response_payload=result.model_dump(),
             entity_type="product_prices",
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await product_cache_service.invalidate_all(redis_service=redis_service)
         await cart_cache_service.invalidate_all(redis_service=redis_service)
@@ -1738,7 +1722,7 @@ class OneCImportService:
             product_stock_repository=product_stock_repository,
             pickup_point_repository=pickup_point_repository,
         )
-        status = "partial" if result.errors else "success"
+        status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
         await integration_log_service.create_log(
             session=session,
             integration_log_repository=integration_log_repository,
@@ -1747,7 +1731,7 @@ class OneCImportService:
             response_payload=result.model_dump(),
             entity_type="product_stocks",
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         await product_cache_service.invalidate_by_stock_changes(redis_service=redis_service, products=[])
         await cart_cache_service.invalidate_all(redis_service=redis_service)
@@ -1782,7 +1766,7 @@ class OneCImportService:
             storage_service=storage_service,
             image_download_service=image_download_service,
         )
-        status = "partial" if result.errors else "success"
+        status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
         await integration_log_service.create_log(
             session=session,
             integration_log_repository=integration_log_repository,
@@ -1791,7 +1775,7 @@ class OneCImportService:
             response_payload=result.model_dump(),
             entity_type="product_images",
         )
-        await commiter.commit()
+        await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
         changed_by_product_id = {
             product.id: product
@@ -1848,7 +1832,8 @@ class AdminOneCIntegrationService:
     ) -> AdminOneCLogsResponse:
         permissions = self._check_read_permission(user=user, permission_service=permission_service)
         can_read_raw = "admin:integration_1c:read_raw" in permissions
-        query_hash = build_query_hash({**query.model_dump(), "raw": can_read_raw})
+        version = await admin_one_c_integration_cache_service.get_version(redis_service=redis_service)
+        query_hash = build_query_hash({**query.model_dump(), "raw": can_read_raw, "version": version})
 
         cached_response = await admin_one_c_integration_cache_service.get_logs(
             redis_service=redis_service,
@@ -1889,7 +1874,10 @@ class AdminOneCIntegrationService:
     ) -> AdminOneCStatusResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
-        cached_response = await admin_one_c_integration_cache_service.get_status(redis_service=redis_service)
+        version = await admin_one_c_integration_cache_service.get_version(redis_service=redis_service)
+        cached_response = await admin_one_c_integration_cache_service.get_status(
+            redis_service=redis_service, version=version,
+        )
         if cached_response is not None:
             return cached_response
 
@@ -1906,6 +1894,7 @@ class AdminOneCIntegrationService:
             )
             await admin_one_c_integration_cache_service.set_status(
                 redis_service=redis_service,
+                version=version,
                 response=response,
                 ttl_seconds=30,
             )
@@ -1920,7 +1909,7 @@ class AdminOneCIntegrationService:
                 available = True
                 status = "ok"
             except Exception as error:
-                health_error = self._sanitize_error_message(str(error))
+                health_error = one_c_error_message(error)
         else:
             health_error = "URL API 1С не настроен"
 
@@ -1939,7 +1928,7 @@ class AdminOneCIntegrationService:
             api_url_configured=api_url_configured,
             last_success_sync_at=last_success.created_date if last_success is not None else None,
             last_error_at=last_error.created_date if last_error is not None else None,
-            last_error_message=self._sanitize_error_message(last_error.error_message) if last_error is not None and last_error.error_message else health_error,
+            last_error_message=self._build_log_message(log=last_error) if last_error is not None else health_error,
             active_jobs_count=active_jobs_count,
             last_products_sync_at=last_products_sync.created_date if last_products_sync is not None else None,
             last_prices_sync_at=last_prices_sync.created_date if last_prices_sync is not None else None,
@@ -1948,6 +1937,7 @@ class AdminOneCIntegrationService:
         )
         await admin_one_c_integration_cache_service.set_status(
             redis_service=redis_service,
+            version=version,
             response=response,
             ttl_seconds=30,
         )
@@ -1998,6 +1988,8 @@ class AdminOneCIntegrationService:
     def _build_log_message(self, *, log) -> str | None:
         if log.error_message:
             return self._sanitize_error_message(log.error_message)
+        if log.status in {"error", "partial"} and log.action in {"inbound_import", "manual_sync_finished"}:
+            return "Часть данных не обработана" if log.status == "partial" else "Данные не обработаны"
         action_messages = {
             "manual_sync_started": "Синхронизация запущена",
             "manual_sync_finished": "Синхронизация завершена",
@@ -2084,7 +2076,7 @@ class AdminOneCIntegrationService:
                 response_payload=None,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             products = await one_c_client.fetch_products(full_sync=data.full_sync)
             result = await one_c_import_service.import_products(
@@ -2106,12 +2098,13 @@ class AdminOneCIntegrationService:
             await admin_product_cache_service.invalidate_all(redis_service=redis_service)
             await category_cache_service.invalidate_all(redis_service=redis_service)
 
+            status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
             result_payload = result.model_dump()
             await integration_job_service.finish_job(
                 session=session,
                 integration_job_repository=integration_job_repository,
                 job=job,
-                status="success",
+                status=status,
                 result_payload=result_payload,
             )
             await integration_log_repository.create(
@@ -2120,15 +2113,15 @@ class AdminOneCIntegrationService:
                 entity_type="products",
                 entity_id=job.id,
                 action="manual_sync_finished",
-                status="success",
+                status=status,
                 request_payload={"full_sync": data.full_sync},
                 response_payload=result_payload,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             return AdminOneCSyncResponse(
-                status="success",
+                status=status,
                 job_id=job.id,
                 created=result.created,
                 updated=result.updated,
@@ -2136,7 +2129,7 @@ class AdminOneCIntegrationService:
             )
         except Exception as error:
             await commiter.rollback()
-            error_message = self._sanitize_error_message(str(error))
+            error_message = one_c_error_message(error)
             if job is not None:
                 await integration_job_service.finish_job(
                     session=session,
@@ -2156,7 +2149,7 @@ class AdminOneCIntegrationService:
                     response_payload=None,
                     error_message=error_message,
                 )
-                await commiter.commit()
+                await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
             raise OneCSyncError(error_message) from error
         finally:
             await redis_lock_service.release(redis_service=redis_service, key=self._products_lock_key)
@@ -2218,7 +2211,7 @@ class AdminOneCIntegrationService:
                 response_payload=None,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             prices = await one_c_client.fetch_prices(full_sync=data.full_sync)
             result = await one_c_import_service.import_prices(
@@ -2240,12 +2233,13 @@ class AdminOneCIntegrationService:
             await discount_cache_service.invalidate_products(redis_service=redis_service)
             await admin_product_cache_service.invalidate_all(redis_service=redis_service)
 
+            status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
             result_payload = result.model_dump()
             await integration_job_service.finish_job(
                 session=session,
                 integration_job_repository=integration_job_repository,
                 job=job,
-                status="success",
+                status=status,
                 result_payload=result_payload,
             )
             await integration_log_repository.create(
@@ -2254,22 +2248,22 @@ class AdminOneCIntegrationService:
                 entity_type="product_prices",
                 entity_id=job.id,
                 action="manual_sync_finished",
-                status="success",
+                status=status,
                 request_payload={"full_sync": data.full_sync},
                 response_payload=result_payload,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             return AdminOneCSyncResponse(
-                status="success",
+                status=status,
                 job_id=job.id,
                 updated=result.updated,
                 errors=result.errors,
             )
         except Exception as error:
             await commiter.rollback()
-            error_message = self._sanitize_error_message(str(error))
+            error_message = one_c_error_message(error)
             if job is not None:
                 await integration_job_service.finish_job(
                     session=session,
@@ -2289,7 +2283,7 @@ class AdminOneCIntegrationService:
                     response_payload=None,
                     error_message=error_message,
                 )
-                await commiter.commit()
+                await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
             raise OneCSyncError(error_message) from error
         finally:
             await redis_lock_service.release(redis_service=redis_service, key=self._prices_lock_key)
@@ -2354,7 +2348,7 @@ class AdminOneCIntegrationService:
                 response_payload=None,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             stocks = await one_c_client.fetch_stocks(full_sync=data.full_sync)
             result = await one_c_import_service.import_stocks(
@@ -2380,12 +2374,13 @@ class AdminOneCIntegrationService:
             await admin_dashboard_cache_service.invalidate_low_stock(redis_service=redis_service)
             await admin_product_cache_service.invalidate_all(redis_service=redis_service)
 
+            status = _sync_result_status(accepted=result.created + result.updated, errors=len(result.errors))
             result_payload = result.model_dump()
             await integration_job_service.finish_job(
                 session=session,
                 integration_job_repository=integration_job_repository,
                 job=job,
-                status="success",
+                status=status,
                 result_payload=result_payload,
             )
             await integration_log_repository.create(
@@ -2394,22 +2389,22 @@ class AdminOneCIntegrationService:
                 entity_type="product_stocks",
                 entity_id=job.id,
                 action="manual_sync_finished",
-                status="success",
+                status=status,
                 request_payload={"full_sync": data.full_sync},
                 response_payload=result_payload,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             return AdminOneCSyncResponse(
-                status="success",
+                status=status,
                 job_id=job.id,
                 updated=result.updated,
                 errors=result.errors,
             )
         except Exception as error:
             await commiter.rollback()
-            error_message = self._sanitize_error_message(str(error))
+            error_message = one_c_error_message(error)
             if job is not None:
                 await integration_job_service.finish_job(
                     session=session,
@@ -2429,7 +2424,7 @@ class AdminOneCIntegrationService:
                     response_payload=None,
                     error_message=error_message,
                 )
-                await commiter.commit()
+                await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
             raise OneCSyncError(error_message) from error
         finally:
             await redis_lock_service.release(redis_service=redis_service, key=self._stocks_lock_key)
@@ -2495,7 +2490,7 @@ class AdminOneCIntegrationService:
                 response_payload=None,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             if data.only_errors:
                 orders = await order_repository.get_error_sync(session=session, limit=data.limit)
@@ -2543,15 +2538,21 @@ class AdminOneCIntegrationService:
                     delivery_time_slot=slots_by_id.get(order.delivery_time_slot_id),
                 )
                 payload = payload_model.model_dump(mode="json")
+                source_updated_at = order.updated_date
                 now = datetime.now(settings.tz)
                 try:
                     sync_response = await one_c_client.sync_order(payload=payload)
-                    external_1c_id = sync_response.get("external_1c_id") or sync_response.get("id") or order.external_1c_id
+                    external_1c_id = confirmed_order_id(payload=payload, response=sync_response)
+                    current = await order_repository.get_by_id(session=session, order_id=order.id, for_update=True)
+                    if current is None:
+                        raise OneCSyncError("Заказ не найден после отправки в 1С")
+                    next_status = _status_after_confirmation(current, _order_operation(payload), source_updated_at)
                     await order_repository.update_sync_success(
                         session=session,
-                        order=order,
+                        order=current,
                         external_1c_id=external_1c_id,
                         last_sync_at=now,
+                        sync_status=next_status,
                     )
                     await integration_log_repository.create(
                         session=session,
@@ -2559,21 +2560,26 @@ class AdminOneCIntegrationService:
                         entity_type="orders",
                         entity_id=order.id,
                         action="manual_sync_order",
-                        status="success",
+                        status="success" if next_status == "synced" else "partial",
                         request_payload=payload,
                         response_payload=sync_response,
-                        error_message=None,
+                        error_message=None if next_status == "synced" else "Заказ изменился во время обмена и остался в очереди",
                     )
-                    synced += 1
+                    if next_status == "synced":
+                        synced += 1
+                    else:
+                        errors += 1
                 except Exception as error:
-                    error_message = self._sanitize_error_message(str(error))
-                    await order_repository.update_sync_error(
-                        session=session,
-                        order=order,
-                        sync_error=error_message,
-                        sync_error_code=None,
-                        last_sync_at=now,
-                    )
+                    error_message = one_c_error_message(error)
+                    current = await order_repository.get_by_id(session=session, order_id=order.id, for_update=True)
+                    if current is not None and current.updated_date == source_updated_at:
+                        await order_repository.update_sync_error(
+                            session=session,
+                            order=current,
+                            sync_error=error_message,
+                            sync_error_code=None,
+                            last_sync_at=now,
+                        )
                     await integration_log_repository.create(
                         session=session,
                         system="1c",
@@ -2587,12 +2593,13 @@ class AdminOneCIntegrationService:
                     )
                     errors += 1
 
+            status = _sync_result_status(accepted=synced, errors=errors)
             result_payload = {"processed": processed, "synced": synced, "errors": errors}
             await integration_job_service.finish_job(
                 session=session,
                 integration_job_repository=integration_job_repository,
                 job=job,
-                status="success",
+                status=status,
                 result_payload=result_payload,
             )
             await integration_log_repository.create(
@@ -2601,18 +2608,18 @@ class AdminOneCIntegrationService:
                 entity_type="orders",
                 entity_id=job.id,
                 action="manual_sync_finished",
-                status="success",
+                status=status,
                 request_payload=data.model_dump(mode="json"),
                 response_payload=result_payload,
                 error_message=None,
             )
-            await commiter.commit()
+            await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
 
             await admin_order_cache_service.invalidate_all(redis_service=redis_service)
             await order_cache_service.invalidate_all(redis_service=redis_service)
 
             return AdminOneCOrderSyncResponse(
-                status="success",
+                status=status,
                 job_id=job.id,
                 processed=processed,
                 synced=synced,
@@ -2620,7 +2627,7 @@ class AdminOneCIntegrationService:
             )
         except Exception as error:
             await commiter.rollback()
-            error_message = self._sanitize_error_message(str(error))
+            error_message = one_c_error_message(error)
             if job is not None:
                 await integration_job_service.finish_job(
                     session=session,
@@ -2641,7 +2648,7 @@ class AdminOneCIntegrationService:
                     response_payload={"processed": processed, "synced": synced, "errors": errors},
                     error_message=error_message,
                 )
-                await commiter.commit()
+                await commit_one_c_changes(commiter=commiter, redis_service=redis_service)
             raise OneCSyncError(error_message) from error
         finally:
             await redis_lock_service.release(redis_service=redis_service, key=self._orders_lock_key)

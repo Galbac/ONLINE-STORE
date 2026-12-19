@@ -63,7 +63,12 @@ async def create_admin_banner(
     )
 
 
-@router.patch("/admin/banners/{banner_id}", response_model=BannerResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/admin/banners/{banner_id}",
+    response_model=BannerResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Баннер не найден"}},
+)
 @inject
 async def update_admin_banner(
     banner_id: DatabaseId,
@@ -86,7 +91,11 @@ async def update_admin_banner(
     return banner
 
 
-@router.delete("/admin/banners/{banner_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/admin/banners/{banner_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"description": "Баннер не найден"}},
+)
 @inject
 async def delete_admin_banner(
     banner_id: DatabaseId,

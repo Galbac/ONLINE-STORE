@@ -39,6 +39,7 @@ def sync_orders(backend, bridge):
             if order["id"] in seen:
                 continue
             seen.add(order["id"])
+            version = {"source_updated_at": order["updated_at"]} if order.get("updated_at") else {}
             try:
                 result = bridge.request("/orders", order)
                 if not result.get("external_1c_id") or result.get("status") not in {"reserved", "cancelled"}:
@@ -49,11 +50,13 @@ def sync_orders(backend, bridge):
             except Exception:
                 backend.request(f'/orders/{order["id"]}/sync-error', {
                     "error": "1С не подтвердила обработку заказа", "error_code": "ONE_C_BRIDGE_ERROR",
+                    **version,
                 })
                 continue
             # A failed acknowledgement is retried next cycle using the same external order key.
             backend.request(f'/orders/{order["id"]}/mark-synced', {
                 "external_1c_id": result["external_1c_id"], "message": result["status"],
+                **version,
             })
 
 

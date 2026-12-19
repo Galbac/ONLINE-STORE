@@ -2,6 +2,12 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from source.config.settings import settings
+from source.errors.delivery import InvalidFreeDeliveryThresholdError
+
+
+def validate_free_delivery_threshold(min_order_amount: Decimal, free_from_amount: Decimal | None) -> None:
+    if free_from_amount is not None and free_from_amount < min_order_amount:
+        raise InvalidFreeDeliveryThresholdError("Сумма бесплатной доставки не может быть меньше минимальной суммы заказа")
 
 
 def normalize_address(

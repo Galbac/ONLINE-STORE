@@ -24,6 +24,7 @@ router = APIRouter(prefix="/notifications/push", tags=["push-notifications"])
     response_model=VapidPublicKeyResponse,
     status_code=status.HTTP_200_OK,
     summary="Получить публичный VAPID ключ сервера",
+    responses={503: {"description": "Web Push не настроен"}},
 )
 @inject
 async def get_vapid_public_key(
@@ -40,6 +41,7 @@ async def get_vapid_public_key(
     response_model=PushSubscriptionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Сохранить Web Push подписку браузера",
+    responses={403: {"description": "Не удалось подтвердить подписку устройства"}},
 )
 @inject
 async def subscribe_push(
@@ -83,6 +85,7 @@ async def subscribe_push(
     "/unsubscribe",
     status_code=status.HTTP_200_OK,
     summary="Отписаться от Web Push уведомлений",
+    responses={403: {"description": "Подписка принадлежит другому аккаунту"}},
 )
 @inject
 async def unsubscribe_push(
@@ -209,6 +212,7 @@ async def send_test_push(
     response_model=PushResultResponse,
     status_code=status.HTTP_200_OK,
     summary="Массовая рассылка пушей (только для админов/менеджеров)",
+    responses={403: {"description": "Нет доступа к этому действию"}},
 )
 @inject
 async def broadcast_push(

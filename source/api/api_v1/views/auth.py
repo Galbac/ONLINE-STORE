@@ -56,6 +56,7 @@ from source.schemas.pydantic.auth import (
     UserLoginRequest,
     UserRegisterRequest,
 )
+from source.services.admin_auth import JwtBlacklistService
 from source.services.auth import AuthService
 from source.services.notifications import EmailService, TelegramNotificationService
 from source.services.admin_dashboard_cache import AdminDashboardCacheService
@@ -124,6 +125,7 @@ async def get_me(
         status.HTTP_429_TOO_MANY_REQUESTS: {
             "description": "Превышен лимит запросов кода.",
         },
+        503: {"description": "Не удалось отправить код подтверждения. Попробуйте позже"},
     },
 )
 @inject
@@ -376,11 +378,14 @@ async def refresh_tokens(
 @inject
 async def logout_user(
     body: LogoutRequest,
+    token_payload: dict = Depends(verify_access_token),
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     auth_service: FromDishka[AuthService] = None,
     auth_logout_interactor: FromDishka[AuthLogoutInteractor] = None,
+    jwt_blacklist_service: FromDishka[JwtBlacklistService] = None,
+    redis_service: FromDishka[RedisService] = None,
 ) -> MessageResponse:
     try:
         await auth_logout_interactor.execute(
@@ -388,6 +393,10 @@ async def logout_user(
             auth_service=auth_service,
             user=current_user,
             refresh_token=body.refresh_token,
+        )
+        await jwt_blacklist_service.blacklist_access_token(
+            redis_service=redis_service,
+            token_payload=token_payload,
         )
         await commiter.commit()
         return MessageResponse(message="Вы успешно вышли из аккаунта")

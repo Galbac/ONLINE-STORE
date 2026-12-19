@@ -38,7 +38,7 @@ from source.schemas.pydantic.admin_dashboard import (
 )
 from source.schemas.pydantic.discount import DiscountProductsQueryParams
 from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent
-from source.utils.search import text_matches
+from source.utils.search import catalog_matches, text_matches
 
 
 def _search_product_id(value: str) -> int | None:
@@ -133,7 +133,7 @@ class ProductRepository:
         if query.q is not None:
             statement = statement.where(
                 or_(
-                    text_matches(Product.name, query.q),
+                    catalog_matches(Product.name, query.q),
                     text_matches(Product.article, query.q),
                     text_matches(Product.barcode, query.q),
                     text_matches(Product.external_1c_id, query.q),
@@ -450,11 +450,12 @@ class ProductRepository:
         price, old_price = self._store_prices(query.store_id)
         clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", query.q, flags=re.IGNORECASE).strip()
         search_conditions = [
-            text_matches(Product.name, query.q),
-            text_matches(Product.description, query.q),
+            catalog_matches(Category.name, query.q),
+            catalog_matches(Product.name, query.q),
+            catalog_matches(Product.description, query.q),
             text_matches(Product.article, query.q),
             text_matches(Product.barcode, query.q),
-            text_matches(Product.search_keywords, query.q),
+            catalog_matches(Product.search_keywords, query.q),
         ]
         if clean_q and clean_q != query.q:
             search_conditions.append(text_matches(Product.article, clean_q))
@@ -529,9 +530,9 @@ class ProductRepository:
                     relevance_cases.append((Product.id == product_id, 0))
                 relevance_cases.extend([
                     (text_matches(Product.article, query.q, prefix=True), 1),
-                    (text_matches(Product.name, query.q), 2),
-                    (text_matches(Product.search_keywords, query.q), 3),
-                    (text_matches(Product.description, query.q), 4),
+                    (catalog_matches(Product.name, query.q), 2),
+                    (catalog_matches(Product.search_keywords, query.q), 3),
+                    (catalog_matches(Product.description, query.q), 4),
                 ])
                 return statement.order_by(
                     case(*relevance_cases, else_=5),

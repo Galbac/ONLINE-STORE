@@ -25,7 +25,12 @@ from source.services.redis import RedisService
 router = APIRouter(prefix="/admin/auth", tags=["admin-auth"])
 
 
-@router.get("/me", response_model=AdminMeResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/me",
+    response_model=AdminMeResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Пользователь не найден"}},
+)
 @inject
 async def admin_me(
     token_payload: dict = Depends(verify_access_token),
@@ -56,7 +61,16 @@ async def admin_me(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден") from error
 
 
-@router.post("/login", response_model=AdminAuthResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/login",
+    response_model=AdminAuthResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        401: {"description": "Неверный логин или пароль"},
+        403: {"description": "Пользователь заблокирован или нет доступа в админку"},
+        429: {"description": "Слишком много попыток входа"},
+    },
+)
 @inject
 async def admin_login(
     body: AdminLoginRequest,
@@ -105,7 +119,12 @@ async def admin_login(
         raise
 
 
-@router.post("/logout", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/logout",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Refresh token не найден"}},
+)
 @inject
 async def admin_logout(
     body: AdminLogoutRequest,

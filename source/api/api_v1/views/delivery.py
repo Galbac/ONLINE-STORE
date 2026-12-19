@@ -114,6 +114,7 @@ async def get_pickup_points(
     response_model=PickupPointDetailResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Точка самовывоза не найдена"}},
 )
 @inject
 async def get_pickup_point(
@@ -145,6 +146,10 @@ async def get_pickup_point(
     response_model=DeliveryTimeSlotsResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Точка самовывоза не найдена"},
+        409: {"description": "Операция недоступна в текущем состоянии"},
+    },
 )
 @inject
 async def get_delivery_time_slots(

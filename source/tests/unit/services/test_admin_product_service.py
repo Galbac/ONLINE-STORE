@@ -878,14 +878,14 @@ async def test_admin_product_create_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_product_create_slug_taken_error() -> None:
+async def test_admin_product_create_slug_suffix() -> None:
     product_repository = build_repository()
 
-    with pytest.raises(ProductSlugAlreadyExistsError):
-        await create_product(
-            product_repository=product_repository,
-            data=build_create_request(slug="product-1"),
-        )
+    response = await create_product(
+        product_repository=product_repository,
+        data=build_create_request(slug="product-1"),
+    )
+    assert response.slug == "product-1-2"
 
 
 @pytest.mark.asyncio

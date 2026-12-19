@@ -25,6 +25,7 @@ router = APIRouter(tags=["reviews"])
     "/products/{product_id}/reviews/eligibility",
     response_model=ReviewEligibilityResponse,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
 )
 @inject
 async def get_product_review_eligibility(
@@ -46,7 +47,12 @@ async def get_product_review_eligibility(
     return ReviewEligibilityResponse(can_review=can_review)
 
 
-@router.get("/products/{product_id}/reviews", response_model=ReviewListResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/products/{product_id}/reviews",
+    response_model=ReviewListResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
+)
 @inject
 async def get_product_reviews(
     product_id: DatabaseId,
@@ -66,7 +72,15 @@ async def get_product_reviews(
     )
 
 
-@router.post("/products/{product_id}/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/products/{product_id}/reviews",
+    response_model=ReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        403: {"description": "Оставить отзыв могут только покупатели этого товара после получения заказа"},
+        404: {"description": "Товар не найден"},
+    },
+)
 @inject
 async def create_product_review(
     product_id: DatabaseId,
@@ -121,7 +135,12 @@ async def get_admin_reviews(
     )
 
 
-@router.patch("/admin/reviews/{review_id}/moderate", response_model=ReviewResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/admin/reviews/{review_id}/moderate",
+    response_model=ReviewResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Отзыв не найден"}},
+)
 @inject
 async def moderate_review(
     review_id: DatabaseId,

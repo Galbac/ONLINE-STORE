@@ -468,3 +468,69 @@ def test_internal_health_non_ascii_tokens_are_rejected_without_server_error(toke
     with pytest.raises(HTTPException) as raised:
         verify_internal_health_token(config=build_config(protect=True), **kwargs)
     assert raised.value.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cache_failure", ["read", "write", "corrupt", "wrong_config"])
+@pytest.mark.parametrize("available", [True, False])
+async def test_one_c_probe_result_is_independent_of_cache_failure(cache_failure, available):
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    config = build_config()
+    config.one_c = SimpleNamespace(sync_enabled=True, api_url="https://1c.example/api", health_timeout_seconds=5)
+    cache = FakeRedisService()
+    if cache_failure == "read":
+        cache.get = AsyncMock(side_effect=RedisConnectionError("private connection details"))
+    elif cache_failure == "write":
+        cache.set = AsyncMock(side_effect=RedisConnectionError("private connection details"))
+    elif cache_failure == "corrupt":
+        cache.values["health:1c"] = "{incomplete"
+    else:
+        cache.values["health:1c"] = '{"status":"disabled","enabled":false,"available":false}'
+    service = FakeOneCIntegrationService(fail=None if available else TimeoutError("private connection details"))
+
+    result = await get_one_c_health.__dishka_orig_func__(
+        authorization=None,
+        x_internal_token=None,
+        config=config,
+        redis_service=cache,
+        health_service=HealthService(),
+        health_cache_service=HealthCacheService(),
+        one_c_integration_service=service,
+    )
+
+    assert service.called
+    if available:
+        assert result.status == "ok" and result.enabled and result.available
+    else:
+        assert result.status_code == 503
+        assert json.loads(result.body)["available"] is False
+        assert b"private" not in result.body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_cached_online_health_cannot_override_missing_one_c_configuration(enabled):
+    config = build_config()
+    config.one_c = SimpleNamespace(sync_enabled=enabled, api_url=None, health_timeout_seconds=5)
+    cache = FakeRedisService()
+    cache.values["health:1c"] = '{"status":"ok","enabled":true,"available":true}'
+    service = FakeOneCIntegrationService()
+
+    result = await get_one_c_health.__dishka_orig_func__(
+        authorization=None,
+        x_internal_token=None,
+        config=config,
+        redis_service=cache,
+        health_service=HealthService(),
+        health_cache_service=HealthCacheService(),
+        one_c_integration_service=service,
+    )
+
+    assert not service.called
+    if enabled:
+        assert result.status_code == 503
+        assert json.loads(result.body)["status"] == "error"
+    else:
+        assert result.status == "disabled"
+        assert not result.enabled and not result.available

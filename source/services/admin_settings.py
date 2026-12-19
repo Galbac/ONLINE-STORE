@@ -7,6 +7,7 @@ from source.schemas.pydantic.settings import AdminSettingsResponse, AdminSetting
 from source.services.admin_auth import STAFF_ROLES
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.redis import RedisService
+from source.utils.delivery import validate_free_delivery_threshold
 from source.utils.schedule import calculate_schedule_status, format_schedule_summary, normalize_schedule
 
 
@@ -44,6 +45,12 @@ class AdminSettingsService:
 
         cached_settings = await settings_cache_service.get_admin_settings(redis_service=redis_service)
         if cached_settings is not None:
+            cached_settings.robokassa_test_forced = settings.payments.robokassa_is_test
+            if cached_settings.schedule:
+                cached_settings.is_open_now, cached_settings.current_status_text = calculate_schedule_status(
+                    [day.model_dump() for day in cached_settings.schedule],
+                    maintenance_mode=cached_settings.maintenance_mode,
+                )
             return cached_settings
 
         store_settings, store_created = await settings_repository.get_or_create_default(session=session)
@@ -93,7 +100,11 @@ class AdminSettingsService:
         store_settings, _store_created = await settings_repository.get_or_create_default(session=session)
         delivery_settings, _delivery_created = await delivery_settings_repository.get_or_create_default(session=session)
 
+        if "min_order_amount" in update_fields:
+            validate_free_delivery_threshold(update_fields["min_order_amount"], delivery_settings.free_from_amount)
+
         store_fields = {
+            "legal_name", "inn", "ogrn", "phone_verification_method",
             "shop_name",
             "phone",
             "email",
@@ -161,6 +172,9 @@ class AdminSettingsService:
             current_value = getattr(source, field, None)
             prev_value = before.get(field)
             if prev_value != current_value:
+                if field in {"robokassa_password_1", "robokassa_password_2", "yookassa_secret_key"}:
+                    changes[field] = {"old": bool(prev_value), "new": bool(current_value)}
+                    continue
                 changes[field] = {
                     "old": json.dumps(prev_value, ensure_ascii=False) if isinstance(prev_value, (dict, list)) else (str(prev_value) if prev_value is not None else None),
                     "new": json.dumps(current_value, ensure_ascii=False) if isinstance(current_value, (dict, list)) else (str(current_value) if current_value is not None else None),
@@ -224,6 +238,10 @@ class AdminSettingsService:
         working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
         return AdminSettingsResponse(
+            legal_name=getattr(store_settings, "legal_name", None),
+            inn=getattr(store_settings, "inn", None),
+            ogrn=getattr(store_settings, "ogrn", None),
+            phone_verification_method=getattr(store_settings, "phone_verification_method", "sms"),
             shop_name=store_settings.shop_name,
             phone=store_settings.phone,
             email=store_settings.email,
@@ -245,10 +263,11 @@ class AdminSettingsService:
             personal_data_consent_url=getattr(store_settings, "personal_data_consent_url", "/personal-data-consent"),
             payment_provider=getattr(store_settings, "payment_provider", "yookassa") or "yookassa",
             robokassa_merchant_login=getattr(store_settings, "robokassa_merchant_login", None),
-            robokassa_password_1=getattr(store_settings, "robokassa_password_1", None),
-            robokassa_password_2=getattr(store_settings, "robokassa_password_2", None),
+            robokassa_password_1_configured=bool(getattr(store_settings, "robokassa_password_1", None)),
+            robokassa_password_2_configured=bool(getattr(store_settings, "robokassa_password_2", None)),
             robokassa_is_test=bool(getattr(store_settings, "robokassa_is_test", False)),
+            robokassa_test_forced=settings.payments.robokassa_is_test,
             yookassa_shop_id=getattr(store_settings, "yookassa_shop_id", None),
-            yookassa_secret_key=getattr(store_settings, "yookassa_secret_key", None),
+            yookassa_secret_key_configured=bool(getattr(store_settings, "yookassa_secret_key", None)),
             updated_at=max(updated_at_values) if updated_at_values else None,
         )

@@ -15,7 +15,7 @@ from source.schemas.pydantic.category import (
     CategoryShortResponse,
 )
 from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategoryListQueryParams
-from source.utils.search import text_matches
+from source.utils.search import catalog_matches, text_matches
 
 
 class CategoryRepository:
@@ -507,7 +507,7 @@ class CategoryRepository:
             .where(
                 Category.is_active.is_(True),
                 Category.is_deleted.is_(False),
-                text_matches(Category.name, query),
+                catalog_matches(Category.name, query),
             )
             .order_by(Category.sort_order.asc(), Category.name.asc())
             .limit(limit)

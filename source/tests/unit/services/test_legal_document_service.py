@@ -85,8 +85,9 @@ async def test_get_admin_documents_success(service, sample_doc, admin_user, perm
         repository=repo,
     )
 
-    assert len(results) == 1
-    assert results[0].slug == "offer"
+    assert {doc.slug for doc in results} == {"offer", "privacy", "personal-data-consent", "cookies"}
+    assert len(results) == 4
+    assert all(not doc.is_active for doc in results[1:])
 
 
 @pytest.mark.asyncio

@@ -151,6 +151,7 @@ class TopProductItem(BaseModel):
     total_sales: Decimal
     current_stock: Decimal
     unit: str
+    stock_unit: str | None = None
     abc_group: str = "A"
     xyz_group: str | None = None
 
@@ -229,6 +230,9 @@ class HourlySalesItem(BaseModel):
 class CustomerAnalytics(BaseModel):
     total_customers: int
     new_customers: int
+    period_buyers: int = Field(
+        description="Покупатели с оплаченной покупкой за период, без отменённых заказов и полных возвратов",
+    )
     repeat_customers: int
     repeat_purchase_rate: float
     avg_items_per_order: float

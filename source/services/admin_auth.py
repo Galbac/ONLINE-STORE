@@ -211,9 +211,6 @@ class RateLimitService:
 
 class JwtBlacklistService:
     async def blacklist_access_token(self, *, redis_service: RedisService, token_payload: dict) -> None:
-        if not settings.change_password.jwt_access_blacklist_enabled:
-            return
-
         jti = token_payload.get("jti")
         exp = token_payload.get("exp")
         if not jti or not isinstance(exp, int):

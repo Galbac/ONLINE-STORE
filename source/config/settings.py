@@ -137,7 +137,7 @@ class AuthSettings(BaseSettings):
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     access_token_expire_minutes: int = Field(
-        default=60 * 24 * 7,
+        default=60 * 24 * 30,
         alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES",
     )
     refresh_token_expire_minutes: int = Field(

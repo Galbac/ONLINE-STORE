@@ -30,6 +30,7 @@ from source.services.admin_auth import STAFF_ROLES
 from source.services.admin_delivery_cache import AdminDeliveryCacheService
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.redis import RedisService
+from source.utils.delivery import validate_free_delivery_threshold
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
 
@@ -693,8 +694,7 @@ class AdminDeliveryService:
 
         next_min_order_amount = repository_data.get("min_order_amount", delivery_settings.min_order_amount)
         next_free_from_amount = repository_data.get("free_from_amount", delivery_settings.free_from_amount)
-        if next_free_from_amount is not None and next_free_from_amount < next_min_order_amount:
-            raise ValueError("Сумма бесплатной доставки не может быть меньше минимальной суммы заказа")
+        validate_free_delivery_threshold(next_min_order_amount, next_free_from_amount)
 
     def _validate_zone_create(self, *, data: AdminDeliveryZoneCreateRequest) -> None:
         if data.delivery_price < 0:

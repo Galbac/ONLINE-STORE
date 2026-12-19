@@ -46,6 +46,11 @@ class UserMeUpdateRequest(BaseModel):
         return self
 
 
+class PhoneChallengeResponse(BaseModel):
+    message: str
+    call_phone: str | None = None
+
+
 class PhoneVerifyOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

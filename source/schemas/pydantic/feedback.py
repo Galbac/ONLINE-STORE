@@ -58,4 +58,6 @@ class FeedbackStatusUpdateRequest(BaseModel):
 
 
 class FeedbackReplyRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     message: str = Field(min_length=2, max_length=5000)

@@ -237,14 +237,18 @@ class AdminProductService:
     ) -> AdminProductDetailResponse:
         self._check_create_permission(user=user, permission_service=permission_service)
 
-        if await product_repository.get_by_slug(session=session, slug=data.slug) is not None:
-            raise ProductSlugAlreadyExistsError
+        await category_repository.lock_tree(session=session)
+        slug = data.slug
+        suffix = 2
+        while await product_repository.get_by_slug(session=session, slug=slug) is not None:
+            ending = f"-{suffix}"
+            slug = data.slug[:255 - len(ending)].rstrip("-") + ending
+            suffix += 1
         if data.sku is not None and await product_repository.get_by_sku(session=session, sku=data.sku) is not None:
             raise ProductSkuAlreadyExistsError
         if data.barcode is not None and await product_repository.get_by_barcode(session=session, barcode=data.barcode) is not None:
             raise ProductBarcodeAlreadyExistsError
 
-        await category_repository.lock_tree(session=session)
         category = await category_repository.get_by_id(session=session, category_id=data.category_id)
         if category is None:
             raise CategoryNotFoundError
@@ -252,7 +256,7 @@ class AdminProductService:
         product = await product_repository.create(
             session=session,
             name=data.name,
-            slug=data.slug,
+            slug=slug,
             description=data.description,
             category_id=data.category_id,
             price=data.price,

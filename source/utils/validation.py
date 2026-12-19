@@ -4,6 +4,13 @@ from pydantic import ValidationError
 
 FIELD_NAMES_RU: dict[str, str] = {
     "order_amount": "«Сумма заказа»",
+    "min_order_amount": "«Минимальная сумма заказа»",
+    "base_delivery_price": "«Базовая стоимость доставки»",
+    "delivery_price": "«Стоимость доставки»",
+    "free_delivery_from": "«Порог бесплатной доставки»",
+    "quantity": "«Количество»",
+    "price": "«Цена»",
+    "currency": "«Валюта»",
     "cart_total": "«Сумма корзины»",
     "address_id": "«Адрес доставки»",
     "pickup_point_id": "«Пункт выдачи»",
@@ -14,6 +21,7 @@ FIELD_NAMES_RU: dict[str, str] = {
     "delivery_type": "«Тип доставки»",
     "phone": "«Номер телефона»",
     "email": "«Электронная почта»",
+    "login": "«Email или номер телефона»",
     "password": "«Пароль»",
     "code": "«Код подтверждения»",
     "full_name": "«ФИО»",
@@ -35,8 +43,10 @@ def format_validation_error_message(msg: str) -> str:
 
     # Email
     if "value is not a valid email address" in msg_lower or "the part after the @-sign is not valid" in msg_lower:
-        if "top-level domain" in msg_lower or "domain" in msg_lower:
-            return "неверный домен (например, .ru или .com)"
+        if "after the @-sign" in msg_lower or "domain" in msg_lower:
+            return "проверьте домен после символа @ (например, example.com)"
+        if "before the @-sign" in msg_lower:
+            return "проверьте имя перед символом @"
         if "@-sign" in msg_lower or "at-sign" in msg_lower:
             return "отсутствует или некорректен символ @"
         return "некорректный адрес электронной почты"
@@ -50,6 +60,8 @@ def format_validation_error_message(msg: str) -> str:
         return "должно быть целым числом"
     if "input should be a valid number" in msg_lower or "input should be a valid decimal" in msg_lower:
         return "должно быть числом"
+    if "input should be a finite number" in msg_lower:
+        return "должно быть конечным числом"
     if "input should be a valid boolean" in msg_lower:
         return "должно быть логическим (да/нет)"
     if "input should be a valid string" in msg_lower:
@@ -70,13 +82,25 @@ def format_validation_error_message(msg: str) -> str:
     if at_most_match:
         return f"максимальная длина: {at_most_match.group(1)} симв."
 
-    greater_match = re.search(r"input should be greater than (?:or equal to )?([-\d.]+)", msg_lower)
-    if greater_match:
-        return f"должно быть больше {greater_match.group(1)}"
+    decimal_match = re.match(r"decimal input should have no more than (\d+) (.+)", msg_lower)
+    if decimal_match:
+        limit, constraint = decimal_match.groups()
+        if constraint.startswith("decimal place"):
+            return f"не более {limit} знаков после запятой"
+        if constraint.endswith("before the decimal point"):
+            return f"не более {limit} цифр до запятой"
+        if constraint.endswith("in total"):
+            return f"не более {limit} цифр всего"
 
-    less_match = re.search(r"input should be less than (?:or equal to )?([-\d.]+)", msg_lower)
+    greater_match = re.search(r"input should be greater than (or equal to )?([-\d.]+)", msg_lower)
+    if greater_match:
+        relation = "больше или равно" if greater_match.group(1) else "больше"
+        return f"должно быть {relation} {greater_match.group(2)}"
+
+    less_match = re.search(r"input should be less than (or equal to )?([-\d.]+)", msg_lower)
     if less_match:
-        return f"должно быть меньше {less_match.group(1)}"
+        relation = "меньше или равно" if less_match.group(1) else "меньше"
+        return f"должно быть {relation} {less_match.group(2)}"
 
     return msg
 

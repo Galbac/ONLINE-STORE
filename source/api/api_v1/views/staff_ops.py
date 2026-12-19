@@ -104,7 +104,15 @@ async def get_orders_for_assembly(
     return AdminOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
 
 
-@router.post("/orders/{order_id}/start-assembly", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/start-assembly",
+    response_model=AdminOrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Недопустимый переход статуса заказа"},
+    },
+)
 @inject
 async def start_order_assembly(
     order_id: DatabaseId,
@@ -156,7 +164,15 @@ async def start_order_assembly(
     )
 
 
-@router.post("/orders/{order_id}/complete-assembly", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/complete-assembly",
+    response_model=AdminOrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Недопустимый переход статуса заказа"},
+    },
+)
 @inject
 async def complete_order_assembly(
     order_id: DatabaseId,
@@ -253,7 +269,15 @@ async def get_courier_orders_queue(
     return CourierOrderListResponse(items=items, total=len(items), page=1, limit=100, pages=1 if items else 0)
 
 
-@router.post("/orders/{order_id}/take-delivery", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/take-delivery",
+    response_model=AdminOrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Недопустимый переход статуса заказа"},
+    },
+)
 @inject
 async def take_order_delivery(
     order_id: DatabaseId,
@@ -319,7 +343,15 @@ async def take_order_delivery(
     )
 
 
-@router.post("/orders/{order_id}/mark-delivered", response_model=AdminOrderStatusResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/orders/{order_id}/mark-delivered",
+    response_model=AdminOrderStatusResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Заказ не найден"},
+        409: {"description": "Недопустимый переход статуса заказа"},
+    },
+)
 @inject
 async def mark_order_delivered(
     order_id: DatabaseId,

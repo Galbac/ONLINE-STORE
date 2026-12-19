@@ -90,3 +90,35 @@ async def test_admin_identity_cache_cannot_override_current_sql_identity(address
             assert body["role"] == "picker" and "admin:staff:read" not in body["permissions"]
         else:
             assert body["name"] == user.name and body["email"] == user.email
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [UserRole.MANAGER, UserRole.CUSTOMER])
+async def test_logout_revokes_only_current_session(address_database, account_state_api, role):
+    factory, user_id = address_database
+    api = account_state_api
+    async with factory() as session:
+        user = await session.get(User, user_id)
+        user.role = role
+        user.password_hash = AuthService().hash_password("StrongPassword123")
+        await session.commit()
+
+    prefix = "/api/admin/auth" if role == UserRole.MANAGER else "/api/auth"
+    login = {"login": user.phone, "password": "StrongPassword123"}
+    status, first = await asyncio.to_thread(request, api, prefix + "/login", None, login)
+    assert status == 200
+    status, second = await asyncio.to_thread(request, api, prefix + "/login", None, login)
+    assert status == 200
+
+    token = first["access_token"]
+    refresh = {"refresh_token": first["refresh_token"]}
+    status, _ = await asyncio.to_thread(request, api, prefix + "/me", token)
+    assert status == 200
+    status, _ = await asyncio.to_thread(request, api, prefix + "/logout", token, refresh)
+    assert status == 200
+    status, _ = await asyncio.to_thread(request, api, prefix + "/me", token)
+    assert status == 401
+    status, _ = await asyncio.to_thread(request, api, "/api/auth/refresh", None, refresh)
+    assert status == 401
+    status, other = await asyncio.to_thread(request, api, prefix + "/me", second["access_token"])
+    assert status == 200 and other["id"] == user_id

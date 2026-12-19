@@ -24,7 +24,7 @@ class CartItemRepository:
         session: AsyncSession,
         cart_id: int,
     ) -> list[CartItem]:
-        result = await session.execute(select(CartItem).where(CartItem.cart_id == cart_id).execution_options(populate_existing=True))
+        result = await session.execute(select(CartItem).where(CartItem.cart_id == cart_id).order_by(CartItem.id).execution_options(populate_existing=True))
         return list(result.scalars().all())
 
     async def create_or_update(

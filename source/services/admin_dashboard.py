@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import desc, func, select
+from sqlalchemy.orm import aliased
 
 from source.config.settings import settings
 from source.utils.date_range import validate_date_range
@@ -492,8 +493,9 @@ class AdminDashboardService:
             top_prod_stmt = (
                 select(
                     OrderItem.product_id,
-                    OrderItem.product_name,
+                    Product.name.label("product_name"),
                     OrderItem.unit,
+                    Product.unit.label("stock_unit"),
                     func.sum(OrderItem.quantity).label("sold_qty"),
                     func.sum(OrderItem.final_price).label("sales_val"),
                     Product.stock_quantity,
@@ -504,12 +506,13 @@ class AdminDashboardService:
                 .where(OrderItem.order_id.in_(order_ids))
                 .group_by(
                     OrderItem.product_id,
-                    OrderItem.product_name,
+                    Product.name,
                     OrderItem.unit,
+                    Product.unit,
                     Product.stock_quantity,
                     Category.name,
                 )
-                .order_by(desc("sales_val"))
+                .order_by(desc("sales_val"), OrderItem.product_id, OrderItem.unit)
                 .limit(10)
             )
             top_prod_res = await session.execute(top_prod_stmt)
@@ -523,6 +526,7 @@ class AdminDashboardService:
                         total_sales=row.sales_val or Decimal("0.00"),
                         current_stock=row.stock_quantity or Decimal("0"),
                         unit=row.unit or "шт",
+                        stock_unit=row.stock_unit,
                     )
                 )
 
@@ -668,6 +672,7 @@ class AdminDashboardService:
         customers = CustomerAnalytics(
             total_customers=total_customers,
             new_customers=int(new_customers_res.scalar() or 0),
+            period_buyers=users_with_orders,
             repeat_customers=repeat_customers,
             repeat_purchase_rate=repeat_rate,
             avg_items_per_order=round(sum(o.items_count or 0 for o in orders) / orders_count, 1) if orders_count else 0.0,
@@ -755,7 +760,12 @@ class AdminDashboardService:
                 func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
             )
             .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
-            .where(Order.created_date.between(datetime_from, datetime_to), Order.payment_status.in_(captured_statuses), Order.status.not_in(cancelled_statuses))
+            .where(
+                Order.created_date.between(datetime_from, datetime_to),
+                Order.delivery_type == "delivery",
+                Order.payment_status.in_(captured_statuses),
+                Order.status.not_in(cancelled_statuses),
+            )
             .group_by(DeliveryZone.id, DeliveryZone.name)
             .order_by(desc("zone_amount"))
         )
@@ -898,24 +908,25 @@ class AdminDashboardService:
         # Market Basket Pairs (Frequent item co-occurrences)
         market_basket = []
         if order_ids:
-            items_stmt = select(OrderItem.order_id, OrderItem.product_name).where(
-                OrderItem.order_id.in_(order_ids)
+            other_item = aliased(OrderItem)
+            other_product = aliased(Product)
+            pairs = await session.execute(
+                select(
+                    Product.name,
+                    other_product.name,
+                    func.count(func.distinct(OrderItem.order_id)).label("frequency"),
+                )
+                .select_from(OrderItem)
+                .join(other_item, (other_item.order_id == OrderItem.order_id) & (other_item.product_id > OrderItem.product_id))
+                .join(Product, Product.id == OrderItem.product_id)
+                .join(other_product, other_product.id == other_item.product_id)
+                .where(OrderItem.order_id.in_(order_ids))
+                .group_by(Product.id, Product.name, other_product.id, other_product.name)
+                .order_by(desc("frequency"), Product.id, other_product.id)
+                .limit(5)
             )
-            items_res = await session.execute(items_stmt)
-            order_items_map: dict[int, list[str]] = {}
-            for oid, pname in items_res.all():
-                order_items_map.setdefault(oid, []).append(pname)
-
-            pair_counts: dict[tuple[str, str], int] = {}
-            for plist in order_items_map.values():
-                unique_prods = sorted(list(set(plist)))
-                for i in range(len(unique_prods)):
-                    for j in range(i + 1, len(unique_prods)):
-                        pair = (unique_prods[i], unique_prods[j])
-                        pair_counts[pair] = pair_counts.get(pair, 0) + 1
-
-            sorted_pairs = sorted(pair_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-            for (pa, pb), freq in sorted_pairs:
+            for name_a, name_b, freq in pairs:
+                pa, pb = sorted((name_a, name_b))
                 market_basket.append(
                     MarketBasketPairItem(
                         product_a=pa,

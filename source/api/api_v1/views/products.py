@@ -62,6 +62,7 @@ router = APIRouter(tags=["products"], dependencies=[Depends(select_store_context
     "/products/facets",
     response_model=ProductFacetsResponse,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Категория не найдена"}},
 )
 @inject
 async def get_product_facets(
@@ -639,6 +640,7 @@ async def get_products(
     "/products/{product_id}/subscribe-stock",
     response_model=StockAlertSubscribeResponse,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
 )
 @inject
 async def subscribe_to_stock_alert(
@@ -670,6 +672,7 @@ async def subscribe_to_stock_alert(
     "/products/{product_id}/recommendations",
     response_model=ProductRecommendationResponse,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Товар не найден"}},
 )
 @inject
 async def get_product_recommendations(

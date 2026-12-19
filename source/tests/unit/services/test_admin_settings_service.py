@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -305,6 +306,97 @@ async def test_admin_settings_does_not_return_secrets() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["robokassa_password_1", "robokassa_password_2", "yookassa_secret_key"])
+async def test_payment_secrets_are_write_only_and_clear_only_when_requested(field):
+    store = build_store_settings()
+    setattr(store, field, "previous-fixture-value")
+    repository = FakeSettingsRepository(store)
+    configured = field + "_configured"
+
+    result = await update_settings(
+        settings_repository=repository,
+        data=AdminSettingsUpdateRequest(**{field: "replacement-fixture-value"}),
+    )
+    assert getattr(store, field) == "replacement-fixture-value"
+    assert field not in result.response.model_dump()
+    assert getattr(result.response, configured) is True
+    changes = result.audit_log_repository.logs[0]["details"]["changes"]
+    assert changes[field] == {"old": True, "new": True}
+
+    await update_settings(settings_repository=repository, data=AdminSettingsUpdateRequest(shop_name="Другой магазин"))
+    assert getattr(store, field) == "replacement-fixture-value"
+    loaded = await get_settings(settings_repository=repository)
+    assert field not in loaded.response.model_dump()
+    assert getattr(loaded.response, configured) is True
+    assert "replacement-fixture-value" not in loaded.redis_service.values["admin:settings"]
+
+    cleared = await update_settings(settings_repository=repository, data=AdminSettingsUpdateRequest(**{field: None}))
+    assert getattr(store, field) is None
+    assert getattr(cleared.response, configured) is False
+    assert cleared.audit_log_repository.logs[0]["details"]["changes"][field] == {"old": True, "new": False}
+
+
+@pytest.mark.asyncio
+async def test_payment_mode_reports_server_override_separately_from_saved_choice(monkeypatch):
+    monkeypatch.setattr(settings.payments, "robokassa_is_test", True)
+    store = build_store_settings()
+    store.robokassa_is_test = False
+    store.payment_provider = "robokassa"
+    repository = FakeSettingsRepository(store)
+    result = await get_settings(settings_repository=repository)
+    assert result.response.robokassa_test_forced is True
+    assert result.response.robokassa_is_test is False
+    monkeypatch.setattr(settings.payments, "robokassa_is_test", False)
+    cached = await get_settings(redis_service=result.redis_service, settings_repository=repository)
+    assert cached.response.robokassa_test_forced is False
+    assert repository.get_or_create_calls == 1
+    monkeypatch.setattr(settings.payments, "robokassa_is_test", True)
+    changed = await update_settings(settings_repository=repository)
+    assert changed.response.robokassa_test_forced is True
+    assert store.robokassa_is_test is False
+
+
+@pytest.mark.asyncio
+async def test_cached_settings_refresh_status_at_closing_time(monkeypatch):
+    from source.utils.schedule import calculate_schedule_status
+
+    now = datetime(2026, 12, 16, 21, 59, tzinfo=settings.tz)
+    monkeypatch.setattr(
+        "source.services.admin_settings.calculate_schedule_status",
+        lambda schedule, **kwargs: calculate_schedule_status(schedule, now=now, **kwargs),
+    )
+    result = await get_settings()
+    assert result.response.is_open_now is True
+    now = now.replace(hour=22, minute=0)
+    cached = await get_settings(redis_service=result.redis_service)
+    assert cached.response.is_open_now is False
+    assert cached.response.current_status_text == "Закрыто до завтра"
+    assert cached.settings_repository.get_or_create_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["{", b"\xff", '{"shop_name": null}'])
+async def test_corrupt_admin_settings_cache_is_rebuilt(broken):
+    cache = FakeRedisService()
+    cache.values["admin:settings"] = broken
+    result = await get_settings(redis_service=cache)
+    assert result.response.shop_name == build_store_settings().shop_name
+    assert AdminSettingsResponse.model_validate_json(cache.values["admin:settings"]) == result.response
+
+
+@pytest.mark.asyncio
+async def test_old_admin_settings_cache_is_rebuilt_from_persisted_settings():
+    first = await get_settings()
+    cached = first.response.model_dump(mode="json")
+    cached.pop("yookassa_secret_key_configured", None)
+    cached["yookassa_secret_key"] = "obsolete-fixture-value"
+    first.redis_service.values["admin:settings"] = json.dumps(cached)
+    result = await get_settings(redis_service=first.redis_service)
+    assert result.response.yookassa_secret_key_configured is False
+    assert "obsolete-fixture-value" not in result.redis_service.values["admin:settings"]
+
+
+@pytest.mark.asyncio
 async def test_admin_settings_update_shop_name_success() -> None:
     result = await update_settings(data=AdminSettingsUpdateRequest(shop_name=" Новый магазин "))
 
@@ -333,6 +425,41 @@ async def test_admin_settings_update_email_success() -> None:
 async def test_admin_settings_update_empty_body_error() -> None:
     with pytest.raises(EmptyAdminSettingsUpdateError):
         await update_settings(data=AdminSettingsUpdateRequest())
+
+
+@pytest.mark.parametrize("field,value", [
+    ("currency", None),
+    ("currency", "   "),
+    ("shop_name", "    "),
+    ("min_order_amount", "5.005"),
+    ("min_order_amount", "10000000000.00"),
+    ("payment_provider", None),
+    ("robokassa_is_test", None),
+])
+def test_admin_settings_rejects_invalid_database_values(field, value):
+    with pytest.raises(ValidationError):
+        AdminSettingsUpdateRequest(**{field: value})
+
+
+@pytest.mark.asyncio
+async def test_general_settings_preserve_delivery_threshold_on_invalid_minimum():
+    delivery = build_delivery_settings()
+    delivery.free_from_amount = Decimal("3000.00")
+    repository = FakeDeliverySettingsRepository(delivery)
+    store = FakeSettingsRepository(build_store_settings())
+    with pytest.raises(ValueError, match="бесплатной доставки"):
+        await update_settings(
+            data=AdminSettingsUpdateRequest(shop_name="Изменение", min_order_amount=Decimal("3000.01")),
+            delivery_settings_repository=repository,
+            settings_repository=store,
+        )
+    assert not store.updated
+    assert delivery.min_order_amount == Decimal("1000.00")
+    result = await update_settings(
+        data=AdminSettingsUpdateRequest(min_order_amount=Decimal("3000.00")),
+        delivery_settings_repository=repository,
+    )
+    assert result.response.min_order_amount == Decimal("3000.00")
 
 
 def test_admin_settings_update_invalid_email_error() -> None:

@@ -26,7 +26,7 @@ from source.errors.auth import (
     UserEmailAlreadyExistsError,
     UserPhoneAlreadyExistsError,
 )
-from source.schemas.pydantic.auth import MessageResponse
+from source.schemas.pydantic.user import PhoneChallengeResponse
 from source.schemas.pydantic.user import UserMeDeleteRequest, UserMeResponse, UserMeUpdateRequest
 from source.repositories.order import ACTIVE_ORDER_STATUSES
 from source.repositories.user import UserRepository
@@ -224,7 +224,8 @@ class UserService:
         redis_service: RedisService,
         user: User,
         ip_address: str,
-    ) -> MessageResponse:
+        method: str = "sms",
+    ) -> PhoneChallengeResponse:
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
 
@@ -236,12 +237,17 @@ class UserService:
         if count > 3:
             raise PhoneOtpRateLimitError
 
+        if method == "call":
+            check_id, number = await SmsService().start_call(user.phone)
+            await redis_service.set(f"phone_call:{user.id}:{user.phone}", check_id, ttl_seconds=300)
+            return PhoneChallengeResponse(message="Позвоните для подтверждения номера", call_phone=number)
+
         code = "1234" if self._phone_test_mode_enabled() else f"{secrets.randbelow(10000):04d}"
         code_key = f"phone_otp:code:{user.phone}"
         if not self._phone_test_mode_enabled():
             await SmsService().send_code(phone=user.phone, code=code)
         await redis_service.set_many({code_key: code, f"phone_otp:attempts:{user.phone}": "0"}, ttl_seconds=300)
-        return MessageResponse(message=f"Код подтверждения отправлен на номер {user.phone}")
+        return PhoneChallengeResponse(message=f"Код подтверждения отправлен на номер {user.phone}")
 
     async def verify_phone_otp(
         self,
@@ -259,15 +265,29 @@ class UserService:
             raise InactiveUserError
 
         self._require_phone_delivery()
-        code_key = f"phone_otp:code:{user.phone}"
-        result = await redis_service.verify_otp(
-            code_key=code_key, attempts_key=f"phone_otp:attempts:{user.phone}",
-            code=otp_code.strip(), max_attempts=5, invalidate_at_limit=True,
-        )
-        if result == 0:
-            raise PhoneOtpExpiredError
-        if result != 1:
-            raise PhoneOtpInvalidError
+        if otp_code == "call":
+            key = f"phone_call:{user.id}:{user.phone}"
+            check_id = await redis_service.get(key)
+            if not check_id:
+                raise PhoneOtpExpiredError
+            if not await redis_service.set_if_not_exists(key + ":poll", "1", ttl_seconds=2):
+                raise PhoneOtpRateLimitError
+            status = await SmsService().call_status(check_id)
+            if status == "402":
+                raise PhoneOtpExpiredError
+            if status != "401":
+                raise PhoneOtpInvalidError
+            await redis_service.delete(key)
+        else:
+            code_key = f"phone_otp:code:{user.phone}"
+            result = await redis_service.verify_otp(
+                code_key=code_key, attempts_key=f"phone_otp:attempts:{user.phone}",
+                code=otp_code.strip(), max_attempts=5, invalidate_at_limit=True,
+            )
+            if result == 0:
+                raise PhoneOtpExpiredError
+            if result != 1:
+                raise PhoneOtpInvalidError
 
         now = datetime.now(settings.tz)
         user.is_phone_verified = True

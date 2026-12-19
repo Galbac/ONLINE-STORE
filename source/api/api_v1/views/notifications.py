@@ -42,7 +42,11 @@ from source.services.redis import RedisService
 router = APIRouter(tags=["notifications"])
 
 
-@router.patch("/notifications/read-all", status_code=status.HTTP_200_OK)
+@router.patch(
+    "/notifications/read-all",
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Пользователь заблокирован"}},
+)
 @inject
 async def mark_all_notifications_as_read(
     notification_ids: list[DatabaseId] | None = Body(default=None, min_length=1, max_length=100),
@@ -63,7 +67,11 @@ async def mark_all_notifications_as_read(
     return {"updated_count": updated_count}
 
 
-@router.get("/notifications/unread-count", status_code=status.HTTP_200_OK)
+@router.get(
+    "/notifications/unread-count",
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Пользователь заблокирован"}},
+)
 @inject
 async def get_unread_notification_count(
     current_user: User = Depends(get_current_user),
@@ -156,6 +164,10 @@ async def update_admin_notification_settings(
     "/admin/notifications/test-email",
     response_model=MessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Email-уведомления отключены"},
+        502: {"description": "Ошибка отправки email"},
+    },
 )
 @inject
 async def send_admin_test_email(
@@ -197,6 +209,10 @@ async def send_admin_test_email(
     "/admin/notifications/test-telegram",
     response_model=MessageResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Telegram-уведомления отключены"},
+        502: {"description": "Ошибка отправки Telegram"},
+    },
 )
 @inject
 async def send_admin_test_telegram(
@@ -236,7 +252,12 @@ async def send_admin_test_telegram(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
 
 
-@router.get("/notifications", response_model=NotificationListResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/notifications",
+    response_model=NotificationListResponse,
+    status_code=status.HTTP_200_OK,
+    responses={403: {"description": "Пользователь заблокирован"}},
+)
 @inject
 async def get_notifications(
     current_user: User = Depends(get_current_user),
@@ -272,6 +293,10 @@ async def get_notifications(
     "/notifications/{notification_id}/read",
     response_model=NotificationResponse,
     status_code=status.HTTP_200_OK,
+    responses={
+        403: {"description": "Нет доступа к этому действию"},
+        404: {"description": "Уведомление не найдено"},
+    },
 )
 @inject
 async def mark_notification_as_read(
@@ -312,7 +337,15 @@ async def mark_notification_as_read(
         raise
 
 
-@router.post("/notifications/test-email", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/notifications/test-email",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Email-уведомления выключены"},
+        502: {"description": "Ошибка отправки email"},
+    },
+)
 @inject
 async def send_test_email(
     body: TestEmailRequest = Body(...),
@@ -344,7 +377,15 @@ async def send_test_email(
         raise
 
 
-@router.post("/notifications/test-telegram", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/notifications/test-telegram",
+    response_model=MessageResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        502: {"description": "Ошибка отправки Telegram"},
+        503: {"description": "Telegram-уведомления выключены"},
+    },
+)
 @inject
 async def send_test_telegram(
     body: TestTelegramRequest = Body(default_factory=TestTelegramRequest),

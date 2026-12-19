@@ -15,6 +15,14 @@ def search_lower(column: SQLColumnExpression[str | None]) -> ColumnElement[str]:
     return func.lower(func.translate(column, _RU_UPPER, _RU_LOWER))
 
 
+def catalog_matches(column: SQLColumnExpression[str | None], value: str) -> ColumnElement[bool]:
+    literal = text_matches(column, value)
+    if value.isascii() or not any(c in _RU_LOWER for c in value.lower()):
+        return literal
+    document = func.to_tsvector("russian", func.coalesce(search_lower(column), ""))
+    return literal | document.bool_op("@@")(func.plainto_tsquery("russian", value.lower()))
+
+
 def text_matches(column: SQLColumnExpression[str | None], value: str, *, prefix: bool = False) -> ColumnElement[bool]:
     if value.isascii():
         return column.istartswith(value, autoescape=True) if prefix else column.icontains(value, autoescape=True)

@@ -148,6 +148,7 @@ async def repeat_profile_order(
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "Внутренняя ошибка сервера.",
         },
+        404: {"description": "Пользователь не найден"},
     },
 )
 @inject
@@ -275,6 +276,7 @@ async def get_profile_summary(
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "Внутренняя ошибка сервера.",
         },
+        404: {"description": "Пользователь не найден"},
     },
 )
 @inject
@@ -508,6 +510,7 @@ async def update_profile_address(
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "Внутренняя ошибка сервера.",
         },
+        404: {"description": "Пользователь не найден"},
     },
 )
 @inject

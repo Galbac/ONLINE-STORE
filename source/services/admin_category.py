@@ -223,11 +223,15 @@ class AdminCategoryService:
         slug = normalize_slug(data.slug) if data.slug is not None else generate_slug(data.name)
         if not validate_slug(slug):
             raise ValueError("Некорректный символьный код (slug)")
-        if await category_repository.get_by_slug(session=session, slug=slug) is not None:
-            raise CategorySlugAlreadyExistsError
+        await category_repository.lock_tree(session=session)
+        base_slug = slug
+        suffix = 2
+        while await category_repository.get_by_slug(session=session, slug=slug) is not None:
+            ending = f"-{suffix}"
+            slug = base_slug[:200 - len(ending)].rstrip("-") + ending
+            suffix += 1
 
         if data.parent_id is not None:
-            await category_repository.lock_tree(session=session)
             parent = await category_repository.get_by_id(session=session, category_id=data.parent_id)
             if parent is None:
                 raise CategoryNotFoundError

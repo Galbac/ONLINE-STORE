@@ -115,6 +115,10 @@ async def admin_get_one_c_logs(
     response_model=AdminOneCSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Конфликт синхронизации с 1С"},
+        502: {"description": "Ошибка подключения к 1С"},
+    },
 )
 @inject
 async def admin_sync_one_c_products(
@@ -180,6 +184,10 @@ async def admin_sync_one_c_products(
     response_model=AdminOneCSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Конфликт синхронизации с 1С"},
+        502: {"description": "Ошибка подключения к 1С"},
+    },
 )
 @inject
 async def admin_sync_one_c_prices(
@@ -245,6 +253,10 @@ async def admin_sync_one_c_prices(
     response_model=AdminOneCSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={
+        409: {"description": "Конфликт синхронизации с 1С"},
+        502: {"description": "Ошибка подключения к 1С"},
+    },
 )
 @inject
 async def admin_sync_one_c_stocks(
@@ -316,6 +328,7 @@ async def admin_sync_one_c_stocks(
     response_model=AdminOneCOrderSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={409: {"description": "Конфликт синхронизации с 1С"}},
 )
 @inject
 async def admin_sync_one_c_orders(
@@ -424,6 +437,7 @@ async def get_one_c_pending_orders(
     response_model=OneCOrderSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
 )
 @inject
 async def mark_one_c_order_synced(
@@ -469,6 +483,7 @@ async def mark_one_c_order_synced(
     response_model=OneCOrderSyncResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Заказ не найден"}},
 )
 @inject
 async def mark_one_c_order_sync_error(
@@ -720,6 +735,7 @@ async def import_one_c_stocks(
     response_model=OneCImportResultResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
+    responses={409: {"description": "Импорт изображений из 1С отключён"}},
 )
 @inject
 async def import_one_c_images(

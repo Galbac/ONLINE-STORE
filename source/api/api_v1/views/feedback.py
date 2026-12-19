@@ -49,7 +49,14 @@ async def submit_feedback(
         raise HTTPException(status_code=400, detail="Некорректное вложение: допустимы JPG, PNG и WebP до 5 МБ") from error
 
 
-@router.get("/admin/feedback/{feedback_id}/attachments/{attachment_id}", response_class=Response)
+@router.get(
+    "/admin/feedback/{feedback_id}/attachments/{attachment_id}",
+    response_class=Response,
+    responses={
+        200: {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}},
+        404: {"description": "Вложение не найдено"},
+    },
+)
 @inject
 async def get_feedback_attachment(
     feedback_id: DatabaseId,
@@ -83,7 +90,12 @@ async def get_admin_feedbacks(
     )
 
 
-@router.patch("/admin/feedback/{feedback_id}/status", response_model=FeedbackResponse, status_code=status.HTTP_200_OK)
+@router.patch(
+    "/admin/feedback/{feedback_id}/status",
+    response_model=FeedbackResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Обращение не найдено"}},
+)
 @inject
 async def update_feedback_status(
     feedback_id: DatabaseId,
@@ -106,7 +118,15 @@ async def update_feedback_status(
     return feedback
 
 
-@router.post("/admin/feedback/{feedback_id}/reply", response_model=FeedbackResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/admin/feedback/{feedback_id}/reply",
+    response_model=FeedbackResponse,
+    status_code=status.HTTP_200_OK,
+    responses={
+        404: {"description": "Обращение не найдено"},
+        503: {"description": "Не удалось отправить ответ по email. Попробуйте позже"},
+    },
+)
 @inject
 async def reply_to_feedback(
     feedback_id: DatabaseId,

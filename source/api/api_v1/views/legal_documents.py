@@ -10,7 +10,12 @@ from source.services.legal_document import LegalDocumentService
 router = APIRouter(prefix="/legal-documents", tags=["legal-documents"])
 
 
-@router.get("/{slug}", response_model=LegalDocumentResponse, status_code=status.HTTP_200_OK)
+@router.get(
+    "/{slug}",
+    response_model=LegalDocumentResponse,
+    status_code=status.HTTP_200_OK,
+    responses={404: {"description": "Документ не найден"}},
+)
 @inject
 async def get_legal_document(
     slug: str,

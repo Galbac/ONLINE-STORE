@@ -125,6 +125,7 @@ async def test_captured_orders_refunds_timeline_promo_and_payment_shares_agree()
     assert methods["online"].count == 2
     assert methods["online"].share_percent == 60
     assert methods["sbp"].share_percent == 40
+    assert response.customers.period_buyers == 2
     assert response.customers.repeat_customers == 1
     assert response.customers.repeat_purchase_rate == 50
 
@@ -138,6 +139,19 @@ async def test_unpaid_orders_do_not_appear_as_received_payments_or_promo_revenue
     assert response.financial.paid_orders_count == 0
     assert response.financial.total_discount == 0
     assert response.financial.promo_depth_percent == 0
+
+
+@pytest.mark.asyncio
+async def test_refunded_and_cancelled_orders_do_not_create_buyers_for_repeat_rate():
+    response = await analytics([
+        order(1, "500", "refunded"),
+        order(2, "50", "paid", status="cancelled"),
+        order(3, "100", "unpaid"),
+    ], refunds=[(1, Decimal("500"))])
+    assert response.financial.paid_orders_count == 2
+    assert response.customers.period_buyers == 0
+    assert response.customers.repeat_customers == 0
+    assert response.customers.repeat_purchase_rate == 0
 
 
 @pytest.mark.asyncio
@@ -179,7 +193,7 @@ async def test_bonus_share_uses_order_cohort_and_cash_plus_retained_points(cash,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("query_marker", [
     " AS waiting_cnt", " AS zone_orders", " AS uses_cnt", "sum(loyalty_transactions.amount)",
-    "products.stock_quantity, products.price, products.unit", "order_items.order_id, order_items.product_name",
+    "products.stock_quantity, products.price, products.unit", " AS frequency",
     " AS last_order",
 ])
 async def test_failed_analytics_section_is_not_reported_as_empty_or_zero(query_marker):
@@ -207,8 +221,9 @@ async def test_unsold_stock_value_uses_quantity_instead_of_unit_price():
     (["500", "400"], "2000", ["A", "A"]),
 ])
 async def test_abc_uses_all_sales_and_keeps_dominant_product_in_group_a(amounts, total, groups):
-    products = [SimpleNamespace(product_id=index, product_name=f"Товар {index}", unit="шт", sold_qty=1,
+    products = [SimpleNamespace(product_id=index, product_name=f"Товар {index}", unit="шт", stock_unit="уп.", sold_qty=1,
                                 sales_val=Decimal(amount), stock_quantity=1, category_name=None)
                 for index, amount in enumerate(amounts, 1)]
     response = await analytics([order(1, total, "paid")], products=products, product_sales_total=Decimal(total))
     assert [product.abc_group for product in response.top_products] == groups
+    assert all(product.unit == "шт" and product.stock_unit == "уп." for product in response.top_products)

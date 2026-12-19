@@ -41,6 +41,14 @@ from source.services.product_cache import ProductCacheService
 from source.services.stock import StockMovementService
 
 
+def test_price_import_preserves_case_of_three_character_identifiers():
+    price = OneCPriceImportItem(
+        product_external_1c_id=" abZ ", warehouse_external_1c_id=" wh2 ", price="19.90", currency=" rub ",
+    )
+    assert (price.product_external_1c_id, price.warehouse_external_1c_id) == ("abZ", "wh2")
+    assert price.currency == "RUB"
+
+
 class FakeRedisService:
     def __init__(self) -> None:
         self.deleted_patterns: list[str] = []
@@ -162,11 +170,11 @@ class FakeOrderRepository:
         ]
         return result[:limit]
 
-    async def get_by_id(self, *, session, order_id: int):
+    async def get_by_id(self, *, session, order_id: int, for_update: bool = False):
         return next((order for order in self.orders if order.id == order_id), None)
 
-    async def update_sync_success(self, *, session, order, external_1c_id: str | None, last_sync_at):
-        order.sync_status = "synced"
+    async def update_sync_success(self, *, session, order, external_1c_id: str | None, last_sync_at, sync_status="synced"):
+        order.sync_status = sync_status
         order.external_1c_id = external_1c_id
         order.sync_error = None
         order.sync_error_code = None
@@ -1765,6 +1773,48 @@ async def test_one_c_mark_order_synced_success() -> None:
     assert response.external_1c_id == "1c-doc-123"
     assert response.last_sync_at is not None
     assert order.sync_status == "synced"
+
+
+@pytest.mark.asyncio
+async def test_late_reservation_cannot_complete_a_cancelled_order() -> None:
+    order = build_order(sync_status="cancelled")
+    order.status = "cancelled"
+    repo = FakeOrderRepository([order])
+    logs = FakeIntegrationLogRepository()
+    result = await mark_order_synced(order_repository=repo, integration_log_repository=logs, data=OneCMarkOrderSyncedRequest(
+        external_1c_id="doc-123", message="reserved",
+    ))
+    assert result.sync_status == "pending_cancel"
+    assert logs.logs[0]["status"] == "partial"
+    assert logs.logs[0]["error_message"]
+    assert order.external_1c_id == "doc-123"
+    result = await mark_order_synced(order_repository=repo, data=OneCMarkOrderSyncedRequest(
+        external_1c_id="doc-123", message="cancelled",
+    ))
+    assert result.sync_status == "synced"
+
+
+@pytest.mark.asyncio
+async def test_late_ack_preserves_newer_order_update() -> None:
+    order = build_order(sync_status="pending_update")
+    order.updated_date = datetime.fromisoformat("2026-03-01T10:00:02+00:00")
+    result = await mark_order_synced(order_repository=FakeOrderRepository([order]), data=OneCMarkOrderSyncedRequest(
+        external_1c_id="doc-123", message="reserved", source_updated_at="2026-03-01T10:00:01Z",
+    ))
+    assert result.sync_status == "pending_update"
+
+
+@pytest.mark.asyncio
+async def test_late_error_keeps_newer_cancellation_in_the_queue() -> None:
+    order = build_order(sync_status="pending_cancel", external_1c_id="doc-123")
+    order.status = "cancelled"
+    order.updated_date = datetime.fromisoformat("2026-03-01T10:00:02+00:00")
+    result = await mark_order_sync_error(
+        order_repository=FakeOrderRepository([order]),
+        data=OneCOrderSyncErrorRequest(error="timeout", source_updated_at="2026-03-01T10:00:01Z"),
+    )
+    assert result.sync_status == "pending_cancel"
+    assert result.external_1c_id == "doc-123"
 
 
 @pytest.mark.asyncio

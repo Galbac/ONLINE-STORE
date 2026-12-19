@@ -324,8 +324,9 @@ async def test_admin_logout_already_revoked_token_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_logout_adds_access_token_to_blacklist(monkeypatch) -> None:
-    monkeypatch.setattr(settings.change_password, "jwt_access_blacklist_enabled", True)
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_admin_logout_adds_access_token_to_blacklist(monkeypatch, enabled) -> None:
+    monkeypatch.setattr(settings.change_password, "jwt_access_blacklist_enabled", enabled)
     redis_service = FakeRedisService()
 
     await logout(redis_service=redis_service, token_payload=build_access_payload(jti="logout-jti"))
