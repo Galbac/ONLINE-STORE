@@ -51,7 +51,7 @@ async def test_get_public_store_settings_success() -> None:
     assert response.personal_data_consent_url == "/personal-data-consent"
     assert response.online_payment_enabled is True
     assert response.maintenance_mode is False
-    assert response.default_city == "Кизляр"
+    assert response.default_city is None
 
 
 @pytest.mark.asyncio
@@ -141,3 +141,18 @@ async def test_get_public_store_settings_with_schedule() -> None:
     assert response.schedule[6].is_day_off is True
     assert isinstance(response.is_open_now, bool)
     assert response.current_status_text is not None
+
+
+@pytest.mark.asyncio
+async def test_empty_store_hides_hours_and_promotions():
+    session, repo = AsyncMock(), AsyncMock()
+    session.scalar.return_value = False
+    repo.get_or_create_default.return_value = (StoreSettings(
+        shop_name="Магазин", working_hours="09:00–22:00", promo_codes_enabled=True,
+    ), False)
+    response = await unwrap(get_public_store_settings)(session=session, settings_repository=repo)
+    assert response.working_hours is None
+    assert response.schedule == []
+    assert response.current_status_text is None
+    assert not response.is_open_now
+    assert not response.promo_codes_enabled

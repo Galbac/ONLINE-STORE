@@ -272,6 +272,8 @@ class UserService:
                 raise PhoneOtpExpiredError
             if not await redis_service.set_if_not_exists(key + ":poll", "1", ttl_seconds=2):
                 raise PhoneOtpRateLimitError
+            if isinstance(check_id, bytes):
+                check_id = check_id.decode("ascii")
             status = await SmsService().call_status(check_id)
             if status == "402":
                 raise PhoneOtpExpiredError

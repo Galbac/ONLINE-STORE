@@ -365,7 +365,7 @@ class DeliveryService:
         return SimpleNamespace(
             delivery_enabled=True,
             delivery_title="Доставка",
-            delivery_description="Доставка по городу Кизляр",
+            delivery_description="Доставка по городу",
             min_order_amount=Decimal("1000.00"),
             base_price=Decimal("199.00"),
             free_from_amount=Decimal("3000.00"),

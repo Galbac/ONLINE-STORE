@@ -68,6 +68,7 @@ def main():
     print("\n[2] Generated 256-bit cryptographically secure production keys:")
     print("-" * 60)
     print(f"JWT_SECRET_KEY={generate_secure_token(32)}")
+    print(f"PASSWORD_RESET_TOKEN_SECRET={generate_secure_token(32)}")
     print(f"POSTGRES_PASSWORD={generate_secure_token(24)}")
     print(f"ONE_C_API_TOKEN={generate_secure_token(32)}")
     print(f"HEALTH_INTERNAL_TOKEN={generate_secure_token(24)}")

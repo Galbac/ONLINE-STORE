@@ -241,7 +241,7 @@ class AdminSettingsService:
             legal_name=getattr(store_settings, "legal_name", None),
             inn=getattr(store_settings, "inn", None),
             ogrn=getattr(store_settings, "ogrn", None),
-            phone_verification_method=getattr(store_settings, "phone_verification_method", "sms"),
+            phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
             shop_name=store_settings.shop_name,
             phone=store_settings.phone,
             email=store_settings.email,

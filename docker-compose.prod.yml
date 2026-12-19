@@ -66,7 +66,7 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       MEDIA_ROOT: /app/media
       MEDIA_URL: /media
@@ -103,7 +103,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -120,7 +120,7 @@ services:
     image: ${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:16-alpine}
     restart: unless-stopped
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-6}

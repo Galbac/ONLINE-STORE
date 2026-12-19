@@ -360,7 +360,7 @@ async def verify_phone_otp(
         await commiter.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Срок действия кода истёк. Запросите новый код",
+            detail="Время подтверждения истекло. Повторите запрос" if body.otp_code == "call" else "Срок действия кода истёк. Запросите новый код",
         ) from error
     except PhoneOtpInvalidError as error:
         await commiter.rollback()

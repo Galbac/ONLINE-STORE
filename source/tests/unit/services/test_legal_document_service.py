@@ -168,3 +168,17 @@ async def test_update_admin_document_empty_error(service, sample_doc, admin_user
             repository=repo,
             commiter=commiter,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slug", ["privacy", "personal-data-consent", "cookies", "offer"])
+async def test_missing_documents_open_empty(service, admin_user, permission_service, slug):
+    repo, session = AsyncMock(), AsyncMock()
+    repo.get_by_slug.return_value = repo.get_active_by_slug.return_value = None
+    public = await service.get_public_document(session=session, slug=slug, repository=repo)
+    admin = await service.get_admin_document(
+        session=session, slug=slug, repository=repo, user=admin_user, permission_service=permission_service,
+    )
+    assert public == admin
+    assert not public.is_active and public.content_html == ""
+    repo.create.assert_not_called()

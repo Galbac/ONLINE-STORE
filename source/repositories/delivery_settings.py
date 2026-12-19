@@ -29,9 +29,9 @@ class DeliverySettingsRepository:
         delivery_settings = DeliverySettings(
             delivery_enabled=True,
             pickup_enabled=True,
-            delivery_description="Доставка по городу Кизляр",
+            delivery_description="Доставка по городу",
             pickup_description="Самовывоз доступен из выбранных магазинов",
-            default_city="Кизляр",
+            default_city=None,
             base_price=Decimal("199.00"),
             min_order_amount=Decimal("1000.00"),
             free_from_amount=Decimal("3000.00"),

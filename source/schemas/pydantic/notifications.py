@@ -63,7 +63,7 @@ class AdminNotificationSettingsResponse(BaseModel):
     notify_customer_payment: bool
     notify_customer_delivery: bool
     admin_order_sound_enabled: bool = True
-    admin_order_sound_volume: float = Field(default=0.5, ge=0, le=1)
+    admin_order_sound_volume: float = Field(default=1.0, ge=0, le=1)
     updated_at: datetime
 
 

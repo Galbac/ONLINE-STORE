@@ -5,6 +5,7 @@ from typing import Literal, Optional
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
+from dotenv import dotenv_values
 from pydantic import AliasChoices, BaseModel, Field, PostgresDsn, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -28,11 +29,11 @@ class AppSettings(BaseSettings):
     health_show_environment: bool = Field(default=False, alias="HEALTH_SHOW_ENVIRONMENT")
     health_db_timeout_seconds: int = Field(default=3, alias="HEALTH_DB_TIMEOUT_SECONDS")
     health_protect_internal_endpoints: bool = Field(default=False, alias="HEALTH_PROTECT_INTERNAL_ENDPOINTS")
-    health_internal_token: str = Field(default="", alias="HEALTH_INTERNAL_TOKEN")
+    health_internal_token: str = Field(repr=False, exclude=True, default="", alias="HEALTH_INTERNAL_TOKEN")
     health_storage_timeout_seconds: int = Field(default=5, alias="HEALTH_STORAGE_TIMEOUT_SECONDS")
     health_storage_check_write: bool = Field(default=False, alias="HEALTH_STORAGE_CHECK_WRITE")
     health_1c_cache_ttl_seconds: int = Field(default=30, alias="HEALTH_1C_CACHE_TTL_SECONDS")
-    sentry_dsn: str = Field(default="", alias="SENTRY_DSN")
+    sentry_dsn: str = Field(repr=False, exclude=True, default="", alias="SENTRY_DSN")
     phone_otp_test_mode: bool = Field(default=False, alias="PHONE_OTP_TEST_MODE")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -47,9 +48,19 @@ class ApiPrefix(BaseModel):
     v1: ApiV1Prefix = ApiV1Prefix()
 
 
+_db_env = {
+    key: value for key, value in dotenv_values(".env").items()
+    if key.startswith(("POSTGRES_", "PSQL_")) and value is not None
+}
+
+
+def _db_setting(key: str, default: str = "") -> str:
+    return os.getenv(key, _db_env.get(key, default))
+
+
 class DbSettings(BaseModel):
-    url: str | PostgresDsn | None = None
-    test_url: str | PostgresDsn | None = None
+    url: str | PostgresDsn | None = Field(default=None, repr=False, exclude=True)
+    test_url: str | PostgresDsn | None = Field(default=None, repr=False, exclude=True)
     echo: bool = False
     echo_pool: bool = False
     max_overflow: int = 10
@@ -66,12 +77,12 @@ class DbSettings(BaseModel):
     def _read_secret_or_env(
         secret_name: str,
         env_var_name: str,
-        default: str = "postgres",
+        default: str = "",
     ) -> str:
         run_secret = Path("/run/secrets") / secret_name
         if secret_name and run_secret.exists() and run_secret.is_file():
             return run_secret.read_text().strip()
-        return os.getenv(env_var_name, default)
+        return _db_setting(env_var_name, default)
 
     @classmethod
     def create_url(
@@ -80,11 +91,11 @@ class DbSettings(BaseModel):
         password_secret_name: str,
         db_name: Optional[str] = None,
     ) -> str:
-        db = db_name or os.getenv("POSTGRES_DB", "postgres")
+        db = db_name or _db_setting("POSTGRES_DB", "postgres")
         user = cls._read_secret_or_env(user_secret_name, "POSTGRES_USER", "postgres")
-        password = cls._read_secret_or_env(password_secret_name, "POSTGRES_PASSWORD", "postgres")
-        host = os.getenv("POSTGRES_HOST", "localhost")
-        port = os.getenv("POSTGRES_PORT", "5432")
+        password = cls._read_secret_or_env(password_secret_name, "POSTGRES_PASSWORD")
+        host = _db_setting("POSTGRES_HOST", "localhost")
+        port = _db_setting("POSTGRES_PORT", "5432")
         return f"postgresql+asyncpg://{quote_plus(user)}:{quote_plus(password)}@{host}:{port}/{db}"
 
     @classmethod
@@ -100,8 +111,8 @@ class DbSettings(BaseModel):
         )
 
     def __init__(self, **kwargs):
-        user_secret_name = os.getenv("PSQL_USER_SECRET_NAME", "")
-        password_secret_name = os.getenv("PSQL_PASSWORD_SECRET_NAME", "")
+        user_secret_name = _db_setting("PSQL_USER_SECRET_NAME", "")
+        password_secret_name = _db_setting("PSQL_PASSWORD_SECRET_NAME", "")
         kwargs.setdefault(
             "url",
             type(self).create_url(
@@ -132,7 +143,8 @@ class MiddlewareSettings(BaseModel):
 
 class AuthSettings(BaseSettings):
     jwt_secret_key: str = Field(
-        default="change-me-in-env",
+        repr=False, exclude=True,
+        min_length=1,
         alias="JWT_SECRET_KEY",
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
@@ -165,7 +177,7 @@ class SmtpSettings(BaseModel):
     host: str = ""
     port: int = 587
     user: str = ""
-    password: str = ""
+    password: str = Field(default="", repr=False, exclude=True)
     from_email: str = ""
 
 
@@ -174,7 +186,7 @@ class EmailNotificationSettings(BaseSettings):
     host: str = Field(default="", alias="EMAIL_HOST")
     port: int = Field(default=587, alias="EMAIL_PORT")
     username: str = Field(default="", alias="EMAIL_USERNAME")
-    password: str = Field(default="", alias="EMAIL_PASSWORD")
+    password: str = Field(repr=False, exclude=True, default="", alias="EMAIL_PASSWORD")
     from_email: str = Field(default="", alias="EMAIL_FROM")
     use_tls: bool = Field(default=True, alias="EMAIL_USE_TLS")
 
@@ -191,14 +203,15 @@ class StockAlertDeliverySettings(BaseSettings):
 
 class SmsSettings(BaseSettings):
     enabled: bool = Field(default=False, alias="SMS_ENABLED")
-    api_id: str = Field(default="", alias="SMS_RU_API_ID")
+    stock_alerts_enabled: bool = Field(default=False, alias="SMS_STOCK_ALERTS_ENABLED")
+    api_id: str = Field(repr=False, exclude=True, default="", alias="SMS_RU_API_ID")
     api_url: str = Field(default="https://sms.ru/sms/send", alias="SMS_RU_API_URL")
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 class TelegramSettings(BaseSettings):
     enabled: bool = Field(default=False, alias="TELEGRAM_ENABLED")
-    bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
+    bot_token: str = Field(repr=False, exclude=True, default="", alias="TELEGRAM_BOT_TOKEN")
     bot_username: str = Field(default="", alias="TELEGRAM_BOT_USERNAME")
     admin_chat_id: str = Field(default="", alias="TELEGRAM_ADMIN_CHAT_ID")
 
@@ -206,13 +219,13 @@ class TelegramSettings(BaseSettings):
 
 
 class WebSettings(BaseModel):
-    jwt_secret: str = ""
+    jwt_secret: str = Field(default="", repr=False, exclude=True)
     jwt_expiry_hours: int = 72
     cabinet_base_url: str = ""
 
 
 class RedisSettings(BaseSettings):
-    url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL", repr=False, exclude=True)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -223,7 +236,7 @@ class PasswordResetSettings(BaseSettings):
     rate_limit_by_login: int = Field(default=3, alias="PASSWORD_RESET_RATE_LIMIT_BY_LOGIN")
     rate_limit_by_ip: int = Field(default=10, alias="PASSWORD_RESET_RATE_LIMIT_BY_IP")
     rate_limit_window_seconds: int = Field(default=3600, alias="PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS")
-    token_secret: str = Field(default="change-me-in-env", alias="PASSWORD_RESET_TOKEN_SECRET")
+    token_secret: str = Field(repr=False, exclude=True, min_length=1, alias="PASSWORD_RESET_TOKEN_SECRET")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -387,7 +400,7 @@ class OrderStatusSettings(BaseSettings):
 class OneCSettings(BaseSettings):
     sync_enabled: bool = Field(default=True, alias="ONE_C_SYNC_ENABLED")
     api_url: str = Field(default="", alias="ONE_C_API_URL")
-    api_token: str = Field(default="", alias="ONE_C_API_TOKEN")
+    api_token: str = Field(repr=False, exclude=True, default="", alias="ONE_C_API_TOKEN")
     sync_lock_ttl_seconds: int = Field(default=1800, alias="ONE_C_SYNC_LOCK_TTL_SECONDS")
     import_max_batch_size: int = Field(default=1000, alias="ONE_C_IMPORT_MAX_BATCH_SIZE")
     health_timeout_seconds: int = Field(default=5, alias="ONE_C_HEALTH_TIMEOUT_SECONDS")
@@ -412,15 +425,15 @@ class PaymentsSettings(BaseSettings):
     fail_url: str = Field(default="https://site.ru/payment/fail", alias="PAYMENT_FAIL_URL")
     webhook_url: str = Field(default="https://api.site.ru/api/payments/webhook", alias="PAYMENT_WEBHOOK_URL")
     provider_shop_id: str = Field(default="", alias="PAYMENT_PROVIDER_SHOP_ID")
-    provider_secret_key: str = Field(default="", alias="PAYMENT_PROVIDER_SECRET_KEY")
+    provider_secret_key: str = Field(repr=False, exclude=True, default="", alias="PAYMENT_PROVIDER_SECRET_KEY")
     detail_cache_ttl_seconds: int = Field(default=30, alias="PAYMENT_DETAIL_CACHE_TTL_SECONDS")
     status_sync_enabled: bool = Field(default=False, alias="PAYMENT_STATUS_SYNC_ENABLED")
     capture_mode: str = Field(default="automatic", alias="PAYMENT_CAPTURE_MODE")
-    provider_webhook_secret: str = Field(default="", alias="PAYMENT_PROVIDER_WEBHOOK_SECRET")
+    provider_webhook_secret: str = Field(repr=False, exclude=True, default="", alias="PAYMENT_PROVIDER_WEBHOOK_SECRET")
     webhook_verify_signature: bool = Field(default=True, alias="PAYMENT_WEBHOOK_VERIFY_SIGNATURE")
     robokassa_merchant_login: str = Field(default="", alias="ROBOKASSA_MERCHANT_LOGIN")
-    robokassa_password_1: str = Field(default="", alias="ROBOKASSA_PASSWORD_1")
-    robokassa_password_2: str = Field(default="", alias="ROBOKASSA_PASSWORD_2")
+    robokassa_password_1: str = Field(repr=False, exclude=True, default="", alias="ROBOKASSA_PASSWORD_1")
+    robokassa_password_2: str = Field(repr=False, exclude=True, default="", alias="ROBOKASSA_PASSWORD_2")
     robokassa_is_test: bool = Field(default=False, alias="ROBOKASSA_IS_TEST")
     robokassa_hash_algorithm: Literal["md5", "sha256", "sha512"] = Field(default="md5", alias="ROBOKASSA_HASH_ALGORITHM")
     webhook_max_body_bytes: int = Field(default=65536, ge=1024, le=1048576, alias="PAYMENT_WEBHOOK_MAX_BODY_BYTES")
@@ -545,8 +558,8 @@ class MediaSettings(BaseSettings):
         validation_alias=AliasChoices("MEDIA_ALLOWED_IMAGE_EXTENSIONS", "allowed_image_extensions"),
     )
     base_url: str = Field(default="", validation_alias=AliasChoices("MEDIA_BASE_URL", "base_url"))
-    storage_access_key: str = Field(default="", validation_alias=AliasChoices("S3_ACCESS_KEY_ID", "STORAGE_ACCESS_KEY", "storage_access_key", "s3_access_key"))
-    storage_secret_key: str = Field(default="", validation_alias=AliasChoices("S3_SECRET_ACCESS_KEY", "STORAGE_SECRET_KEY", "storage_secret_key", "s3_secret_key"))
+    storage_access_key: str = Field(repr=False, exclude=True, default="", validation_alias=AliasChoices("S3_ACCESS_KEY_ID", "STORAGE_ACCESS_KEY", "storage_access_key", "s3_access_key"))
+    storage_secret_key: str = Field(repr=False, exclude=True, default="", validation_alias=AliasChoices("S3_SECRET_ACCESS_KEY", "STORAGE_SECRET_KEY", "storage_secret_key", "s3_secret_key"))
     storage_bucket: str = Field(default="", validation_alias=AliasChoices("S3_BUCKET_NAME", "STORAGE_BUCKET", "storage_bucket", "s3_bucket"))
     storage_region: str = Field(default="ru-central1", validation_alias=AliasChoices("S3_REGION_NAME", "STORAGE_REGION", "storage_region", "s3_region"))
     s3_endpoint_url: str = Field(default="", validation_alias=AliasChoices("S3_ENDPOINT_URL", "s3_endpoint_url"))
@@ -598,6 +611,7 @@ class WebPushSettings(BaseSettings):
         alias="VAPID_PUBLIC_KEY",
     )
     vapid_private_key: str = Field(
+        repr=False, exclude=True,
         default="",
         alias="VAPID_PRIVATE_KEY",
     )

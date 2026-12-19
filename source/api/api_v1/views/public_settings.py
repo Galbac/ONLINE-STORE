@@ -1,10 +1,10 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, status
 from sqlalchemy import select
-from source.db.models.pickup_point import PickupPoint
-from source.repositories.promo_code import PromoCodeRepository
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.db.models.pickup_point import PickupPoint
+from source.repositories.promo_code import PromoCodeRepository
 from source.repositories.settings import SettingsRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
 from source.schemas.pydantic.public_settings import PublicStoreSettingsResponse
@@ -47,7 +47,7 @@ async def get_public_store_settings(
     has_store = await session.scalar(select(select(PickupPoint.id).where(
         PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
     ).exists()))
-    if not has_store:
+    if not has_store or not (raw_schedule or store_settings.working_hours):
         working_hours, schedule_items, is_open_now = None, [], False
         if not maintenance:
             current_status_text = None
@@ -64,7 +64,7 @@ async def get_public_store_settings(
         schedule=schedule_items,
         is_open_now=is_open_now,
         current_status_text=current_status_text,
-        default_city=delivery_settings.default_city if delivery_settings else "Кизляр",
+        default_city=delivery_settings.default_city if delivery_settings else None,
         online_payment_enabled=bool(store_settings.online_payment_enabled) if store_settings.online_payment_enabled is not None else True,
         pay_on_delivery_enabled=bool(store_settings.pay_on_delivery_enabled) if store_settings.pay_on_delivery_enabled is not None else True,
         maintenance_mode=bool(store_settings.maintenance_mode) if store_settings.maintenance_mode is not None else False,

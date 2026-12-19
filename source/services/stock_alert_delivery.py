@@ -15,7 +15,7 @@ from source.services.sms import SmsService
 class StockAlertDeliveryService:
     async def process_batch(self, *, session_factory) -> int:
         email_enabled = settings.email_notifications.enabled
-        sms_enabled = settings.sms.enabled
+        sms_enabled = settings.sms.enabled and settings.sms.stock_alerts_enabled
         async with session_factory() as session:
             notification_settings = await NotificationSettingsRepository().get(session=session)
             if notification_settings is not None:

@@ -157,7 +157,7 @@ async def validation_exception_handler(
         if first_readable_message is None:
             loc_items = [str(item) for item in err_copy.get("loc", []) if str(item) and str(item) not in ("body", "query", "path")]
             loc = " -> ".join(loc_items)
-            field_title = FIELD_NAMES_RU.get(loc, f'"{loc}"')
+            field_title = next((FIELD_NAMES_RU[key] for key in reversed(loc_items) if key in FIELD_NAMES_RU), "формы")
             first_readable_message = f"Поле {field_title}: {cleaned_msg}" if loc else cleaned_msg
 
     return JSONResponse(
