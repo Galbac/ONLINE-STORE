@@ -75,6 +75,8 @@ class UploadService:
             raise UploadInUseError
         if await category_repository.exists_by_image_file_id(session=session, file_id=file_id):
             raise UploadInUseError
+        if await upload_repository.used_in_banner(session=session, url=upload.url):
+            raise UploadInUseError
 
         await storage_service.delete_file(storage_type=upload.storage_type, stored_filename=upload.stored_filename)
         await upload_repository.soft_delete(

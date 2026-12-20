@@ -91,6 +91,9 @@ class FakeUploadRepository:
             return self.upload
         return None
 
+    async def used_in_banner(self, *, session, url: str) -> bool:
+        return False
+
     async def soft_delete(self, *, session, upload, deleted_by: int, deleted_at: datetime):
         upload.is_deleted = True
         upload.deleted_by = deleted_by

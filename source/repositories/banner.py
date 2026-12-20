@@ -1,4 +1,4 @@
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.banner import Banner
@@ -14,9 +14,23 @@ class BannerRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_all(self, *, session: AsyncSession, page: int, limit: int) -> tuple[list[Banner], int]:
-        total = await session.scalar(select(func.count(Banner.id))) or 0
-        stmt = select(Banner).order_by(Banner.sort_order.asc(), desc(Banner.id))
+    async def get_all(
+        self, *, session: AsyncSession, page: int, limit: int, q: str | None = None,
+        is_active: bool | None = None, has_image: bool | None = None,
+    ) -> tuple[list[Banner], int]:
+        filters = []
+        if is_active is not None:
+            filters.append(Banner.is_active.is_(is_active))
+        if has_image is not None:
+            image = func.coalesce(func.trim(Banner.image_url), "")
+            filters.append(image != "" if has_image else image == "")
+        if q and q.strip():
+            filters.append(or_(*(
+                field.icontains(q.strip(), autoescape=True)
+                for field in (Banner.title, Banner.subtitle, Banner.badge, Banner.link)
+            )))
+        total = await session.scalar(select(func.count(Banner.id)).where(*filters)) or 0
+        stmt = select(Banner).where(*filters).order_by(Banner.sort_order.asc(), desc(Banner.id))
         result = await session.execute(stmt.offset((page - 1) * limit).limit(limit))
         return list(result.scalars().all()), total
 

@@ -5,7 +5,7 @@ from fastapi import UploadFile
 from source.config.settings import MediaSettings, settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
 from source.errors.upload import UploadInUseError, UploadNotFoundError
-from source.schemas.pydantic.upload import AdminUploadImageResponse
+from source.schemas.pydantic.upload import AdminUploadImageResponse, AdminUploadListItem, AdminUploadListResponse
 from source.services.admin_auth import STAFF_ROLES
 from source.services.storage import StorageService
 from source.utils.upload import convert_image_to_webp, generate_safe_filename, validate_image_file
@@ -27,6 +27,24 @@ class AdminUploadService:
             raise AdminAuthAccessDeniedError
         if "admin:uploads:delete" not in permission_service.get_user_permissions(role=user.role):
             raise AdminAuthAccessDeniedError
+
+    async def list_images(
+        self, *, session, upload_repository, page: int, limit: int, entity_type: str | None, q: str | None,
+    ) -> AdminUploadListResponse:
+        uploads, total = await upload_repository.list_images(
+            session=session, page=page, limit=limit, entity_type=entity_type, q=q,
+        )
+        usage = await upload_repository.image_usage(session=session, file_ids=[upload.id for upload in uploads])
+        return AdminUploadListResponse(
+            items=[
+                AdminUploadListItem(
+                    **self._build_response(upload).model_dump(exclude={"stored_filename"}),
+                    used_by=usage.get(upload.id, []),
+                )
+                for upload in uploads
+            ],
+            total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
+        )
 
     async def upload_image(
         self,
@@ -120,6 +138,8 @@ class AdminUploadService:
         if await product_image_repository.exists_by_file_id(session=session, file_id=file_id):
             raise UploadInUseError
         if await category_repository.exists_by_image_file_id(session=session, file_id=file_id):
+            raise UploadInUseError
+        if await upload_repository.used_in_banner(session=session, url=upload.url):
             raise UploadInUseError
 
         await storage_service.delete_file(storage_type=upload.storage_type, stored_filename=upload.stored_filename)

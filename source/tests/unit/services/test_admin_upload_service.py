@@ -5,6 +5,7 @@ from PIL import Image
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -96,6 +97,9 @@ class FakeUploadRepository:
         if self.upload is not None and self.upload.id == file_id:
             return self.upload
         return None
+
+    async def used_in_banner(self, *, session, url: str) -> bool:
+        return False
 
     async def soft_delete(self, *, session, upload, deleted_by: int, deleted_at: datetime):
         upload.is_deleted = True
@@ -396,6 +400,37 @@ async def test_admin_delete_upload_product_in_use_error() -> None:
 async def test_admin_delete_upload_category_in_use_error() -> None:
     with pytest.raises(UploadInUseError):
         await delete_admin_upload(category_repository=FakeCategoryRepository(in_use=True))
+
+
+@pytest.mark.asyncio
+async def test_admin_delete_upload_in_banner_keeps_file() -> None:
+    upload = build_upload()
+    repository = FakeUploadRepository(upload)
+    repository.used_in_banner = AsyncMock(return_value=True)
+    provider = FakeLocalProvider()
+    with pytest.raises(UploadInUseError):
+        await delete_admin_upload(upload_repository=repository, local_provider=provider)
+    repository.used_in_banner.assert_awaited_once_with(session=ANY, url=upload.url)
+    assert not repository.soft_deleted
+    assert not provider.deleted
+
+
+@pytest.mark.asyncio
+async def test_media_library_returns_paged_images_and_batch_usage() -> None:
+    repository = AsyncMock()
+    session = object()
+    repository.list_images.return_value = ([build_upload()], 11)
+    repository.image_usage.return_value = {1001: ["Товар «Яблоки»"]}
+    result = await AdminUploadService().list_images(
+        session=session, upload_repository=repository, page=2, limit=10, q="apple", entity_type="product",
+    )
+    repository.list_images.assert_awaited_once_with(
+        session=session, page=2, limit=10, q="apple", entity_type="product",
+    )
+    repository.image_usage.assert_awaited_once_with(session=session, file_ids=[1001])
+    assert (result.page, result.pages, result.total) == (2, 2, 11)
+    assert result.items[0].used_by == ["Товар «Яблоки»"]
+    assert "stored_filename" not in result.items[0].model_dump()
 
 
 @pytest.mark.asyncio

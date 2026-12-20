@@ -6,6 +6,7 @@ from sqlalchemy.orm import aliased
 
 from source.config.settings import settings
 from source.utils.date_range import validate_date_range
+from source.db.models.banner import Banner
 from source.db.models.category import Category
 from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.choises.enum import UserRole
@@ -20,9 +21,11 @@ from source.db.models.product_review import ProductReview
 from source.db.models.promo_code import PromoCode, PromoCodeUsage
 from source.db.models.refund import Refund
 from source.db.models.stock_alert import StockAlert
+from source.db.models.upload import Upload
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
 from source.repositories.order import CAPTURED_ORDER_PAYMENT_STATUSES, PROFILE_ORDER_STATUS_GROUPS
+from source.repositories.upload import public_image_filters
 from source.utils.order import get_order_status_label
 from source.schemas.pydantic.admin_dashboard import (
     AdminAnalyticsResponse,
@@ -69,6 +72,11 @@ class AdminDashboardService:
         for key, model in (("products", Product), ("categories", Category), ("promo_codes", PromoCode)):
             if f"admin:{key}:read" in permissions:
                 counts.append(select(func.count(model.id)).where(model.is_deleted.is_(False)).scalar_subquery().label(key))
+        if "admin:settings:read" in permissions:
+            counts.append(select(func.count(Banner.id)).scalar_subquery().label("banners"))
+        if "admin:uploads:create" in permissions:
+            images = select(func.count(Upload.id)).where(*public_image_filters())
+            counts.append(images.scalar_subquery().label("uploads"))
         users = select(func.count(User.id)).where(User.is_deleted.is_(False))
         if "admin:users:read" in permissions:
             counts.append(users.where(User.role == UserRole.CUSTOMER).scalar_subquery().label("users"))

@@ -1,5 +1,7 @@
+from typing import Annotated
+
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
@@ -40,11 +42,15 @@ async def get_admin_banners(
     banner_service: FromDishka[BannerService] = None,
     page: PaginationPage = 1,
     limit: PaginationLimit = 20,
+    q: Annotated[str | None, Query(max_length=255, pattern=r"^[^\x00]*$")] = None,
+    is_active: bool | None = None,
+    has_image: bool | None = None,
 ) -> BannerListResponse:
     return await banner_service.get_all_banners(
         session=session,
         banner_repository=banner_repository,
         page=page, limit=limit,
+        q=q, is_active=is_active, has_image=has_image,
     )
 
 

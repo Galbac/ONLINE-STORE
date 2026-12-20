@@ -1,10 +1,10 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.api.dependencies import get_current_user, require_admin_or_manager, require_permission, resolve_access_token, resolve_current_user_by_payload
 from source.common.commiter import Commiter
 from source.config.settings import Settings
@@ -27,7 +27,7 @@ from source.repositories.category import CategoryRepository
 from source.repositories.product_image import ProductImageRepository
 from source.repositories.upload import UploadRepository
 from source.schemas.pydantic.auth import MessageResponse
-from source.schemas.pydantic.upload import AdminUploadImageResponse, UploadFileResponse, UploadImageResponse
+from source.schemas.pydantic.upload import AdminUploadImageResponse, AdminUploadListResponse, UploadFileResponse, UploadImageResponse
 from source.services.redis import RedisService
 from source.services.admin_auth import AuditLogService, PermissionService
 from source.services.admin_upload import AdminUploadService
@@ -87,6 +87,23 @@ async def upload_image(
     except UploadStorageError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка сохранения файла") from error
+
+
+@router.get("/admin/uploads", response_model=AdminUploadListResponse)
+@inject
+async def list_admin_uploads(
+    current_user: Annotated[User, Depends(require_permission("admin:uploads:create"))],
+    session: FromDishka[AsyncSession],
+    admin_upload_service: FromDishka[AdminUploadService],
+    upload_repository: FromDishka[UploadRepository],
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 10,
+    entity_type: AdminUploadEntityType | None = None,
+    q: Annotated[str | None, Query(max_length=255, pattern=r"^[^\x00]*$")] = None,
+) -> AdminUploadListResponse:
+    return await admin_upload_service.list_images(
+        session=session, upload_repository=upload_repository, page=page, limit=limit, entity_type=entity_type, q=q,
+    )
 
 
 @router.post("/admin/uploads/image", response_model=AdminUploadImageResponse, status_code=status.HTTP_201_CREATED)

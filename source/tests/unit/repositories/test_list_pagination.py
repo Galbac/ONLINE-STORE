@@ -6,8 +6,10 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from source.api.api_v1.views.staff_ops import get_courier_orders_queue, get_orders_for_assembly
+from source.repositories.banner import BannerRepository
 from source.repositories.feedback import FeedbackRepository
 from source.repositories.product_review import ProductReviewRepository
+from source.services.banner import BannerService
 from source.services.feedback import FeedbackService
 from source.services.review import ReviewService
 
@@ -71,3 +73,23 @@ async def test_feedback_search_and_counts_are_applied_before_pagination():
     for sql in (str(counts), str(statement)):
         assert "feedbacks.subject =" in sql and "feedbacks.created_date >=" in sql
         assert "EXISTS" in sql and "feedbacks.message" in sql
+
+
+@pytest.mark.asyncio
+async def test_banner_filters_apply_to_count_and_items_before_pagination():
+    rows = Mock()
+    rows.scalars.return_value.all.return_value = []
+    session = SimpleNamespace(scalar=AsyncMock(return_value=14), execute=AsyncMock(return_value=rows))
+    response = await BannerService().get_all_banners(
+        session=session, banner_repository=BannerRepository(), page=2, limit=10,
+        q="  20%  ", is_active=False, has_image=False,
+    )
+    assert (response.page, response.total, response.pages) == (2, 14, 2)
+    for statement in (session.scalar.await_args.args[0], session.execute.await_args.args[0]):
+        query = statement.compile(dialect=postgresql.dialect())
+        where = str(query).split("WHERE")[1]
+        assert "banners.is_active IS false" in where
+        assert "coalesce(trim(banners.image_url)" in where
+        assert all(f"banners.{field}" in where for field in ("title", "subtitle", "badge", "link"))
+        assert "20/%" in query.params.values()
+    assert "ORDER BY banners.sort_order ASC, banners.id DESC" in str(compiled(session))

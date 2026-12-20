@@ -20,3 +20,15 @@ class UploadImageResponse(UploadFileResponse):
 
 class AdminUploadImageResponse(UploadFileResponse):
     stored_filename: str
+
+
+class AdminUploadListItem(UploadFileResponse):
+    used_by: list[str]
+
+
+class AdminUploadListResponse(BaseModel):
+    items: list[AdminUploadListItem]
+    total: int
+    page: int
+    limit: int
+    pages: int

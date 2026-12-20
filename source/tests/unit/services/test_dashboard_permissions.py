@@ -68,6 +68,11 @@ async def test_navigation_counts_filter_by_permission_and_exclude_deleted():
         CREATE TABLE categories (id INTEGER, is_deleted BOOLEAN);
         CREATE TABLE promo_codes (id INTEGER, is_deleted BOOLEAN);
         CREATE TABLE users (id INTEGER, role TEXT, is_deleted BOOLEAN);
+        CREATE TABLE banners (id INTEGER, is_active BOOLEAN);
+        CREATE TABLE uploads (id INTEGER, is_deleted BOOLEAN, is_public BOOLEAN, mime_type TEXT);
+        INSERT INTO banners VALUES (1, 1), (2, 0);
+        INSERT INTO uploads VALUES (1, 0, 1, 'image/webp'), (2, 1, 1, 'image/jpeg'),
+                                   (3, 0, 0, 'image/png'), (4, 0, 1, 'application/pdf');
         CREATE TABLE feedbacks (id INTEGER, status TEXT);
         INSERT INTO products VALUES (1, 0), (2, 1);
         INSERT INTO categories VALUES (1, 0), (2, 0);
@@ -93,9 +98,9 @@ async def test_navigation_counts_filter_by_permission_and_exclude_deleted():
     try:
         catalog = {"products": 1, "categories": 2}
         manager = {**catalog, "users": 1, "staff": 2, "feedback": 1}
-        assert await counts(UserRole.ADMIN) == {**manager, "promo_codes": 0}
+        assert await counts(UserRole.ADMIN) == {**manager, "promo_codes": 0, "banners": 2, "uploads": 1}
         assert await counts(UserRole.MANAGER) == manager
-        assert await counts(UserRole.CONTENT_MANAGER) == catalog
+        assert await counts(UserRole.CONTENT_MANAGER) == {**catalog, "uploads": 1}
         assert await counts(UserRole.COURIER) == {}
         assert session.execute.await_count == 3
     finally:

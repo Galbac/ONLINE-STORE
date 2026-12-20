@@ -30,8 +30,14 @@ class BannerService:
         banner_repository: BannerRepository,
         page: int = 1,
         limit: int = 20,
+        q: str | None = None,
+        is_active: bool | None = None,
+        has_image: bool | None = None,
     ) -> BannerListResponse:
-        banners, total = await banner_repository.get_all(session=session, page=page, limit=limit)
+        banners, total = await banner_repository.get_all(
+            session=session, page=page, limit=limit,
+            q=q, is_active=is_active, has_image=has_image,
+        )
         return BannerListResponse(
             items=[BannerResponse.model_validate(b) for b in banners],
             total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
