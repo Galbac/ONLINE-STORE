@@ -521,6 +521,8 @@ class OrderAddressResponse(BaseModel):
 class OrderPickupPointResponse(BaseModel):
     id: int
     name: str
+    city: str | None = None
+    address: str | None = None
 
 
 class OrderPaymentResponse(BaseModel):

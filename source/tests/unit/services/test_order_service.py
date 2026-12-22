@@ -673,6 +673,7 @@ async def execute_get_my_orders(*, order_repository=None, order_cache_service=No
 
 async def execute_get_order_detail(
     *,
+    pickup_point=None,
     order=None,
     order_cache_service=None,
     order_repository=None,
@@ -697,7 +698,7 @@ async def execute_get_order_detail(
                 comment="Позвонить за 10 минут",
             ),
         ),
-        pickup_point_repository=FakePickupPointRepository(None),
+        pickup_point_repository=FakePickupPointRepository(pickup_point),
         payment_repository=FakeOrderDetailPaymentRepository(
             SimpleNamespace(id=9, amount=Decimal("375.00"), status="paid", payment_url=None),
         ),
@@ -705,6 +706,19 @@ async def execute_get_order_detail(
         product_repository=product_repository,
         delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
     )
+
+
+@pytest.mark.asyncio
+async def test_order_detail_includes_selected_pickup_address():
+    order = build_order_detail()
+    order.delivery_type = "pickup"
+    order.pickup_point_id = 5
+    point = SimpleNamespace(id=5, name="Магазин", city="Кизляр", address="Тестовая, 9")
+    response = await execute_get_order_detail(order=order, pickup_point=point)
+    assert response.pickup_point.model_dump() == {
+        "id": 5, "name": "Магазин", "city": "Кизляр", "address": "Тестовая, 9",
+    }
+    assert response.address is None
 
 
 async def execute_get_order_status(*, order=None, order_cache_service=None, order_repository=None):

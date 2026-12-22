@@ -460,6 +460,7 @@ class OrderService:
         if (
             cached_order is not None
             and {"delivery_date", "delivery_time_slot_label", "points_spent"}.issubset(cached_order.model_fields_set)
+            and (cached_order.pickup_point is None or {"city", "address"}.issubset(cached_order.pickup_point.model_fields_set))
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom"}.issubset(cached_order.address.model_fields_set))
         ):
             return cached_order
@@ -503,6 +504,8 @@ class OrderService:
                 pickup_point = OrderPickupPointResponse(
                     id=stored_pickup_point.id,
                     name=stored_pickup_point.name,
+                    city=stored_pickup_point.city,
+                    address=stored_pickup_point.address,
                 )
 
         payment_record = await payment_repository.get_by_order_id(session=session, order_id=order.id)
