@@ -151,6 +151,8 @@ async def test_pickup_calculation_needs_no_delivery_address_and_costs_zero():
     ('delivery','delivering','delivering'),('delivery','in_delivery','delivering'),
     ('delivery','completed','delivered'),('pickup','assembled','ready_for_pickup'),
     ('pickup','completed','completed'),
+    ('pickup','awaiting_confirmation','awaiting_confirmation'),
+    ('delivery','pending_payment','pending_payment'),
 ])
 async def test_tracking_uses_real_fulfillment_steps(delivery_type,status,current):
     from datetime import datetime, UTC
@@ -167,6 +169,11 @@ async def test_tracking_uses_real_fulfillment_steps(delivery_type,status,current
         user=SimpleNamespace(id=3,role='customer'),order_id=1,
     )
     assert next(s.step_key for s in tracking.steps if s.is_current) == current
+    if status in {"awaiting_confirmation", "pending_payment"}:
+        assert not next(s for s in tracking.steps if s.step_key == "confirmed").is_completed
+        assert tracking.cancel_allowed_by_status == (status in settings.orders.cancel_allowed_statuses_raw.split(","))
+    if status == "completed":
+        assert not tracking.cancel_allowed_by_status
     if delivery_type == 'pickup':
         assert all('курьер' not in s.title.lower() for s in tracking.steps)
     assert tracking.estimated_delivery is None

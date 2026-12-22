@@ -15,6 +15,7 @@ class OrderTrackingResponse(BaseModel):
     order_id: int
     order_number: str
     current_status: str
+    cancel_allowed_by_status: bool
     payment_status: str
     delivery_type: str
     steps: list[OrderTrackingStep]

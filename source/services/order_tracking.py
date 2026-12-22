@@ -1,5 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.config.settings import settings
+from source.utils.order import is_order_cancel_allowed
+
 from source.db.models.order import Order
 from source.db.models.user import User
 from source.repositories.order import OrderRepository
@@ -32,8 +35,8 @@ class OrderTrackingService:
         is_cancelled = order.status in {"cancelled", "canceled"}
         is_pickup = order.delivery_type == "pickup"
         aliases = {
-            "new": "created", "pending_payment": "created", "pending": "created",
-            "paid": "confirmed", "awaiting_confirmation": "confirmed",
+            "new": "created", "pending": "created",
+            "paid": "confirmed",
             "in_progress": "assembling", "processing": "assembling", "in_delivery": "delivering",
             "done": "completed" if is_pickup else "delivered",
         }
@@ -44,6 +47,10 @@ class OrderTrackingService:
             ("confirmed", "Подтвержден", "Заказ подтвержден и отправлен на сборку"),
             ("assembling", "Сборка заказа", "Сборщик комплектует заказ"),
         ]
+        if order.status == "pending_payment":
+            all_steps.insert(1, ("pending_payment", "Ожидает оплаты", "Завершите оплату заказа"))
+        elif order.status == "awaiting_confirmation":
+            all_steps.insert(1, ("awaiting_confirmation", "Ожидает подтверждения", "Магазин проверяет заказ"))
         all_steps += [
             ("ready_for_pickup", "Готов к выдаче", "Заказ можно забрать в выбранном магазине"),
             ("completed", "Получен", "Заказ выдан покупателю"),
@@ -102,6 +109,9 @@ class OrderTrackingService:
             order_id=order.id,
             order_number=order.order_number,
             current_status=order.status,
+            cancel_allowed_by_status=not is_cancelled and is_order_cancel_allowed(
+                status=order.status, allowed_statuses=settings.orders.cancel_allowed_statuses,
+            ),
             payment_status=order.payment_status or "pending",
             delivery_type=order.delivery_type,
             steps=steps,
