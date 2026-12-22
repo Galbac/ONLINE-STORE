@@ -56,14 +56,18 @@ class FeedbackService:
         feedback_repository: FeedbackRepository,
         commiter: Commiter,
         data: FeedbackCreateRequest,
+        user_id: int | None = None,
     ) -> FeedbackResponse:
-        if data.order_id is not None and not await feedback_repository.order_exists(session=session, order_id=data.order_id):
+        if data.order_id is not None and not await feedback_repository.order_exists(
+            session=session, order_id=data.order_id, user_id=user_id,
+        ):
             raise OrderNotFoundError
         attachments = self.prepare_attachments(data)
         feedback = await feedback_repository.create(
             session=session,
             **data.model_dump(exclude={"attachments"}),
             attachments=attachments,
+            user_id=user_id,
         )
         await commiter.commit()
         return FeedbackResponse.model_validate(feedback)

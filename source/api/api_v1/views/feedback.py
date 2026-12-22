@@ -8,7 +8,7 @@ from urllib.parse import quote
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
-from source.api.dependencies import require_admin_or_manager
+from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.errors.auth import OrderNotFoundError
@@ -37,12 +37,51 @@ async def submit_feedback(
     feedback_service: FromDishka[FeedbackService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> FeedbackResponse:
+    return await _submit(body, session, feedback_repository, feedback_service, commiter)
+
+
+@router.post("/profile/feedback", response_model=FeedbackResponse, status_code=status.HTTP_201_CREATED)
+@inject
+async def submit_profile_feedback(
+    body: FeedbackCreateRequest,
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+    feedback_service: FromDishka[FeedbackService] = None,
+    commiter: FromDishka[Commiter] = None,
+) -> FeedbackResponse:
+    return await _submit(body, session, feedback_repository, feedback_service, commiter, current_user.id)
+
+
+@router.get("/profile/feedback", response_model=FeedbackListResponse)
+@inject
+async def get_profile_feedback(
+    current_user: User = Depends(get_current_user),
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+) -> FeedbackListResponse:
+    items, total = await feedback_repository.get_for_user(
+        session=session, user_id=current_user.id, page=page, limit=limit,
+    )
+    return FeedbackListResponse(
+        items=[FeedbackResponse.model_validate(item) for item in items],
+        page=page, limit=limit, total=total, overall_total=total, pages=(total + limit - 1) // limit,
+    )
+
+
+async def _submit(
+    body: FeedbackCreateRequest, session: AsyncSession, feedback_repository: FeedbackRepository,
+    feedback_service: FeedbackService, commiter: Commiter, user_id: int | None = None,
+) -> FeedbackResponse:
     try:
         return await feedback_service.create_feedback(
             session=session,
             feedback_repository=feedback_repository,
             commiter=commiter,
             data=body,
+            user_id=user_id,
         )
     except OrderNotFoundError as error:
         raise HTTPException(status_code=400, detail="Заказ с указанным номером не найден") from error

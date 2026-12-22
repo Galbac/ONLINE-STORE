@@ -9,6 +9,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 class Feedback(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "feedbacks"
 
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)

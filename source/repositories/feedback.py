@@ -15,8 +15,19 @@ class FeedbackRepository:
             FeedbackAttachment.feedback_id == feedback_id, FeedbackAttachment.id == attachment_id,
         ).options(undefer(FeedbackAttachment.content)))
 
-    async def order_exists(self, *, session: AsyncSession, order_id: int) -> bool:
-        return await session.scalar(select(Order.id).where(Order.id == order_id)) is not None
+    async def order_exists(self, *, session: AsyncSession, order_id: int, user_id: int | None = None) -> bool:
+        stmt = select(Order.id).where(Order.id == order_id)
+        if user_id is not None:
+            stmt = stmt.where(Order.user_id == user_id)
+        return await session.scalar(stmt) is not None
+
+    async def get_for_user(
+        self, *, session: AsyncSession, user_id: int, page: int, limit: int,
+    ) -> tuple[list[Feedback], int]:
+        owned = Feedback.user_id == user_id
+        total = await session.scalar(select(func.count(Feedback.id)).where(owned)) or 0
+        stmt = select(Feedback).where(owned).order_by(Feedback.id.desc()).offset((page - 1) * limit).limit(limit)
+        return list((await session.scalars(stmt)).all()), total
 
     async def count_new(self, *, session: AsyncSession) -> int:
         return await session.scalar(select(func.count(Feedback.id)).where(Feedback.status == "new")) or 0
