@@ -840,3 +840,19 @@ async def test_admin_delete_promo_code_audit_log_created() -> None:
         "name": "Скидка 10%",
         "discount_type": "percent",
     }
+
+
+@pytest.mark.parametrize("code", ["X", " х ", "A" * 51])
+def test_admin_cannot_issue_code_that_cart_rejects(code):
+    with pytest.raises(ValidationError):
+        AdminPromoCodeCreateRequest(code=code, name="Тест", discount_type="percent", discount_value=5)
+    with pytest.raises(ValidationError):
+        AdminPromoCodeUpdateRequest(code=code)
+
+
+@pytest.mark.parametrize("code", [" аб ", "a" * 50])
+def test_admin_and_cart_normalize_code_boundaries_consistently(code):
+    from source.schemas.pydantic.cart import ApplyPromoCodeRequest
+    expected = ApplyPromoCodeRequest(code=code).code
+    created = AdminPromoCodeCreateRequest(code=code, name="Тест", discount_type="percent", discount_value=5)
+    assert AdminPromoCodeUpdateRequest(code=code).code == created.code == expected

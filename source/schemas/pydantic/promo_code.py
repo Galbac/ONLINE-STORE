@@ -98,7 +98,7 @@ class AdminPromoCodeListResponse(BaseModel):
 
 
 class AdminPromoCodeCreateRequest(BaseModel):
-    code: str = Field(min_length=1, max_length=50)
+    code: str = Field(min_length=2, max_length=50)
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     discount_type: AdminPromoCodeDiscountType
@@ -167,7 +167,7 @@ class AdminPromoCodeCreateRequest(BaseModel):
 
 
 class AdminPromoCodeUpdateRequest(BaseModel):
-    code: str | None = Field(default=None, min_length=1, max_length=50)
+    code: str | None = Field(default=None, min_length=2, max_length=50)
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
     discount_type: AdminPromoCodeDiscountType | None = None
