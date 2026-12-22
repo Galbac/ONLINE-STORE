@@ -7,6 +7,7 @@ import pytest
 
 from source.api.api_v1.views.orders import create_order
 from source.errors.auth import CartEmptyError, OrderUnavailableItemsError
+from source.schemas.pydantic.order import OrderCreateRequest
 
 
 @pytest.mark.asyncio
@@ -19,7 +20,13 @@ async def test_checkout_stock_conflict_is_distinct_from_empty_cart(available):
     }])
     response = await create_order.__dishka_orig_func__(
         request=SimpleNamespace(client=None, headers={}),
-        body=SimpleNamespace(model_dump_json=lambda: "{}"),
+        body=OrderCreateRequest(
+            delivery_type="pickup",
+            pickup_point_id=1,
+            payment_method="on_delivery",
+            customer_name="Тестовый покупатель",
+            customer_phone="+79990000003",
+        ),
         current_user=SimpleNamespace(id=1), idempotency_key=None, order_service=service,
     )
     data = json.loads(response.body)
