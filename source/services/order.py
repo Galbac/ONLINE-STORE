@@ -781,6 +781,7 @@ class OrderService:
                 time_slot is None
                 or not delivery_time_slot_service.is_slot_available_on_date(
                     slot=time_slot, date_=data.delivery_date,
+                    lead_minutes=getattr(current_settings, "slot_lead_minutes", 45),
                 )
                 or time_slot.delivery_type != data.delivery_type
                 or (data.delivery_type == "delivery" and time_slot.pickup_point_id is not None)

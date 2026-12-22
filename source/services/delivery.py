@@ -1,4 +1,4 @@
-from datetime import time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -433,7 +433,8 @@ class DeliveryTimeSlotService:
                 items=[],
             )
 
-        query_hash = build_query_hash(query.model_dump())
+        lead = getattr(delivery_settings, "slot_lead_minutes", 45)
+        query_hash = build_query_hash({**query.model_dump(), "slot_lead_minutes": lead})
         cached_time_slots = await delivery_cache_service.get_time_slots(
             redis_service=redis_service,
             query_hash=query_hash,
@@ -444,7 +445,7 @@ class DeliveryTimeSlotService:
                 slot for slot in cached_time_slots.items
                 if self._slot_time_available(
                     date_=query.date, start_time=time.fromisoformat(slot.start_time),
-                    end_time=time.fromisoformat(slot.end_time),
+                    end_time=time.fromisoformat(slot.end_time), lead_minutes=lead,
                 )
             ]
             return cached_time_slots
@@ -466,6 +467,7 @@ class DeliveryTimeSlotService:
                     order_repository=order_repository,
                     slot=slot,
                     query=query,
+                    lead_minutes=lead,
                 )) is not None
             ],
         )
@@ -504,8 +506,9 @@ class DeliveryTimeSlotService:
         order_repository: OrderRepository,
         slot,
         query: DeliveryTimeSlotsQueryParams,
+        lead_minutes: int,
     ) -> DeliveryTimeSlotResponse | None:
-        if not self.is_slot_available_on_date(slot=slot, date_=query.date):
+        if not self.is_slot_available_on_date(slot=slot, date_=query.date, lead_minutes=lead_minutes):
             return None
         orders_count = await order_repository.count_orders_by_time_slot(
             session=session,
@@ -517,6 +520,7 @@ class DeliveryTimeSlotService:
         available = orders_count < slot.orders_limit
         return DeliveryTimeSlotResponse(
             id=slot.id,
+            booking_closes_at=self._booking_deadline(query.date, slot.start_time, lead_minutes),
             start_time=slot.start_time.strftime("%H:%M"),
             end_time=slot.end_time.strftime("%H:%M"),
             label=slot.label or f"{slot.start_time.strftime('%H:%M')}–{slot.end_time.strftime('%H:%M')}",
@@ -526,20 +530,22 @@ class DeliveryTimeSlotService:
             reason=None if available else "Интервал заполнен",
         )
 
-    def is_slot_available_on_date(self, *, slot, date_) -> bool:
+    def is_slot_available_on_date(self, *, slot, date_, lead_minutes: int = 45) -> bool:
         return (
             slot.is_active
             and str(date_.weekday()) in slot.weekdays.split(",")
             and self._slot_time_available(
                 date_=date_, end_time=slot.end_time, start_time=slot.start_time,
+                lead_minutes=lead_minutes,
             )
         )
 
-    def _slot_time_available(self, *, date_, end_time, start_time=None) -> bool:
-        from datetime import datetime, timedelta
+    @staticmethod
+    def _booking_deadline(date_, start_time: time, lead_minutes: int) -> datetime:
+        return datetime.combine(date_, start_time, tzinfo=settings.tz) - timedelta(minutes=lead_minutes)
 
+    def _slot_time_available(self, *, date_, end_time, start_time=None, lead_minutes: int = 45) -> bool:
         now = datetime.now(settings.tz)
         check_time = start_time if start_time is not None else end_time
-        starts_at = datetime.combine(date_, check_time, tzinfo=settings.tz)
         ends_at = datetime.combine(date_, end_time, tzinfo=settings.tz)
-        return starts_at > now + timedelta(minutes=45) and ends_at > now
+        return self._booking_deadline(date_, check_time, lead_minutes) > now and ends_at > now

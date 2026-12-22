@@ -854,7 +854,7 @@ async def test_cached_intervals_respect_the_same_cutoff_as_order_creation(monkey
     dependencies = dict(redis_service=redis_service, delivery_time_slot_repository=repository)
     assert [s.id for s in (await execute_get_time_slots(**dependencies)).items] == [1, 2]
     monkeypatch.setattr(DeliveryTimeSlotService, "_slot_time_available",
-                        lambda self, *, date_, start_time, end_time: start_time > time(10))
+                        lambda self, *, date_, start_time, end_time, lead_minutes: start_time > time(10))
     assert [s.id for s in (await execute_get_time_slots(**dependencies)).items] == [2]
     assert repository.get_by_day_calls == 1
 
@@ -867,7 +867,8 @@ async def test_get_time_slots_returns_cached_response() -> None:
     cached_response = DeliveryTimeSlotsResponse(date=query.date, delivery_type="delivery", items=[])
     from source.utils.query_hash import build_query_hash
 
-    redis_service.values[f"delivery:time_slots:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    key = build_query_hash({**query.model_dump(), "slot_lead_minutes": 45})
+    redis_service.values[f"delivery:time_slots:{key}"] = cached_response.model_dump_json()
 
     response = await execute_get_time_slots(
         redis_service=redis_service,
@@ -877,6 +878,23 @@ async def test_get_time_slots_returns_cached_response() -> None:
 
     assert response == cached_response
     assert repository.get_by_day_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_slot_deadline_changes_without_reusing_previous_cached_intervals():
+    delivery = build_delivery_settings()
+    repository = FakeDeliveryTimeSlotRepository()
+    dependencies = dict(
+        redis_service=FakeRedisService(),
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery),
+        delivery_time_slot_repository=repository,
+        query=DeliveryTimeSlotsQueryParams(date=date.today() + timedelta(days=2), delivery_type="delivery"),
+    )
+    for lead, deadline in ((45, "09:15+0300"), (0, "10:00+0300"), (120, "08:00+0300")):
+        delivery.slot_lead_minutes = lead
+        response = await execute_get_time_slots(**dependencies)
+        assert response.items[0].booking_closes_at.strftime("%H:%M%z") == deadline
+    assert repository.get_by_day_calls == 3
 
 
 @pytest.mark.asyncio
@@ -948,12 +966,18 @@ def test_slot_time_window_uses_full_moscow_datetimes(monkeypatch, now_value, day
         def now(cls, tz=None):
             return now.astimezone(tz) if tz else now.replace(tzinfo=None)
 
-    monkeypatch.setattr(datetime_module, "datetime", FixedDatetime)
+    monkeypatch.setattr("source.services.delivery.datetime", FixedDatetime)
     slot = build_time_slot(slot_id=1, start=start, end=end)
 
     assert DeliveryTimeSlotService().is_slot_available_on_date(
         slot=slot, date_=now.date() + timedelta(days=day_offset),
     ) is expected
+    for lead in (0, 60, 1440):
+        day = now.date() + timedelta(days=day_offset)
+        deadline = real_datetime.combine(day, start, tzinfo=settings.tz) - timedelta(minutes=lead)
+        assert DeliveryTimeSlotService().is_slot_available_on_date(
+            slot=slot, date_=day, lead_minutes=lead,
+        ) is (deadline > now)
 
 
 @pytest.mark.asyncio

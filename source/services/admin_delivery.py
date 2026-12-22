@@ -683,7 +683,10 @@ class AdminDeliveryService:
         return field_map.get(field, field)
 
     def _validate_update(self, *, delivery_settings, repository_data: dict) -> None:
-        non_nullable_fields = {"delivery_enabled", "pickup_enabled", "min_order_amount", "base_price", "has_time_slots", "currency"}
+        non_nullable_fields = {
+            "delivery_enabled", "pickup_enabled", "min_order_amount", "base_price",
+            "has_time_slots", "slot_lead_minutes", "currency",
+        }
         if any(field in repository_data and repository_data[field] is None for field in non_nullable_fields):
             raise ValueError("Неверные настройки доставки")
 
@@ -758,6 +761,7 @@ class AdminDeliveryService:
             base_delivery_price=delivery_settings.base_price,
             free_delivery_from=delivery_settings.free_from_amount,
             time_slots_enabled=delivery_settings.has_time_slots,
+            slot_lead_minutes=getattr(delivery_settings, "slot_lead_minutes", 45),
             delivery_comment=delivery_settings.delivery_description,
             pickup_comment=delivery_settings.pickup_description,
             default_city=getattr(delivery_settings, "default_city", "Кизляр"),

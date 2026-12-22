@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -37,6 +37,7 @@ class DeliverySettings(IdBigIntPkMixin, CreateUpdateMixin, Base):
         server_default="3000.00",
     )
     has_time_slots: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    slot_lead_minutes: Mapped[int] = mapped_column(Integer, default=45, server_default="45")
     pickup_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     pickup_title: Mapped[str] = mapped_column(String(255), default="Самовывоз", server_default="Самовывоз", nullable=False)
     pickup_description: Mapped[str | None] = mapped_column(

@@ -41,6 +41,7 @@ class AdminDeliverySettingsResponse(BaseModel):
     base_delivery_price: Decimal
     free_delivery_from: Decimal | None = None
     time_slots_enabled: bool
+    slot_lead_minutes: int = 45
     delivery_comment: str | None = None
     pickup_comment: str | None = None
     default_city: str | None = None
@@ -57,6 +58,7 @@ class AdminDeliverySettingsUpdateRequest(BaseModel):
     base_delivery_price: MoneyAmount | None = None
     free_delivery_from: MoneyAmount | None = None
     time_slots_enabled: bool | None = None
+    slot_lead_minutes: int | None = Field(default=None, ge=0, le=1440, strict=True)
     delivery_comment: str | None = Field(default=None, max_length=1000)
     pickup_comment: str | None = Field(default=None, max_length=1000)
     default_city: str | None = Field(default=None, max_length=100)
@@ -499,6 +501,7 @@ class DeliveryTimeSlotsQueryParams(BaseModel):
 
 class DeliveryTimeSlotResponse(BaseModel):
     id: int
+    booking_closes_at: datetime | None = None
     start_time: str
     end_time: str
     label: str
