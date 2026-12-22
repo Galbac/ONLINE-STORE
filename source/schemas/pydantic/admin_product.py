@@ -54,6 +54,7 @@ class AdminProductListQueryParams(BaseModel):
     views_from: date | None = None
     views_to: date | None = None
     has_views: bool | None = None
+    has_image: bool | None = None
 
     @model_validator(mode="after")
     def normalize_strings(self) -> "AdminProductListQueryParams":
@@ -284,6 +285,7 @@ class AdminProductSeoResponse(BaseModel):
 
 class AdminProductListItemResponse(BaseModel):
     id: int
+    preview_image_url: str | None = None
     total_views: int | None = None
     name: str
     slug: str

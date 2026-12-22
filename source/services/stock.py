@@ -76,8 +76,8 @@ class StockService:
                 unavailable_items.append(
                     {
                         "product_id": item.product_id,
-                        "name": item.name,
-                        "reason": "Товар недоступен",
+                        "name": product.name if product is not None else item.name,
+                        "reason": "Нет в наличии в выбранном магазине",
                         "requested_quantity": item.quantity,
                         "available_quantity": Decimal("0"),
                     },
@@ -88,7 +88,7 @@ class StockService:
                     {
                         "product_id": product.id,
                         "name": product.name,
-                        "reason": "Недостаточно остатка",
+                        "reason": "Недостаточно товара в магазине",
                         "requested_quantity": item.quantity,
                         "available_quantity": product.stock_quantity,
                     },

@@ -96,6 +96,7 @@ class AdminLowStockQueryParams(BaseModel):
 
 class AdminLowStockProductResponse(BaseModel):
     id: int
+    preview_image_url: str | None = None
     name: str
     sku: str | None = None
     unit: str

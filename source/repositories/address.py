@@ -35,6 +35,8 @@ class AddressRepository:
             return None
         return ProfileAddressShortResponse(
             id=address.id,
+            title=address.title,
+            building=address.building,
             city=address.city,
             street=address.street,
             house=address.house,

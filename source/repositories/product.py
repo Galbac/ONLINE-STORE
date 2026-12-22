@@ -116,6 +116,9 @@ class ProductRepository:
         if query.has_views is not None:
             viewed = exists().where(*self._view_conditions(query))
             statement = statement.where(viewed if query.has_views else ~viewed)
+        if query.has_image is not None:
+            image = func.nullif(func.trim(Product.preview_image_url), "")
+            statement = statement.where(image.is_not(None) if query.has_image else image.is_(None))
         if query.category_id is not None:
             statement = statement.where(Product.category_id == query.category_id)
         if query.is_active is not None:
@@ -258,6 +261,7 @@ class ProductRepository:
         return [
             AdminLowStockProductResponse(
                 id=product.id,
+                preview_image_url=product.preview_image_url,
                 name=product.name,
                 sku=product.article,
                 unit=product.unit,
@@ -1232,6 +1236,7 @@ class ProductRepository:
             )
         return AdminProductListItemResponse(
             id=product.id,
+            preview_image_url=product.preview_image_url,
             total_views=total_views,
             name=product.name,
             slug=product.slug,

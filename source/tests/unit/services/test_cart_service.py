@@ -280,6 +280,7 @@ def build_promo_code(
 
 async def execute_get_current_cart(
     *,
+    fresh: bool = False,
     redis_service: FakeRedisService | None = None,
     cart_repository: FakeCartRepository | None = None,
     cart_item_repository: FakeCartItemRepository | None = None,
@@ -287,6 +288,7 @@ async def execute_get_current_cart(
     user=None,
 ) -> CartResponse:
     return await CartService().get_current_cart(
+        fresh=fresh,
         session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
@@ -483,6 +485,24 @@ async def test_get_current_cart_from_postgresql_success() -> None:
     assert response.items[0].price == Decimal("150.00")
     assert response.items[0].total_price == Decimal("270.000")
     assert response.items[0].final_price == Decimal("225.000")
+
+
+@pytest.mark.asyncio
+async def test_fresh_cart_rechecks_store_stock_and_replaces_cached_response() -> None:
+    redis = FakeRedisService()
+    product = build_product()
+    params = dict(
+        redis_service=redis,
+        cart_item_repository=FakeCartItemRepository({10: [build_cart_item()]}),
+        product_repository=FakeProductRepository([product]),
+    )
+    assert (await execute_get_current_cart(**params)).items[0].is_available
+    product.stock_quantity = Decimal("0")
+    assert (await execute_get_current_cart(**params)).items[0].is_available
+    updated = await execute_get_current_cart(**params, fresh=True)
+    assert not updated.items[0].is_available
+    assert updated.items[0].stock_quantity == 0
+    assert (await execute_get_current_cart(**params)).items == updated.items
 
 
 @pytest.mark.asyncio

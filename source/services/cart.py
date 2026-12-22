@@ -508,13 +508,17 @@ class CartService:
         promo_code_repository: PromoCodeRepository,
         cart_calculator_service: CartCalculatorService,
         user,
+        fresh: bool = False,
     ) -> DetailedCartResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
-        cached_cart = await cart_cache_service.get_cart(redis_service=redis_service, user_id=user.id, store_id=session.info.get("store_id"))
-        if cached_cart is not None and cached_cart.promo_code is None:
-            return cached_cart
+        if not fresh:
+            cached_cart = await cart_cache_service.get_cart(
+                redis_service=redis_service, user_id=user.id, store_id=session.info.get("store_id"),
+            )
+            if cached_cart is not None and cached_cart.promo_code is None:
+                return cached_cart
 
         cart = await cart_repository.get_by_user_id(session=session, user_id=user.id, for_update=True)
         if cart is None:

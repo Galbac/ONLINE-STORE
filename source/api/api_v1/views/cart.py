@@ -397,6 +397,7 @@ async def add_cart_item(
 )
 @inject
 async def get_cart(
+    fresh: bool = False,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -410,6 +411,7 @@ async def get_cart(
 ) -> CartResponse:
     try:
         return await cart_service.get_current_cart(
+            fresh=fresh,
             session=session,
             redis_service=redis_service,
             cart_cache_service=cart_cache_service,

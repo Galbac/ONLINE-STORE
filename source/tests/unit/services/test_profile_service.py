@@ -1692,3 +1692,17 @@ async def test_profile_order_counts_cover_whole_history_and_exclude_other_custom
     assert len(response.items) == 20
     assert response.total == 122
     assert response.status_counts == {'cancelled': 121, 'delivered': 1}
+
+
+@pytest.mark.asyncio
+async def test_default_address_summary_preserves_title_and_building():
+    from source.repositories.address import AddressRepository
+
+    row = SimpleNamespace(id=1, title="Дом", city="Кизляр", street="Кубанская улица",
+                          house="12", building="Б", apartment="15", intercom="1234")
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: row)
+    summary = await AddressRepository().get_default_by_user_id(session=session, user_id=1)
+    assert summary.title == row.title
+    assert summary.building == row.building
+    assert "intercom" not in summary.model_dump()

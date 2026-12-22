@@ -28,6 +28,8 @@ class ProfileStatsResponse(BaseModel):
 
 class ProfileAddressShortResponse(BaseModel):
     id: int
+    title: str | None = None
+    building: str | None = None
     city: str
     street: str
     house: str

@@ -872,15 +872,38 @@ async def test_create_order_empty_cart_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_order_unavailable_product_error() -> None:
-    with pytest.raises(CartEmptyError):
-        await execute_create_order(product=build_product(is_available=False))
+@pytest.mark.parametrize("available, stock", [(False, "10"), (True, "0")])
+async def test_create_order_unavailable_product_error(available, stock) -> None:
+    product = build_product(is_available=available, stock_quantity=Decimal(stock))
+    with pytest.raises(OrderUnavailableItemsError) as error:
+        await execute_create_order(product=product)
+    assert error.value.items == [{
+        "product_id": product.id, "name": product.name, "reason": "Нет в наличии в выбранном магазине",
+        "requested_quantity": Decimal("2"), "available_quantity": Decimal("0"),
+    }]
+
+
+@pytest.mark.asyncio
+async def test_unavailable_line_blocks_entire_order_and_preserves_other_items() -> None:
+    product = build_product()
+    missing = build_cart_item()
+    missing.product_id = 56
+    missing.id = 2
+    items = [build_cart_item(), missing]
+    with pytest.raises(OrderUnavailableItemsError) as error:
+        await execute_create_order(items=items, product=product)
+    assert [issue["product_id"] for issue in error.value.items] == [56]
+    assert error.value.items[0]["available_quantity"] == 0
+    assert product.stock_quantity == 10
+    assert [item.product_id for item in items] == [55, 56]
 
 
 @pytest.mark.asyncio
 async def test_create_order_insufficient_stock_error() -> None:
-    with pytest.raises(OrderUnavailableItemsError):
+    with pytest.raises(OrderUnavailableItemsError) as error:
         await execute_create_order(product=build_product(stock_quantity=Decimal("1")))
+    assert error.value.items[0]["requested_quantity"] == 2
+    assert error.value.items[0]["available_quantity"] == 1
 
 
 @pytest.mark.asyncio

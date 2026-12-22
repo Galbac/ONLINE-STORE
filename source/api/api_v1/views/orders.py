@@ -484,6 +484,11 @@ async def cancel_order(
         409: {
             "description": "Изменение корзины, недействительный промокод или конфликт ключа оформления",
             "content": {"application/json": {"examples": {
+                "unavailableItems": {"summary": "Остаток в магазине изменился", "value": {
+                    "code": "UNAVAILABLE_ITEMS", "detail": "Некоторые товары недоступны",
+                    "items": [{"product_id": 1, "name": "Яблоки", "reason": "Недостаточно товара в магазине",
+                               "requested_quantity": 3, "available_quantity": 1}],
+                }},
                 "invalidPromo": {"summary": "Недействительный промокод", "value": {
                     "code": "PROMO_CODE_INVALID", "detail": "Промокод больше недействителен",
                 }},
@@ -728,5 +733,7 @@ async def create_order(
     except OrderUnavailableItemsError as error:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
-            content=jsonable_encoder({"detail": "Некоторые товары недоступны", "items": error.items}),
+            content=jsonable_encoder({
+                "code": "UNAVAILABLE_ITEMS", "detail": "Некоторые товары недоступны", "items": error.items,
+            }),
         )

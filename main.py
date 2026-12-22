@@ -1,4 +1,5 @@
 import asyncio
+import mimetypes
 from contextlib import asynccontextmanager, suppress
 
 from dishka.integrations import fastapi as fastapi_integration
@@ -55,6 +56,7 @@ class CachedStaticFiles(StaticFiles):
 
 
 def create_app() -> FastAPI:
+    mimetypes.add_type("image/webp", ".webp")
     if getattr(settings.app, "sentry_dsn", None):
         try:
             import sentry_sdk

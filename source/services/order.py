@@ -750,14 +750,6 @@ class OrderService:
             session=session, products=products, store_id=fulfilling_store_id, for_update=True,
         )
         products_by_id = {product.id: product for product in scoped_products}
-        # Sold-out lines stay in the cart and never enter the paid order.
-        cart_items = [item for item in cart_items if (
-            (product := products_by_id.get(item.product_id)) is not None
-            and product.is_active and not product.is_deleted
-            and product.is_available and product.stock_quantity > 0
-        )]
-        if not cart_items:
-            raise CartEmptyError
         unavailable_items = stock_service.validate_order_items(cart_items=cart_items, products_by_id=products_by_id)
         if unavailable_items:
             raise OrderUnavailableItemsError(unavailable_items)

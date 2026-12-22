@@ -58,10 +58,19 @@ async def test_admin_image_lifecycle_updates_customer_preview_and_gallery(addres
             status, listing = await call(api, f"/api/products?store_id={store_id}&article={slug}", "GET", token=admin)
             assert status == 200 and len(listing["items"]) == 1, listing
             assert listing["items"][0]["preview_image_url"] == expected
+            for has_image in (True, False):
+                status, products = await call(
+                    api, f"/api/admin/products?q={slug}&has_image={str(has_image).lower()}", token=admin,
+                )
+                assert status == 200, products
+                matches = [(product_id, expected)] if has_image == bool(expected) else []
+                assert products["total"] == len(matches)
+                assert [(item["id"], item["preview_image_url"]) for item in products["items"]] == matches
             async with factory() as session:
                 assert (await session.get(Product, product_id)).preview_image_url == expected
 
         async def lifecycle():
+            await assert_preview(None)
             images = []
             for index in range(2):
                 image = io.BytesIO()
