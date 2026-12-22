@@ -1,3 +1,4 @@
+from datetime import time
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -438,6 +439,14 @@ class DeliveryTimeSlotService:
             query_hash=query_hash,
         )
         if cached_time_slots is not None:
+            # За время жизни кеша может наступить крайний срок приёма заказа.
+            cached_time_slots.items = [
+                slot for slot in cached_time_slots.items
+                if self._slot_time_available(
+                    date_=query.date, start_time=time.fromisoformat(slot.start_time),
+                    end_time=time.fromisoformat(slot.end_time),
+                )
+            ]
             return cached_time_slots
 
         slots = await delivery_time_slot_repository.get_by_day(

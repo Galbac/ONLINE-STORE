@@ -848,6 +848,18 @@ async def test_get_time_slots_disabled_slot_not_returned() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cached_intervals_respect_the_same_cutoff_as_order_creation(monkeypatch) -> None:
+    redis_service = FakeRedisService()
+    repository = FakeDeliveryTimeSlotRepository()
+    dependencies = dict(redis_service=redis_service, delivery_time_slot_repository=repository)
+    assert [s.id for s in (await execute_get_time_slots(**dependencies)).items] == [1, 2]
+    monkeypatch.setattr(DeliveryTimeSlotService, "_slot_time_available",
+                        lambda self, *, date_, start_time, end_time: start_time > time(10))
+    assert [s.id for s in (await execute_get_time_slots(**dependencies)).items] == [2]
+    assert repository.get_by_day_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_get_time_slots_returns_cached_response() -> None:
     redis_service = FakeRedisService()
     repository = FakeDeliveryTimeSlotRepository()
