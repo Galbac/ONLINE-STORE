@@ -127,6 +127,8 @@ class MobileHomeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
     show_banner: bool = True
+    store_map_enabled: bool = False
+    nearby_stores_enabled: bool = False
     story_seconds: int = Field(default=12, ge=3, le=60)
     sections: list[HomeSection] = Field(
         default_factory=lambda: ["shortcuts", "account", "stories", "collections", "discounts", "popular", "catalog"],

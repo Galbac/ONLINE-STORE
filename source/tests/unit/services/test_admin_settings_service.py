@@ -575,6 +575,7 @@ async def test_phone_method_is_independent_of_registration(method):
 async def test_mobile_home_partial_update_preserves_order_and_hidden_sections():
     repo = FakeSettingsRepository(build_store_settings())
     home = {"sections": ["catalog", "collections"], "collection_ids": [11, 9], "show_banner": False}
+    home.update(store_map_enabled=True, nearby_stores_enabled=False)
     first = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
         mobile_home=home, promo_codes_enabled=False,
     ))
@@ -596,6 +597,7 @@ async def test_mobile_home_partial_update_preserves_order_and_hidden_sections():
     {"collection_ids": [3, 3]}, {"collection_ids": [False]}, {"collection_ids": [0]},
     {"collection_ids": list(range(1, 26))}, {"discounts_title": " "}, {"popular_title": "a" * 41},
     {"show_banner": None}, {"shelf_limit": 0}, {"shelf_limit": 25}, {"extra_field": True},
+    {"store_map_enabled": "false"}, {"nearby_stores_enabled": 0},
 ])
 def test_mobile_home_rejects_invalid_layout(invalid):
     with pytest.raises(ValidationError):
