@@ -108,8 +108,9 @@ async def test_get_public_store_settings_ignores_custom_legal_urls() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_public_store_settings_with_schedule() -> None:
+async def test_public_schedule_is_available_without_pickup_points() -> None:
     session = AsyncMock()
+    session.scalar.return_value = False
     settings_repo = AsyncMock()
 
     custom_schedule = [
@@ -134,6 +135,7 @@ async def test_get_public_store_settings_with_schedule() -> None:
         settings_repository=settings_repo,
     )
 
+    assert response.working_hours == "Пн–Пт 08:00–22:00, Сб 09:00–20:00, Вс выходной"
     assert response.schedule is not None
     assert len(response.schedule) == 7
     assert response.schedule[0].day == 1
@@ -144,11 +146,11 @@ async def test_get_public_store_settings_with_schedule() -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_store_hides_hours_and_promotions():
+async def test_unconfigured_hours_and_missing_promotions_are_hidden():
     session, repo = AsyncMock(), AsyncMock()
     session.scalar.return_value = False
     repo.get_or_create_default.return_value = (StoreSettings(
-        shop_name="Магазин", working_hours="09:00–22:00", promo_codes_enabled=True,
+        shop_name="Магазин", promo_codes_enabled=True,
     ), False)
     response = await unwrap(get_public_store_settings)(session=session, settings_repository=repo)
     assert response.working_hours is None

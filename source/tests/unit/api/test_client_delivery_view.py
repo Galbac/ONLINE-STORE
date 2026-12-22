@@ -1,11 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
+from source.api.api_v1.views.address_search import suggest_delivery_address
 from source.api.api_v1.views.delivery import (
     calculate_delivery,
     get_delivery_options,
@@ -19,6 +20,7 @@ from source.errors.delivery import (
     DeliveryMinOrderAmountError,
     PickupPointNotFoundError,
 )
+from source.schemas.pydantic.address_search import SearchPreferences, SearchQuery
 from source.schemas.pydantic.delivery import (
     DeliveryCalculateResponse,
     DeliveryOptionItemResponse,
@@ -31,6 +33,26 @@ from source.schemas.pydantic.delivery import (
 
 def unwrap(fn):
     return getattr(fn, "__dishka_orig_func__", fn)
+
+
+@pytest.mark.asyncio
+async def test_guest_delivery_suggestions_follow_website_route_and_limit_by_ip():
+    redis = MagicMock()
+    pipeline = MagicMock()
+    redis.pipeline.return_value.__aenter__.return_value = pipeline
+    pipeline.execute = AsyncMock(side_effect=[(60, False), (61, False)])
+    repository = AsyncMock()
+    repository.get.return_value = None
+    request = SimpleNamespace(client=SimpleNamespace(host="192.0.2.1"))
+    query = SearchQuery(kind="city", query="Кизляр")
+    suggest = unwrap(suggest_delivery_address)
+    with patch("source.services.address_search.search", new_callable=AsyncMock) as search:
+        await suggest(request, query, object(), redis, repository)
+        pipeline.incr.assert_called_once_with("address-limit:ip:192.0.2.1")
+        with pytest.raises(HTTPException) as error:
+            await suggest(request, query, object(), redis, repository)
+        assert error.value.status_code == 429
+        search.assert_awaited_once_with(query, "website", SearchPreferences(), redis)
 
 
 # ---------------------------------------------------------

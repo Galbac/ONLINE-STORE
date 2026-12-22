@@ -36,6 +36,7 @@ from source.schemas.pydantic.product import (
 )
 from source.services.product_cache import ProductCacheService
 from source.services.redis import RedisService
+from source.utils.product import public_old_price
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
 from source.utils.slug import normalize_slug
@@ -583,7 +584,7 @@ class ProductService:
                     store_name=pp.name,
                     address=pp.address,
                     price=price,
-                    old_price=max(current, old or current) if price < current else old,
+                    old_price=public_old_price(price, current, old),
                     stock_quantity=ps.stock_quantity,
                     is_available=product.is_available and ps.stock_quantity > 0,
                 )

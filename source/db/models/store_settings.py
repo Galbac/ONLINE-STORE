@@ -9,6 +9,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 class StoreSettings(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "store_settings"
 
+    customer_auth: Mapped[dict | None] = mapped_column(JSON)
     registration_verification_methods: Mapped[list[str]] = mapped_column(
         JSON, default=lambda: ["email"], server_default='["email"]', nullable=False,
     )

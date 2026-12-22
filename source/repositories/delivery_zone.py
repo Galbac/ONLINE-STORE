@@ -106,6 +106,16 @@ class DeliveryZoneRepository:
             statement = statement.where(DeliveryZone.is_active.is_(query.is_active))
         return statement
 
+    async def get_cities(self, *, session: AsyncSession) -> list[str]:
+        city = search_lower(DeliveryZone.city)
+        result = await session.scalars(
+            select(func.min(DeliveryZone.city))
+            .where(DeliveryZone.is_deleted.is_(False))
+            .group_by(city)
+            .order_by(city),
+        )
+        return list(result)
+
     async def get_list(
         self,
         *,

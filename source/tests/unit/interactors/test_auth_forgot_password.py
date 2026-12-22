@@ -83,6 +83,7 @@ def build_user(
         name="Иван Иванов",
         phone="+79990000000",
         email=email,
+        is_email_verified=True,
         password_hash="hash",
         role=UserRole.CUSTOMER,
         is_active=is_active,

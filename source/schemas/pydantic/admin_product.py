@@ -2,7 +2,7 @@ from decimal import Decimal
 from math import ceil
 from typing import Any, Literal
 
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -10,7 +10,7 @@ from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, Paginat
 from source.schemas.pydantic.product import ProductType
 
 
-AdminProductSort = Literal["newest", "name_asc", "price_asc", "stock_asc"]
+AdminProductSort = Literal["newest", "name_asc", "price_asc", "stock_asc", "views_desc", "views_asc"]
 ProductStockOperation = Literal["set", "increase", "decrease"]
 
 
@@ -51,6 +51,9 @@ class AdminProductListQueryParams(BaseModel):
     product_type: ProductType | None = None
     sync_status: str | None = Field(default=None, min_length=1, max_length=50)
     sort: AdminProductSort = "newest"
+    views_from: date | None = None
+    views_to: date | None = None
+    has_views: bool | None = None
 
     @model_validator(mode="after")
     def normalize_strings(self) -> "AdminProductListQueryParams":
@@ -63,6 +66,13 @@ class AdminProductListQueryParams(BaseModel):
             if not self.sync_status:
                 self.sync_status = None
         return self
+
+    @property
+    def include_views(self) -> bool:
+        return (
+            self.views_from is not None or self.views_to is not None
+            or self.has_views is not None or self.sort in ("views_desc", "views_asc")
+        )
 
     @property
     def offset(self) -> int:
@@ -274,6 +284,7 @@ class AdminProductSeoResponse(BaseModel):
 
 class AdminProductListItemResponse(BaseModel):
     id: int
+    total_views: int | None = None
     name: str
     slug: str
     sku: str | None = None

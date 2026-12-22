@@ -1,6 +1,7 @@
 from datetime import datetime
 import secrets
 
+from fastapi import HTTPException
 from jose import JWTError, jwt
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,6 +93,11 @@ class UserService:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
+        if getattr(user, "password_hash", "") is None:
+            keeps_phone = user.is_phone_verified and update_data.get("phone", user.phone) == user.phone
+            keeps_email = user.is_email_verified and update_data.get("email", user.email) == user.email
+            if not (keeps_phone or keeps_email):
+                raise HTTPException(409, "Сначала задайте пароль в профиле, чтобы сохранить доступ к аккаунту.")
         phone = update_data.get("phone")
         if phone is not None and phone != user.phone:
             existing_user = await user_repository.get_by_phone(
@@ -114,6 +120,7 @@ class UserService:
                 if existing_user is not None and existing_user.id != user.id:
                     raise UserEmailAlreadyExistsError
             user.email = email
+            user.is_email_verified = False
 
         name = update_data.get("name")
         if name is not None:
@@ -457,6 +464,12 @@ class UserService:
         is_phone_verified = bool(getattr(user, "is_phone_verified", False))
         return UserMeResponse(
             id=user.id,
+            has_password=getattr(user, "password_hash", "") is not None,
+            is_email_verified=bool(getattr(user, "is_email_verified", False)),
+            surname=getattr(user, "surname", None),
+            patronymic=getattr(user, "patronymic", None),
+            birth_date=getattr(user, "birth_date", None),
+            city=getattr(user, "city", None),
             name=user.name,
             phone=user.phone,
             email=user.email,

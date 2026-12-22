@@ -3229,4 +3229,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12"
-content-hash = "60b1e401f639fda9f25d0337f9dc7c81f5c1f1b1d825e9671aad50700bae498c"
+content-hash = "f6d5b24acdd3ba646ba9e82e89c590d8c963a650bddcc3a7d1356273dbd88ffc"

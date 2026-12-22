@@ -22,6 +22,14 @@ class ProjectName(BaseModel):
     slug: str = "grocery_store"
 
 
+class AddressSearchSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    photon_url: str = Field(default="", alias="PHOTON_BASE_URL")
+    dadata_token: str = Field(default="", alias="DADATA_API_TOKEN", repr=False, exclude=True)
+    dadata_secret: str = Field(default="", alias="DADATA_SECRET_KEY", repr=False, exclude=True)
+    yandex_key: str = Field(default="", alias="YANDEX_GEOCODER_KEY", repr=False, exclude=True)
+
+
 class AppSettings(BaseSettings):
     name: str = Field(default="supermarket-api", alias="APP_NAME")
     version: str = Field(default="0.1.0", alias="APP_VERSION")
@@ -634,6 +642,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
     run: RunConfig = RunConfig()
+    address_search: AddressSearchSettings = AddressSearchSettings()
     app: AppSettings = AppSettings()
     names: ProjectName = ProjectName()
     api: ApiPrefix = ApiPrefix()

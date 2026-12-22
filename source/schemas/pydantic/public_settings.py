@@ -1,8 +1,10 @@
-from source.schemas.pydantic.settings import DayScheduleItem, LegalDocumentLinks, PhoneMethod, RegistrationMethod
+from pydantic import Field
+from source.schemas.pydantic.settings import CustomerAuthSettings, customer_auth_settings, DayScheduleItem, LegalDocumentLinks, PhoneMethod, RegistrationMethod
 
 
 class PublicStoreSettingsResponse(LegalDocumentLinks):
     shop_name: str
+    customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     phone_verification_method: PhoneMethod = "sms"
     registration_verification_methods: list[RegistrationMethod] = ["email"]
     legal_name: str | None = None

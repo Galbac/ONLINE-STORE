@@ -828,6 +828,13 @@ async def test_admin_products_no_permission_error() -> None:
 
 
 @pytest.mark.asyncio
+async def test_admin_products_with_views_bypass_redis_cache() -> None:
+    redis_service = FakeRedisService()
+    await get_products(redis_service=redis_service, query=AdminProductListQueryParams(views_to=datetime.now().date()))
+    assert not redis_service.values
+
+
+@pytest.mark.asyncio
 async def test_admin_products_from_redis_cache() -> None:
     redis_service = FakeRedisService()
     query = AdminProductListQueryParams(q="Яблоки")
@@ -1022,6 +1029,30 @@ async def test_admin_product_detail_deleted_product_not_returned() -> None:
 async def test_admin_product_detail_no_permission_error() -> None:
     with pytest.raises(AdminAuthAccessDeniedError):
         await get_product_detail(user=build_user(role=UserRole.PICKER))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_price", [Decimal("9.90"), Decimal("89.90")])
+async def test_admin_product_rejects_non_discount_price(old_price: Decimal) -> None:
+    with pytest.raises(ValueError, match="Цена до скидки"):
+        await create_product(data=build_create_request(price=Decimal("89.90"), old_price=old_price))
+    with pytest.raises(ValueError, match="Цена до скидки"):
+        await update_product(data=AdminProductUpdateRequest(old_price=old_price))
+
+
+@pytest.mark.asyncio
+async def test_admin_product_price_update_checks_existing_old_price_and_allows_clear() -> None:
+    repository = build_repository()
+    product = repository.products[0]
+    product.old_price = Decimal("120.00")
+    with pytest.raises(ValueError, match="Цена до скидки"):
+        await update_product(product_repository=repository, data=AdminProductUpdateRequest(price=Decimal("125.00")))
+    assert product.price == Decimal("100.00")
+    await update_product(
+        product_repository=repository,
+        data=AdminProductUpdateRequest(price=Decimal("125.00"), old_price=None),
+    )
+    assert product.old_price is None
 
 
 @pytest.mark.asyncio

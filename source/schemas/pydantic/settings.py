@@ -13,6 +13,53 @@ PhoneMethod = Literal["sms", "call"]
 RegistrationMethod = Literal["email", "sms", "call"]
 
 
+AuthChannel = Literal["website", "app"]
+LoginMethod = Literal["email_password", "phone_password", "email", "sms", "call"]
+ProfileField = Literal["name", "surname", "patronymic", "birth_date", "city", "email", "password"]
+
+
+class ChannelAuthSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    registration: list[RegistrationMethod] = Field(min_length=1)
+    login: list[LoginMethod] = Field(min_length=1)
+    recovery: list[RegistrationMethod] = Field(min_length=1)
+    required_fields: list[ProfileField]
+
+    @model_validator(mode="after")
+    def check_methods(self):
+        for values in (self.registration, self.login, self.recovery, self.required_fields):
+            if len(set(values)) != len(values):
+                raise ValueError("Не повторяйте способы входа и поля")
+        passwords = "password" in self.required_fields
+        for method in self.registration:
+            can_login = ("email" in self.login if method == "email" else bool({"sms", "call"} & set(self.login)))
+            if passwords and ("phone_password" in self.login or (
+                "email_password" in self.login and (method == "email" or "email" in self.required_fields)
+            )):
+                can_login = True
+            if not can_login:
+                raise ValueError("Включите вход по подтверждённому контакту или сделайте пароль обязательным")
+        return self
+
+
+class CustomerAuthSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    website: ChannelAuthSettings
+    app: ChannelAuthSettings
+
+
+def customer_auth_settings(store=None) -> CustomerAuthSettings:
+    if isinstance(getattr(store, "customer_auth", None), dict):
+        return CustomerAuthSettings.model_validate(store.customer_auth)
+    methods = getattr(store, "registration_verification_methods", None) or ["email"]
+    defaults = ChannelAuthSettings(
+        registration=methods, login=["phone_password", "email_password", *methods],
+        recovery=list(dict.fromkeys(["email", *methods])), required_fields=["name", "surname", "city"],
+    )
+    return CustomerAuthSettings(website=defaults, app=defaults.model_copy(deep=True))
+
+
 class DayScheduleItem(BaseModel):
     day: int = Field(ge=1, le=7)
     day_name: str
@@ -74,6 +121,7 @@ class LegalDocumentLinks(BaseModel):
 
 
 class AdminSettingsResponse(LegalDocumentLinks):
+    customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     legal_name: str | None = None
     inn: str | None = None
     ogrn: str | None = None
@@ -107,6 +155,7 @@ class AdminSettingsResponse(LegalDocumentLinks):
 
 
 class AdminSettingsUpdateRequest(BaseModel):
+    customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     model_config = ConfigDict(extra="forbid")
 
     legal_name: str | None = Field(default=None, max_length=255)

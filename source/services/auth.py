@@ -59,6 +59,7 @@ from source.schemas.pydantic.auth import (
     UserRegisterRequest,
     UserShortResponse,
 )
+from source.schemas.pydantic.settings import customer_auth_settings
 from source.services.notifications import EmailService, TelegramNotificationService
 from source.services.redis import RedisService
 from source.services.sms import SmsService
@@ -78,12 +79,18 @@ class AuthService:
     def hash_password(self, password: str) -> str:
         return self._password_context.hash(password)
 
-    def verify_password(self, password: str, password_hash: str) -> bool:
-        return self._password_context.verify(password, password_hash)
+    def verify_password(self, password: str, password_hash: str | None) -> bool:
+        return bool(password_hash) and self._password_context.verify(password, password_hash)
 
     async def _check_registration_method(self, session: AsyncSession, method: str) -> None:
         store = await SettingsRepository().get(session=session)
-        methods = store.registration_verification_methods if store else ["email"]
+        if getattr(store, "customer_auth", None):
+            website = customer_auth_settings(store).website
+            if set(website.required_fields) - {"name", "email", "password"}:
+                raise RegisterOtpInvalidError("Обновите страницу и используйте новую форму регистрации.")
+            methods = website.registration
+        else:
+            methods = store.registration_verification_methods if store else ["email"]
         if method not in methods:
             raise RegisterOtpInvalidError("Этот способ подтверждения отключён. Вернитесь к выбору способа.")
 
@@ -244,6 +251,7 @@ class AuthService:
             password_hash=self.hash_password(data.password),
             role=UserRole.CUSTOMER,
             is_active=True,
+            is_email_verified=method == "email",
             is_phone_verified=method in {"sms", "call"},
             phone_verified_at=now if method in {"sms", "call"} else None,
             agreed_to_privacy=data.agreed_to_privacy,
@@ -294,6 +302,14 @@ class AuthService:
         if not self.verify_password(data.password, user.password_hash):
             raise InvalidCredentialsError
 
+        if user.role == UserRole.CUSTOMER:
+            policy = customer_auth_settings(await SettingsRepository().get(session=session))
+            method = "email_password" if "@" in data.login else "phone_password"
+            if method not in getattr(policy, data.channel).login:
+                raise InvalidCredentialsError
+        return await self.issue_session(session=session, user=user)
+
+    async def issue_session(self, *, session: AsyncSession, user: User) -> AuthResponse:
         access_token = self.create_access_token(user_id=user.id, role=user.role)
         refresh_token = self.create_refresh_token(user_id=user.id, role=user.role)
         await self._store_refresh_token(
@@ -451,6 +467,11 @@ class AuthService:
         if user is None or not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             return MessageResponse(message=PASSWORD_RESET_SUCCESS_MESSAGE)
 
+        if user.role == UserRole.CUSTOMER:
+            policy = customer_auth_settings(await SettingsRepository().get(session=session))
+            if not user.is_email_verified or "email" not in getattr(policy, data.channel).recovery:
+                return MessageResponse(message=PASSWORD_RESET_SUCCESS_MESSAGE)
+
         normalized_login = self._normalize_login(data.login)
         await self._check_password_reset_rate_limit(
             redis_service=redis_service,
@@ -477,6 +498,8 @@ class AuthService:
         token_payload = json.dumps(
             {
                 "user_id": user.id,
+                "channel": data.channel,
+                "email": user.email,
                 "created_at": created_at,
                 "ip_address": ip_address,
                 "user_agent": user_agent,
@@ -536,6 +559,11 @@ class AuthService:
             raise PasswordResetUserNotFoundError
         if not user.is_active or user.is_deleted or getattr(user, "is_blocked", False):
             raise InactiveUserError
+        if user.role == UserRole.CUSTOMER:
+            policy = customer_auth_settings(await SettingsRepository().get(session=session))
+            if (not user.is_email_verified or payload.get("email") != user.email
+                    or "email" not in getattr(policy, payload.get("channel", "website")).recovery):
+                raise InvalidPasswordResetTokenError
         if self.verify_password(data.new_password, user.password_hash):
             raise NewPasswordSameAsOldError
 
@@ -582,7 +610,10 @@ class AuthService:
         if failed_count >= settings.change_password.failed_limit:
             raise ChangePasswordRateLimitExceededError
 
-        if not self.verify_password(data.current_password, user.password_hash):
+        first_password = user.password_hash is None and user.role == UserRole.CUSTOMER and (
+            user.is_phone_verified or user.is_email_verified
+        )
+        if not first_password and not self.verify_password(data.current_password or "", user.password_hash):
             failed_count = await redis_service.incr(failed_key)
             if failed_count == 1:
                 await redis_service.expire(failed_key, settings.change_password.failed_window_seconds)
@@ -644,6 +675,7 @@ class AuthService:
     ) -> None:
         await redis_service.delete(f"auth:me:user:{user_id}")
         await redis_service.delete(f"users:me:{user_id}")
+        await redis_service.delete(f"profile:summary:{user_id}")
 
     def create_access_token(self, *, user_id: int, role: UserRole) -> str:
         return self._create_token(

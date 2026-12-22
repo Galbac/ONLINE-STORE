@@ -1,6 +1,11 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 
+def public_old_price(price: Decimal, regular_price: Decimal, old_price: Decimal | None) -> Decimal | None:
+    before_discount = max(regular_price, old_price) if old_price is not None else regular_price
+    return before_discount if before_discount > price else None
+
+
 def calculate_discount_percent(*, price: Decimal, old_price: Decimal | None) -> int | None:
     if old_price is None or old_price <= price or old_price <= 0:
         return None

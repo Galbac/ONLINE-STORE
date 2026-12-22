@@ -1,7 +1,7 @@
 from decimal import Decimal
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, Numeric, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -18,6 +18,7 @@ class PickupPoint(IdBigIntPkMixin, CreateUpdateMixin, Base):
     city: Mapped[str] = mapped_column(String(100), default="", server_default="", index=True, nullable=False)
     address: Mapped[str] = mapped_column(String(500), default="", server_default="", nullable=False)
     working_hours: Mapped[str | None] = mapped_column(String(255))
+    schedule: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32))
     description: Mapped[str | None] = mapped_column(Text)
     latitude: Mapped[Decimal | None] = mapped_column(Numeric(9, 6))

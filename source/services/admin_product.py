@@ -98,9 +98,8 @@ class AdminProductService:
                 stock.old_price = None
         if "old_price" in data.model_fields_set:
             stock.old_price = data.old_price
-        if stock.old_price is not None and (stock.price is None or stock.old_price < stock.price):
-            raise ValueError("Цена до скидки должна быть не меньше цены магазина")
         if {"price", "old_price"} & data.model_fields_set:
+            self._validate_old_price(stock.price, stock.old_price)
             stock.price_updated_at = datetime.now(settings.tz)
         await session.flush()
         if "stock_quantity" in data.model_fields_set:
@@ -159,6 +158,11 @@ class AdminProductService:
         if "admin:products:stock:update" not in permission_service.get_user_permissions(role=user.role):
             raise AdminAuthAccessDeniedError
 
+    @staticmethod
+    def _validate_old_price(price: Decimal | None, old_price: Decimal | None) -> None:
+        if old_price is not None and (price is None or old_price <= price):
+            raise ValueError("Цена до скидки должна быть выше текущей. Если скидки нет, оставьте поле пустым.")
+
     def _validate_quantities(
         self,
         *,
@@ -194,13 +198,15 @@ class AdminProductService:
         normalized_query = query.model_copy(
             update={"q": normalize_search_query(query.q) if query.q is not None else None},
         )
-        query_hash = build_query_hash(normalized_query.model_dump())
-        cached_products = await admin_product_cache_service.get_list(
-            redis_service=redis_service,
-            query_hash=query_hash,
-        )
-        if cached_products is not None:
-            return cached_products
+        # Счётчики меняются при каждом открытии товара, независимо от обновлений каталога.
+        query_hash = None if query.include_views else build_query_hash(normalized_query.model_dump())
+        if query_hash is not None:
+            cached_products = await admin_product_cache_service.get_list(
+                redis_service=redis_service,
+                query_hash=query_hash,
+            )
+            if cached_products is not None:
+                return cached_products
 
         items = await product_repository.admin_get_list(session=session, query=normalized_query)
         total = await product_repository.admin_count(session=session, query=normalized_query)
@@ -210,12 +216,13 @@ class AdminProductService:
             page=normalized_query.page,
             limit=normalized_query.limit,
         )
-        await admin_product_cache_service.set_list(
-            redis_service=redis_service,
-            query_hash=query_hash,
-            response=response,
-            ttl_seconds=settings.products.admin_list_cache_ttl_seconds,
-        )
+        if query_hash is not None:
+            await admin_product_cache_service.set_list(
+                redis_service=redis_service,
+                query_hash=query_hash,
+                response=response,
+                ttl_seconds=settings.products.admin_list_cache_ttl_seconds,
+            )
         return response
 
     async def create_product(
@@ -236,6 +243,7 @@ class AdminProductService:
         category_cache_service,
     ) -> AdminProductDetailResponse:
         self._check_create_permission(user=user, permission_service=permission_service)
+        self._validate_old_price(data.price, data.old_price)
 
         await category_repository.lock_tree(session=session)
         slug = data.slug
@@ -427,16 +435,18 @@ class AdminProductService:
 
         if "stock_quantity" in update_fields:
             self._check_stock_update_permission(user=user, permission_service=permission_service)
-            row = await product_repository.admin_get_by_id(session=session, product_id=product_id, for_update=True)
-            if row is None:
-                raise ProductNotFoundError
-            if await product_repository.has_store_stock(session=session, product_id=product_id):
-                raise ProductStoreStockRequiredError
 
-        row = await product_repository.admin_get_by_id(session=session, product_id=product_id)
+        changes_price = bool({"price", "old_price"} & update_fields.keys())
+        row = await product_repository.admin_get_by_id(
+            session=session, product_id=product_id, for_update=changes_price or "stock_quantity" in update_fields,
+        )
         if row is None:
             raise ProductNotFoundError
         product, _category = row
+        if "stock_quantity" in update_fields and await product_repository.has_store_stock(session=session, product_id=product_id):
+            raise ProductStoreStockRequiredError
+        if changes_price:
+            self._validate_old_price(update_fields.get("price", product.price), update_fields.get("old_price", product.old_price))
         old_slug = product.slug
 
         if "slug" in update_fields and update_fields["slug"] != product.slug:

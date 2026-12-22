@@ -56,6 +56,7 @@ class PickupPointRepository:
             city=data.city,
             address=data.address,
             working_hours=data.working_hours,
+            schedule=[day.model_dump() for day in data.schedule] if data.schedule else None,
             phone=data.phone,
             description=data.description,
             latitude=data.latitude,
@@ -127,6 +128,16 @@ class PickupPointRepository:
             ),
         )
         return int(result.scalar_one()) > 0
+
+    async def get_cities(self, *, session: AsyncSession) -> list[str]:
+        city = search_lower(PickupPoint.city)
+        result = await session.scalars(
+            select(func.min(PickupPoint.city))
+            .where(PickupPoint.is_deleted.is_(False))
+            .group_by(city)
+            .order_by(city),
+        )
+        return list(result)
 
     async def get_list(
         self,

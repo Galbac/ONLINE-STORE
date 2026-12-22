@@ -6,7 +6,9 @@ from math import ceil
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationOffset, PaginationPage
+from source.schemas.pydantic.settings import DayScheduleItem, DayScheduleUpdateItem
 from source.utils.delivery import normalize_address_part
+from source.utils.schedule import format_schedule_summary, normalize_schedule
 
 
 class MessageResponse(BaseModel):
@@ -184,6 +186,7 @@ class AdminDeliveryZoneResponse(BaseModel):
 
 class AdminDeliveryZoneListResponse(BaseModel):
     items: list[AdminDeliveryZoneResponse]
+    cities: list[str]
     total: int
     page: int
     limit: int
@@ -194,12 +197,14 @@ class AdminDeliveryZoneListResponse(BaseModel):
         cls,
         *,
         items: list[AdminDeliveryZoneResponse],
+        cities: list[str],
         total: int,
         page: int,
         limit: int,
     ) -> "AdminDeliveryZoneListResponse":
         return cls(
             items=items,
+            cities=cities,
             total=total,
             page=page,
             limit=limit,
@@ -229,12 +234,28 @@ class AdminPickupPointListQueryParams(BaseModel):
         return (self.page - 1) * self.limit
 
 
-class AdminPickupPointCreateRequest(BaseModel):
+class PickupPointHours(BaseModel):
+    working_hours: str | None = Field(default=None, max_length=255)
+    schedule: list[DayScheduleUpdateItem] | None = Field(default=None, min_length=7, max_length=7)
+
+    @model_validator(mode="after")
+    def normalize_hours(self) -> "PickupPointHours":
+        if self.schedule is not None:
+            if len({item.day for item in self.schedule}) != 7:
+                raise ValueError("Укажите каждый день недели один раз")
+            days = normalize_schedule([item.model_dump() for item in self.schedule])
+            self.schedule = [DayScheduleUpdateItem(**day) for day in days]
+            self.working_hours = format_schedule_summary(days)
+        elif "schedule" in self.model_fields_set and "working_hours" not in self.model_fields_set:
+            self.working_hours = None
+        return self
+
+
+class AdminPickupPointCreateRequest(PickupPointHours):
     external_1c_id: str | None = Field(default=None, min_length=1, max_length=100)
     name: str = Field(min_length=1, max_length=255)
     city: str = Field(min_length=1, max_length=100)
     address: str = Field(min_length=1, max_length=500)
-    working_hours: str | None = Field(default=None, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
     description: str | None = None
     latitude: Decimal | None = None
@@ -276,12 +297,11 @@ class AdminPickupPointCreateRequest(BaseModel):
         return normalized_phone.isdigit() and 10 <= len(normalized_phone) <= 15
 
 
-class AdminPickupPointUpdateRequest(BaseModel):
+class AdminPickupPointUpdateRequest(PickupPointHours):
     external_1c_id: str | None = Field(default=None, min_length=1, max_length=100)
     name: str | None = Field(default=None, min_length=1, max_length=255)
     city: str | None = Field(default=None, min_length=1, max_length=100)
     address: str | None = Field(default=None, min_length=1, max_length=500)
-    working_hours: str | None = Field(default=None, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
     description: str | None = None
     latitude: Decimal | None = None
@@ -329,6 +349,7 @@ class AdminPickupPointResponse(BaseModel):
     city: str
     address: str
     working_hours: str | None = None
+    schedule: list[DayScheduleItem] | None = None
     phone: str | None = None
     description: str | None = None
     latitude: Decimal | None = None
@@ -341,6 +362,7 @@ class AdminPickupPointResponse(BaseModel):
 
 
 class AdminPickupPointListResponse(BaseModel):
+    cities: list[str]
     items: list[AdminPickupPointResponse]
     total: int
     page: int
@@ -351,12 +373,14 @@ class AdminPickupPointListResponse(BaseModel):
     def build(
         cls,
         *,
+        cities: list[str],
         items: list[AdminPickupPointResponse],
         total: int,
         page: int,
         limit: int,
     ) -> "AdminPickupPointListResponse":
         return cls(
+            cities=cities,
             items=items,
             total=total,
             page=page,
@@ -430,6 +454,7 @@ class PickupPointResponse(BaseModel):
     city: str
     address: str
     working_hours: str | None = None
+    schedule: list[DayScheduleItem] | None = None
     phone: str | None = None
     is_active: bool
     is_warehouse: bool = True

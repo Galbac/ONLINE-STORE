@@ -11,6 +11,8 @@ from source.repositories.discount import DiscountRepository
 from source.repositories.loyalty import LoyaltyRepository
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.notification_cache import NotificationCacheService
+from source.services.notifications import customer_notification_enabled
+from source.errors.notification import NotificationTelegramDisabledError
 from source.config.settings import settings
 from source.errors.auth import (
     CartEmptyError,
@@ -1041,12 +1043,16 @@ class OrderService:
 
         if getattr(user, "telegram_chat_id", None) and telegram_service is not None:
             try:
-                await telegram_service.send_message(
-                    chat_id=user.telegram_chat_id,
-                    message=f"🛒 Ваш заказ #{order.order_number} на сумму {order.final_price} ₽ успешно оформлен!",
-                )
+                if await customer_notification_enabled(session=session, event="order_created"):
+                    await telegram_service.send_message(
+                        session=session,
+                        chat_id=user.telegram_chat_id,
+                        message=f"🛒 Ваш заказ #{order.order_number} на сумму {order.final_price} ₽ успешно оформлен!",
+                    )
+            except NotificationTelegramDisabledError:
+                pass
             except Exception as exc:
-                logger.warning("Failed to send telegram notification: %s", exc)
+                logger.warning("Failed to send telegram notification: %s", type(exc).__name__)
         return OrderCreateResponse(
             id=order.id,
             order_number=order.order_number,

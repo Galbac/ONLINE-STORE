@@ -81,6 +81,12 @@ class UserMeDeleteRequest(BaseModel):
 
 
 class UserMeResponse(BaseModel):
+    has_password: bool = True
+    is_email_verified: bool = False
+    surname: str | None = None
+    patronymic: str | None = None
+    birth_date: date | None = None
+    city: str | None = None
     id: int
     name: str
     phone: str

@@ -314,6 +314,7 @@ class DeliveryService:
             city=pickup_point.city,
             address=pickup_point.address,
             working_hours=pickup_point.working_hours,
+            schedule=getattr(pickup_point, "schedule", None),
             phone=pickup_point.phone,
             is_active=pickup_point.is_active,
             latitude=pickup_point.latitude,

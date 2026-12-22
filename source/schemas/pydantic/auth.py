@@ -6,7 +6,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, fie
 from pydantic import TypeAdapter
 
 from source.db.models.choises.enum import UserRole
-from source.schemas.pydantic.settings import RegistrationMethod
+from source.schemas.pydantic.settings import AuthChannel, RegistrationMethod
 from source.utils.user_profile import validate_phone
 
 
@@ -105,6 +105,7 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
+    channel: AuthChannel = "website"
     login: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1)
 
@@ -118,6 +119,7 @@ class RefreshTokenRequest(BaseModel):
 
 
 class ForgotPasswordRequest(BaseModel):
+    channel: AuthChannel = "website"
     login: str = Field(min_length=3, max_length=255)
 
     @field_validator("login")
@@ -149,7 +151,7 @@ class ResetPasswordRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str = Field(min_length=1)
+    current_password: str | None = Field(default=None, min_length=1)
     new_password: NewPassword
     new_password_confirm: str = Field(min_length=8)
 

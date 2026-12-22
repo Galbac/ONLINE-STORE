@@ -12,6 +12,7 @@ from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
+from source.db.models.product_view import ProductView
 from source.repositories.discount import DiscountRepository
 from source.schemas.pydantic.admin_product import (
     AdminProductCategoryResponse,
@@ -37,7 +38,7 @@ from source.schemas.pydantic.admin_dashboard import (
     AdminPopularProductResponse,
 )
 from source.schemas.pydantic.discount import DiscountProductsQueryParams
-from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent
+from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent, public_old_price
 from source.utils.search import catalog_matches, text_matches
 
 
@@ -94,7 +95,7 @@ class ProductRepository:
             ))
         result = await session.execute(statement)
         return {
-            product_id: (sale, max(current, previous or current) if sale < current else previous, available)
+            product_id: (sale, public_old_price(sale, current, previous), available)
             for product_id, sale, current, previous, available in result.all()
         }
 
@@ -112,6 +113,9 @@ class ProductRepository:
             .outerjoin(Category, Product.category_id == Category.id)
             .where(Product.is_deleted.is_(False))
         )
+        if query.has_views is not None:
+            viewed = exists().where(*self._view_conditions(query))
+            statement = statement.where(viewed if query.has_views else ~viewed)
         if query.category_id is not None:
             statement = statement.where(Product.category_id == query.category_id)
         if query.is_active is not None:
@@ -141,8 +145,21 @@ class ProductRepository:
             )
         return statement
 
+    @staticmethod
+    def _view_conditions(query: AdminProductListQueryParams):
+        conditions = [ProductView.product_id == Product.id]
+        if query.views_from is not None:
+            conditions.append(ProductView.view_date >= query.views_from)
+        if query.views_to is not None:
+            conditions.append(ProductView.view_date <= query.views_to)
+        return conditions
+
     def _apply_admin_sort(self, statement, *, sort: str):
         match sort:
+            case "views_desc":
+                return statement.order_by(desc("total_views"), Product.id.desc())
+            case "views_asc":
+                return statement.order_by("total_views", Product.id.asc())
             case "name_asc":
                 return statement.order_by(Product.name.asc(), Product.id.asc())
             case "price_asc":
@@ -158,14 +175,24 @@ class ProductRepository:
         session: AsyncSession,
         query: AdminProductListQueryParams,
     ) -> list[AdminProductListItemResponse]:
+        statement = self._admin_statement(query=query)
+        if query.include_views:
+            total_views = (
+                select(func.coalesce(func.sum(ProductView.view_count), 0))
+                .where(*self._view_conditions(query))
+                .scalar_subquery()
+            )
+            statement = statement.add_columns(total_views.label("total_views"))
         result = await session.execute(
-            self._apply_admin_sort(self._admin_statement(query=query), sort=query.sort)
+            self._apply_admin_sort(statement, sort=query.sort)
             .limit(query.limit)
             .offset(query.offset),
         )
         return [
-            self._build_admin_product_response(product=product, category=category)
-            for product, category in result.all()
+            self._build_admin_product_response(
+                product=row[0], category=row[1], total_views=row[2] if query.include_views else None,
+            )
+            for row in result.all()
         ]
 
     async def admin_count(
@@ -1195,6 +1222,7 @@ class ProductRepository:
         *,
         product: Product,
         category: Category | None,
+        total_views: int | None = None,
     ) -> AdminProductListItemResponse:
         product_category = None
         if category is not None:
@@ -1204,6 +1232,7 @@ class ProductRepository:
             )
         return AdminProductListItemResponse(
             id=product.id,
+            total_views=total_views,
             name=product.name,
             slug=product.slug,
             sku=product.article,

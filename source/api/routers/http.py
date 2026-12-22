@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends
+from source.api.api_v1.views.address_search import router as address_search_router
 from source.api.dependencies import validate_text_input
 from source.api.api_v1.views.admin_auth import router as admin_auth_router
 from source.api.api_v1.views.admin_dashboard import router as admin_dashboard_router
 from source.api.api_v1.views.auth import router as auth_router
+from source.api.api_v1.views.customer_access import router as customer_access_router
 from source.api.api_v1.views.banners import router as banners_router
 from source.api.api_v1.views.cart import router as cart_router
 from source.api.api_v1.views.categories import router as categories_router
@@ -34,7 +36,9 @@ router = APIRouter(
     dependencies=[Depends(validate_text_input)],
 )
 
+router.include_router(address_search_router)
 router.include_router(auth_router)
+router.include_router(customer_access_router)
 router.include_router(health_router)
 router.include_router(public_settings_router)
 router.include_router(banners_router)

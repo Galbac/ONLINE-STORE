@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.schemas.pydantic.constraints import DatabaseId, PriceFilter
 from source.services.store_catalog import StoreCatalogService
-from source.api.dependencies import select_store_context
+from source.api.dependencies import get_current_user_optional, select_store_context
+from source.db.models.user import User
+from source.repositories.product_view import ProductViewRepository
+from source.schemas.pydantic.product_view import ProductViewRequest
 from source.config.settings import settings
 from source.errors.category import CategoryNotFoundError
 from source.errors.product import ProductNotFoundError
@@ -634,6 +637,26 @@ async def get_products(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Категория не найдена",
         ) from error
+
+
+@router.post("/products/{product_id}/views", status_code=status.HTTP_204_NO_CONTENT)
+@inject
+async def track_product_view(
+    product_id: DatabaseId,
+    body: ProductViewRequest,
+    current_user: User | None = Depends(get_current_user_optional),
+    session: FromDishka[AsyncSession] = None,
+    repository: FromDishka[ProductViewRepository] = None,
+    commiter: FromDishka[Commiter] = None,
+) -> Response:
+    visitor_key = f"u:{current_user.id}" if current_user else f"g:{body.visitor_id.hex}"
+    tracked = await repository.track(
+        session=session, product_id=product_id, today=datetime.now(settings.tz).date(), visitor_key=visitor_key,
+    )
+    if not tracked:
+        raise HTTPException(status_code=404, detail="Товар не найден")
+    await commiter.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

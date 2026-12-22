@@ -241,6 +241,7 @@ class AdminUserService:
             update_fields["is_phone_verified"] = False
             update_fields["phone_verified_at"] = None
         if "email" in update_fields and update_fields["email"] != customer.email:
+            update_fields["is_email_verified"] = False
             email = update_fields["email"]
             if email is not None:
                 existing_user = await user_repository.get_by_email(session=session, email=email)
@@ -248,7 +249,7 @@ class AdminUserService:
                     raise UserEmailAlreadyExistsError
 
         before = {
-            field: getattr(customer, field)
+            field: getattr(customer, field, None)
             for field in update_fields
         }
         for field, value in update_fields.items():

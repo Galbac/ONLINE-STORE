@@ -143,6 +143,9 @@ class FakeDeliveryZoneRepository:
         zone.deleted_by = deleted_by
         return zone
 
+    async def get_cities(self, *, session):
+        return sorted({zone.city for zone in self.zones if not zone.is_deleted})
+
     async def get_list(self, *, session, query: AdminDeliveryZoneListQueryParams):
         self.get_list_calls += 1
         zones = self._filter(query=query)
@@ -247,6 +250,7 @@ class FakePickupPointRepository:
             sort_order=data.sort_order,
         )
         pickup_point.working_hours = data.working_hours
+        pickup_point.schedule = [day.model_dump() for day in data.schedule] if data.schedule else None
         pickup_point.phone = data.phone
         pickup_point.latitude = data.latitude
         pickup_point.longitude = data.longitude
@@ -265,6 +269,9 @@ class FakePickupPointRepository:
         pickup_point.deleted_at = datetime(2026, 5, 12, 11, 0, 0)
         pickup_point.deleted_by = deleted_by
         return pickup_point
+
+    async def get_cities(self, *, session):
+        return sorted({point.city for point in self.pickup_points if not point.is_deleted})
 
     async def get_list(self, *, session, query: AdminPickupPointListQueryParams):
         self.get_list_calls += 1
@@ -377,6 +384,7 @@ def build_pickup_point(
         name=name,
         city=city,
         address=address,
+        schedule=None,
         working_hours="Пн-Вс 09:00-22:00",
         phone="+79990000000",
         description=description,
@@ -967,12 +975,13 @@ async def test_admin_delivery_zones_from_redis_cache() -> None:
     query = AdminDeliveryZoneListQueryParams(city="Москва")
     cached_response = AdminDeliveryZoneListResponse.build(
         items=[],
+        cities=[],
         total=0,
         page=1,
         limit=50,
     )
     redis_service = FakeRedisService()
-    redis_service.values[f"admin:delivery:zones:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:delivery:zones:v2:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
     repository = FakeDeliveryZoneRepository()
 
     result = await get_zones(query=query, redis_service=redis_service, repository=repository)
@@ -987,6 +996,19 @@ async def test_admin_delivery_zones_filter_city() -> None:
     result = await get_zones(query=AdminDeliveryZoneListQueryParams(city=" Казань "))
 
     assert [item.city for item in result.response.items] == ["Казань"]
+    assert result.response.cities == ["Казань", "Москва"]
+
+
+@pytest.mark.asyncio
+async def test_admin_delivery_zone_cities_exclude_deleted_and_ignore_pagination() -> None:
+    repository = FakeDeliveryZoneRepository()
+    query = AdminDeliveryZoneListQueryParams(page=1, limit=1)
+    result = await get_zones(query=query, repository=repository)
+    assert result.response.cities == ["Казань", "Москва"]
+
+    await repository.soft_delete(session=None, zone=await repository.get_by_id(session=None, zone_id=2), deleted_by=1)
+    result = await get_zones(query=query, repository=repository)
+    assert result.response.cities == ["Москва"]
 
 
 @pytest.mark.asyncio
@@ -1066,13 +1088,14 @@ async def test_admin_pickup_points_from_postgres_success() -> None:
 async def test_admin_pickup_points_from_redis_cache() -> None:
     query = AdminPickupPointListQueryParams(city="Москва")
     cached_response = AdminPickupPointListResponse.build(
+        cities=[],
         items=[],
         total=0,
         page=1,
         limit=50,
     )
     redis_service = FakeRedisService()
-    redis_service.values[f"admin:delivery:pickup_points:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:delivery:pickup_points:v2:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
     repository = FakePickupPointRepository()
 
     result = await get_pickup_points(query=query, redis_service=redis_service, repository=repository)
@@ -1087,6 +1110,7 @@ async def test_admin_pickup_points_filter_city() -> None:
     result = await get_pickup_points(query=AdminPickupPointListQueryParams(city=" Казань "))
 
     assert [item.city for item in result.response.items] == ["Казань"]
+    assert result.response.cities == ["Казань", "Москва"]
 
 
 @pytest.mark.asyncio
@@ -1196,6 +1220,14 @@ def test_admin_pickup_point_create_invalid_phone_error() -> None:
         )
 
 
+@pytest.mark.parametrize("field", ["latitude", "longitude"])
+def test_admin_pickup_point_coordinates_reject_letters(field: str) -> None:
+    with pytest.raises(ValidationError):
+        AdminPickupPointCreateRequest(name="Магазин", city="Кизляр", address="Победы, 87А", **{field: "абв"})
+    with pytest.raises(ValidationError):
+        AdminPickupPointUpdateRequest(**{field: "абв"})
+
+
 def test_admin_pickup_point_create_invalid_latitude_error() -> None:
     with pytest.raises(ValidationError, match="Неверные координаты"):
         AdminPickupPointCreateRequest(
@@ -1258,6 +1290,8 @@ async def test_admin_pickup_point_update_working_hours_success() -> None:
     result = await update_pickup_point(data=AdminPickupPointUpdateRequest(working_hours=" Пн-Вс 09:00-23:00 "))
 
     assert result.response.working_hours == "Пн-Вс 09:00-23:00"
+    assert result.response.latitude == Decimal("55.755800")
+    assert result.response.longitude == Decimal("37.617300")
     assert result.commiter.committed is True
 
 
@@ -1701,3 +1735,42 @@ async def test_admin_delivery_zone_delete_audit_log_created() -> None:
     assert result.audit_log_repository.logs[0]["user_agent"] == "pytest"
     assert result.audit_log_repository.logs[0]["details"]["actor_id"] == 1
     assert result.audit_log_repository.logs[0]["details"]["zone_id"] == 1
+
+
+def test_pickup_schedule_requires_seven_distinct_days():
+    with pytest.raises(ValidationError):
+        AdminPickupPointUpdateRequest(schedule=[{"day": 1}] * 7)
+    with pytest.raises(ValidationError):
+        AdminPickupPointUpdateRequest(schedule=[{"day": 1}])
+
+
+@pytest.mark.asyncio
+async def test_pickup_schedule_can_override_and_return_to_general_hours():
+    from source.services.delivery import DeliveryService
+
+    days = [{"day": day, "open_time": "09:00", "close_time": "20:00", "is_day_off": day == 7}
+            for day in range(7, 0, -1)]
+    created = await create_pickup_point(data=AdminPickupPointCreateRequest(
+        name="Точка", city="Кизляр", address="Победы, 87", schedule=days, working_hours="24/7",
+    ))
+    assert created.response.working_hours == "Пн–Сб 09:00–20:00, Вс выходной"
+    assert created.response.schedule[0].day == 1
+    assert created.response.schedule[-1].open_time is None
+
+    point = created.repository.created[0]
+    repository = FakePickupPointRepository(pickup_points=[point])
+
+    async def patch(**fields):
+        result = await update_pickup_point(
+            point_id=point.id, repository=repository, data=AdminPickupPointUpdateRequest(**fields),
+        )
+        return result.response
+
+    changed = await patch(schedule=[{"day": i, "open_time": "00:00", "close_time": "24:00"} for i in range(1, 8)])
+    assert changed.working_hours == "Круглосуточно (24/7)"
+    assert (await patch(name="Филиал")).schedule == changed.schedule
+    public = DeliveryService()._build_pickup_point_response(pickup_point=point)
+    assert public.schedule == changed.schedule
+    assert public.working_hours == changed.working_hours
+    reset = await patch(schedule=None)
+    assert reset.schedule is None and reset.working_hours is None

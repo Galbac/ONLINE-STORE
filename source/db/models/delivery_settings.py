@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -11,6 +11,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 class DeliverySettings(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "delivery_settings"
 
+    address_search: Mapped[dict | None] = mapped_column(JSON)
     delivery_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     delivery_title: Mapped[str] = mapped_column(String(255), default="Доставка", server_default="Доставка", nullable=False)
     delivery_description: Mapped[str | None] = mapped_column(

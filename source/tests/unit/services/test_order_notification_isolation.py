@@ -5,10 +5,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from source.config.settings import settings
 from source.db.models.order import Order
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.schemas.pydantic.order import OrderCreateRequest
+from source.services.notifications import TelegramNotificationService
 from source.services.order import OrderService
 from source.db.models.product import Product
 from source.tests.fixtures.product_session import product_session
@@ -23,7 +25,8 @@ class FakeCommiter:
 
 
 @pytest.mark.asyncio
-async def test_order_creation_succeeds_even_if_notifications_fail():
+@pytest.mark.parametrize("channel_enabled, event_enabled", [(True, True), (False, True), (True, False)])
+async def test_order_creation_succeeds_even_if_notifications_fail(monkeypatch, channel_enabled, event_enabled):
     session = AsyncMock()
     commiter = FakeCommiter()
     redis_service = AsyncMock()
@@ -58,8 +61,13 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
     notification_service.notify_order_created.side_effect = ConnectionError("Telegram API timeout")
 
     email_service = AsyncMock()
-    telegram_service = AsyncMock()
-    telegram_service.send_message.side_effect = RuntimeError("Telegram network down")
+    monkeypatch.setattr(settings.telegram, "enabled", True)
+    monkeypatch.setattr(settings.telegram, "bot_token", "test-token")
+    stored = SimpleNamespace(telegram_enabled=channel_enabled, notify_customer_order_created=event_enabled)
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=stored))
+    telegram_service = TelegramNotificationService()
+    transport = MagicMock(side_effect=RuntimeError("Telegram network down"))
+    monkeypatch.setattr(telegram_service, "_send_telegram_message", transport)
 
     user = User(
         id=1,
@@ -189,3 +197,8 @@ async def test_order_creation_succeeds_even_if_notifications_fail():
     assert response.id == 555
     assert response.order_number == "ORD-000555"
     assert response.final_price == Decimal("250.00")
+    if channel_enabled and event_enabled:
+        transport.assert_called_once()
+        assert transport.call_args.args[0] == user.telegram_chat_id
+    else:
+        transport.assert_not_called()

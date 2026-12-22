@@ -108,7 +108,7 @@ class EmailService:
 
         plain_text = (
             f"Здравствуйте!\n\n"
-            f"Ваш проверочный код для регистрации в магазине «Победа» — {code}\n\n"
+            f"Ваш проверочный код в магазине «Победа» — {code}\n\n"
             f"Код действителен в течение {lifetime} Никому не сообщайте его.\n\n"
             f"С уважением,\nКоманда магазина «Победа»"
         )
@@ -119,7 +119,7 @@ class EmailService:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Код подтверждения регистрации</title>
+  <title>Код подтверждения</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
   <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; padding: 36px 16px;">
@@ -137,9 +137,9 @@ class EmailService:
           </tr>
           <tr>
             <td style="padding: 32px 32px 28px;">
-              <h2 style="margin: 0 0 10px; color: #0f172a; font-size: 19px; font-weight: 700; text-align: center;">Подтверждение регистрации</h2>
+              <h2 style="margin: 0 0 10px; color: #0f172a; font-size: 19px; font-weight: 700; text-align: center;">Подтверждение почты</h2>
               <p style="margin: 0 0 22px; color: #475569; font-size: 14px; line-height: 1.6; text-align: center;">
-                Вы указали этот адрес для создания аккаунта. Введите 4-значный код для подтверждения:
+                Введите этот код в магазине «Победа», чтобы подтвердить почту.
               </p>
               <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 24px 0;">
                 <tr>
@@ -165,7 +165,7 @@ class EmailService:
                 </tr>
               </table>
               <p style="margin: 0; color: #94a3b8; font-size: 11.5px; line-height: 1.5; text-align: center;">
-                Если вы не регистрировались на нашем сайте, просто проигнорируйте это письмо.
+                Если вы не запрашивали код, просто проигнорируйте это письмо.
               </p>
             </td>
           </tr>

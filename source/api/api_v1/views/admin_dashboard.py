@@ -3,9 +3,13 @@ from source.services.loyalty import LoyaltyService
 from source.repositories.loyalty import LoyaltyRepository
 from source.schemas.pydantic.admin_product import AdminProductStoreResponse, AdminProductStoreUpdateRequest
 from dishka.integrations.fastapi import FromDishka, inject
-from datetime import date
+from datetime import date, datetime
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Path, Query, Request, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Path, Query, Request, Response, UploadFile, status
+from source.config.settings import settings
+from source.repositories.product_view import ProductViewRepository
+from source.schemas.pydantic.product_view import ProductViewPeriod, ProductViewStats
+from source.services.product_view import product_view_dates
 from fastapi.responses import HTMLResponse
 from pydantic import ValidationError
 from source.utils.validation import format_pydantic_validation_error
@@ -2554,6 +2558,10 @@ async def get_admin_products(
     product_type: str | None = Query(default=None),
     sync_status: str | None = Query(default=None),
     sort: str = Query(default="newest"),
+    views_period: ProductViewPeriod | None = None,
+    views_from: date | None = None,
+    views_to: date | None = None,
+    has_views: bool | None = None,
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     admin_product_service: FromDishka[AdminProductService] = None,
@@ -2563,8 +2571,20 @@ async def get_admin_products(
 ) -> AdminProductListResponse:
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
+    start = end = None
+    if views_period or views_from or views_to:
+        try:
+            start, end = product_view_dates(
+                period=views_period or ("custom" if views_from or views_to else "all"),
+                today=datetime.now(settings.tz).date(), date_from=views_from, date_to=views_to,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
     try:
         query = AdminProductListQueryParams(
+            views_from=start,
+            views_to=end,
+            has_views=has_views,
             page=page,
             limit=limit,
             q=q,
@@ -3562,6 +3582,31 @@ async def get_admin_product_detail(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован") from error
     except ProductNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден") from error
+
+
+@router.get("/products/{product_id}/views")
+@inject
+async def get_admin_product_views(
+    product_id: DatabaseId,
+    response: Response,
+    period: ProductViewPeriod = "all",
+    date_from: date | None = None,
+    date_to: date | None = None,
+    current_user: User = Depends(require_permission("admin:products:read")),
+    session: FromDishka[AsyncSession] = None,
+    repository: FromDishka[ProductViewRepository] = None,
+) -> ProductViewStats:
+    try:
+        start, end = product_view_dates(
+            period=period, today=datetime.now(settings.tz).date(), date_from=date_from, date_to=date_to,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    stats = await repository.stats(session=session, product_id=product_id, date_from=start, date_to=end)
+    if stats is None:
+        raise HTTPException(status_code=404, detail="Товар не найден")
+    response.headers["Cache-Control"] = "private, no-store"
+    return stats
 
 
 @router.post(

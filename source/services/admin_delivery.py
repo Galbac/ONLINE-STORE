@@ -136,6 +136,7 @@ class AdminDeliveryService:
         total = await delivery_zone_repository.count(session=session, query=normalized_query)
         response = AdminDeliveryZoneListResponse.build(
             items=items,
+            cities=await delivery_zone_repository.get_cities(session=session),
             total=total,
             page=normalized_query.page,
             limit=normalized_query.limit,
@@ -178,6 +179,7 @@ class AdminDeliveryService:
         pickup_points = await pickup_point_repository.get_list(session=session, query=normalized_query)
         total = await pickup_point_repository.count(session=session, query=normalized_query)
         response = AdminPickupPointListResponse.build(
+            cities=await pickup_point_repository.get_cities(session=session),
             items=[self._build_pickup_point_response(pickup_point=pickup_point) for pickup_point in pickup_points],
             total=total,
             page=normalized_query.page,
@@ -287,6 +289,10 @@ class AdminDeliveryService:
             )
             if mapped_point is not None and mapped_point.id != point_id:
                 raise PickupPointAlreadyExistsError
+
+        if ("working_hours" in update_fields and "schedule" not in update_fields
+                and update_fields["working_hours"] != pickup_point.working_hours and pickup_point.schedule):
+            update_fields["schedule"] = None
 
         next_city = update_fields.get("city", pickup_point.city)
         next_address = update_fields.get("address", pickup_point.address)
@@ -781,6 +787,7 @@ class AdminDeliveryService:
             city=pickup_point.city,
             address=pickup_point.address,
             working_hours=pickup_point.working_hours,
+            schedule=getattr(pickup_point, "schedule", None),
             phone=pickup_point.phone,
             description=pickup_point.description,
             latitude=pickup_point.latitude,

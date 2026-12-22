@@ -34,9 +34,22 @@ from source.schemas.pydantic.product import (
 )
 from source.services.product import ProductService
 from source.services.product_cache import ProductCacheService
-from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent
+from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent, public_old_price
 from source.utils.query_hash import build_query_hash
 from source.utils.slug import normalize_slug, validate_slug
+
+
+@pytest.mark.parametrize(("sale", "regular", "old", "expected"), [
+    ("89.90", "89.90", "9.90", None),
+    ("89.90", "89.90", "89.90", None),
+    ("99.90", "99.90", "109.90", "109.90"),
+    ("79.90", "89.90", "9.90", "89.90"),
+    ("79.90", "89.90", None, "89.90"),
+    ("79.90", "89.90", "109.90", "109.90"),
+])
+def test_public_old_price(sale, regular, old, expected) -> None:
+    result = public_old_price(Decimal(sale), Decimal(regular), Decimal(old) if old else None)
+    assert result == (Decimal(expected) if expected else None)
 
 
 class FakeRedisService:

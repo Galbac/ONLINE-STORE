@@ -44,6 +44,7 @@ from source.repositories.refresh_token import RefreshTokenRepository
 from source.repositories.role import PermissionRepository, RoleRepository, UserRoleRepository
 from source.repositories.pickup_point import PickupPointRepository
 from source.repositories.product import ProductRepository
+from source.repositories.product_view import ProductViewRepository
 from source.repositories.product_stock import ProductStockRepository
 from source.repositories.product_availability_log import ProductAvailabilityLogRepository
 from source.repositories.product_image import ProductImageRepository
@@ -85,6 +86,7 @@ from source.services.admin_settings import AdminSettingsService
 from source.services.admin_upload import AdminUploadService
 from source.services.legal_document import LegalDocumentService
 from source.services.auth import AuthService
+from source.services.customer_access import CustomerAccessService
 from source.services.banner import BannerService
 from source.services.cart import CartCalculatorService, CartService
 from source.services.cart_cache import CartCacheService
@@ -142,6 +144,7 @@ class AppProvider(Provider):
         scope=Scope.REQUEST,
         provides=Commiter,
     )
+    customer_access = provide(CustomerAccessService, scope=Scope.REQUEST)
     auth_service = provide(
         AuthService,
         scope=Scope.REQUEST,
@@ -310,6 +313,7 @@ class AppProvider(Provider):
         ProductRepository,
         scope=Scope.REQUEST,
     )
+    product_view_repository = provide(ProductViewRepository, scope=Scope.REQUEST)
     search_query_stat_repository = provide(
         SearchQueryStatRepository,
         scope=Scope.REQUEST,

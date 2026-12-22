@@ -87,6 +87,7 @@ def build_user(
         name="Иван Иванов",
         phone="+79990000000",
         email="ivan@example.com",
+        is_email_verified=True,
         password_hash=auth_service.hash_password(password),
         role=UserRole.CUSTOMER,
         is_active=is_active,
@@ -117,6 +118,7 @@ def store_reset_token(
     redis_service.values[f"password_reset:token:{token_hash}"] = json.dumps(
         {
             "user_id": user_id,
+            "email": "ivan@example.com",
             "created_at": "2026-05-12T10:00:00",
             "ip_address": "127.0.0.1",
             "user_agent": "pytest",
