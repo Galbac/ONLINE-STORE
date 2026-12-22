@@ -38,3 +38,15 @@ def test_mobile_button_is_trimmed_and_bounded(schema):
     for text in ("  ", "а" * 33):
         with pytest.raises(ValidationError):
             schema(title="Test", button_text=text)
+
+
+@pytest.mark.parametrize("schema", [BannerCreateRequest, BannerUpdateRequest])
+@pytest.mark.parametrize("fields", [
+    {"starts_at": "2026-12-24T11:00"},
+    {"starts_at": "2026-12-24T12:00+03:00", "ends_at": "2026-12-24T09:00Z"},
+    {"web_enabled": False, "hero_enabled": False, "stories_enabled": False},
+    {"stories_enabled": None},
+])
+def test_banner_publication_requires_placement_and_aware_ordered_dates(schema, fields):
+    with pytest.raises(ValidationError):
+        schema(title="Test", **fields)

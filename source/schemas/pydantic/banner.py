@@ -1,12 +1,32 @@
-from pydantic import model_validator, field_validator
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 from source.utils.public_link import validate_public_link
 
 
-class BannerResponse(BaseModel):
+BannerChannel = Literal["web", "app"]
+
+
+class BannerPublication(BaseModel):
+    web_enabled: bool = True
+    hero_enabled: bool = True
+    stories_enabled: bool = True
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_publication(self) -> "BannerPublication":
+        if not (self.web_enabled or self.hero_enabled or self.stories_enabled):
+            raise ValueError("Выберите хотя бы одно место показа баннера")
+        if self.starts_at and self.ends_at and self.starts_at >= self.ends_at:
+            raise ValueError("Завершение показа должно быть позже начала")
+        return self
+
+
+class BannerResponse(BannerPublication):
     id: int
     title: str
     subtitle: str | None = None
@@ -23,7 +43,7 @@ class BannerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class BannerCreateRequest(BaseModel):
+class BannerCreateRequest(BannerPublication):
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
@@ -53,12 +73,18 @@ class BannerUpdateRequest(BaseModel):
     bg_color: str | None = Field(default=None, max_length=50)
     sort_order: int | None = Field(default=None, ge=0, le=2**31 - 1)
     is_active: bool | None = None
+    web_enabled: bool | None = None
+    hero_enabled: bool | None = None
+    stories_enabled: bool | None = None
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "BannerUpdateRequest":
-        for field in ('title', 'bg_color', 'sort_order', 'is_active'):
+        for field in ('title', 'bg_color', 'sort_order', 'is_active', 'web_enabled', 'hero_enabled', 'stories_enabled'):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} не может быть null")
+        BannerPublication.model_validate(self.model_dump(exclude_unset=True))
         return self
 
 

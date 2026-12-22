@@ -10,12 +10,13 @@ from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.repositories.banner import BannerRepository
 from source.schemas.pydantic.banner import (
+    BannerChannel,
     BannerCreateRequest,
     BannerListResponse,
     BannerResponse,
     BannerUpdateRequest,
 )
-from source.services.banner import BannerService
+from source.services.banner import BannerPublicationError, BannerService
 
 router = APIRouter(tags=["banners"])
 
@@ -23,11 +24,13 @@ router = APIRouter(tags=["banners"])
 @router.get("/banners", response_model=BannerListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_active_banners(
+    channel: BannerChannel = "web",
     session: FromDishka[AsyncSession] = None,
     banner_repository: FromDishka[BannerRepository] = None,
     banner_service: FromDishka[BannerService] = None,
 ) -> BannerListResponse:
     return await banner_service.get_active_banners(
+        channel=channel,
         session=session,
         banner_repository=banner_repository,
     )
@@ -88,13 +91,16 @@ async def update_admin_banner(
     banner_service: FromDishka[BannerService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> BannerResponse:
-    banner = await banner_service.update_banner(
-        session=session,
-        banner_repository=banner_repository,
-        commiter=commiter,
-        banner_id=banner_id,
-        data=body,
-    )
+    try:
+        banner = await banner_service.update_banner(
+            session=session,
+            banner_repository=banner_repository,
+            commiter=commiter,
+            banner_id=banner_id,
+            data=body,
+        )
+    except BannerPublicationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if banner is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Баннер не найден")
     return banner

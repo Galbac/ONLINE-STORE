@@ -2,13 +2,20 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.banner import Banner
+from source.schemas.pydantic.banner import BannerChannel
 
 
 class BannerRepository:
-    async def get_active_banners(self, *, session: AsyncSession) -> list[Banner]:
+    async def get_active_banners(self, *, session: AsyncSession, channel: BannerChannel = "web") -> list[Banner]:
+        placement = or_(Banner.hero_enabled, Banner.stories_enabled) if channel == "app" else Banner.web_enabled
         stmt = (
             select(Banner)
-            .where(Banner.is_active.is_(True))
+            .where(
+                Banner.is_active.is_(True),
+                placement,
+                or_(Banner.starts_at.is_(None), Banner.starts_at <= func.now()),
+                or_(Banner.ends_at.is_(None), Banner.ends_at > func.now()),
+            )
             .order_by(Banner.sort_order.asc(), desc(Banner.id))
         )
         result = await session.execute(stmt)
@@ -23,7 +30,9 @@ class BannerRepository:
             filters.append(Banner.is_active.is_(is_active))
         if has_image is not None:
             image = func.coalesce(func.trim(Banner.image_url), "")
-            filters.append(image != "" if has_image else image == "")
+            mobile = func.coalesce(func.trim(Banner.mobile_image_url), "")
+            present = or_(image != "", mobile != "")
+            filters.append(present if has_image else ~present)
         if q and q.strip():
             filters.append(or_(*(
                 field.icontains(q.strip(), autoescape=True)
@@ -35,7 +44,7 @@ class BannerRepository:
         return list(result.scalars().all()), total
 
     async def get_by_id(self, *, session: AsyncSession, banner_id: int) -> Banner | None:
-        stmt = select(Banner).where(Banner.id == banner_id)
+        stmt = select(Banner).where(Banner.id == banner_id).with_for_update()
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 

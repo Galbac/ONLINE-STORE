@@ -1,13 +1,20 @@
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.common.commiter import Commiter
 from source.repositories.banner import BannerRepository
 from source.schemas.pydantic.banner import (
+    BannerChannel,
     BannerCreateRequest,
     BannerListResponse,
+    BannerPublication,
     BannerResponse,
     BannerUpdateRequest,
 )
+
+
+class BannerPublicationError(Exception):
+    pass
 
 
 class BannerService:
@@ -16,8 +23,9 @@ class BannerService:
         *,
         session: AsyncSession,
         banner_repository: BannerRepository,
+        channel: BannerChannel = "web",
     ) -> BannerListResponse:
-        banners = await banner_repository.get_active_banners(session=session)
+        banners = await banner_repository.get_active_banners(session=session, channel=channel)
         return BannerListResponse(
             items=[BannerResponse.model_validate(b) for b in banners],
             total=len(banners), page=1, limit=len(banners), pages=int(bool(banners)),
@@ -70,10 +78,17 @@ class BannerService:
         banner = await banner_repository.get_by_id(session=session, banner_id=banner_id)
         if banner is None:
             return None
+        changes = data.model_dump(exclude_unset=True)
+        try:
+            BannerPublication.model_validate({
+                key: changes.get(key, getattr(banner, key)) for key in BannerPublication.model_fields
+            })
+        except ValidationError as exc:
+            raise BannerPublicationError("Проверьте даты и места показа баннера") from exc
         updated = await banner_repository.update(
             session=session,
             banner=banner,
-            **data.model_dump(exclude_unset=True),
+            **changes,
         )
         await commiter.commit()
         return BannerResponse.model_validate(updated)

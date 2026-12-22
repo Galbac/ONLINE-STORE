@@ -28,6 +28,9 @@ async def test_banner_service():
     banner = Banner(
         id=1,
         title="Свежие фрукты",
+        web_enabled=True,
+        hero_enabled=True,
+        stories_enabled=True,
         subtitle="Скидки до 30%",
         badge="Акция",
         image_url=None,

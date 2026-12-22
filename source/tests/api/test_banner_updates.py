@@ -1,4 +1,5 @@
 import os
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,7 @@ from source.db.models.banner import Banner
 from source.db.sa_commiter import SACommiter
 from source.repositories.banner import BannerRepository
 from source.schemas.pydantic.banner import BannerUpdateRequest
-from source.services.banner import BannerService
+from source.services.banner import BannerPublicationError, BannerService
 
 
 @pytest_asyncio.fixture
@@ -69,6 +70,44 @@ async def test_banner_patch_can_clear_nullable_field_in_real_postgres(banner_dat
         assert stored.title.startswith("Banner regression ")
         assert stored.sort_order == 5
         assert stored.is_active is True
+
+
+@pytest.mark.asyncio
+async def test_publication_filters_and_partial_updates(banner_database):
+    factory, banner_id = banner_database
+    async with factory() as session:
+        service, repo = BannerService(), BannerRepository()
+
+        async def edit(**changes):
+            return await service.update_banner(
+                session=session, banner_repository=repo, commiter=SACommiter(session),
+                banner_id=banner_id, data=BannerUpdateRequest(**changes),
+            )
+
+        async def visible(channel):
+            result = await service.get_active_banners(session=session, banner_repository=repo, channel=channel)
+            assert result.total == len(result.items)
+            return any(row.id == banner_id for row in result.items)
+
+        now = datetime.now(UTC)
+        assert await visible("web") and await visible("app")
+        await edit(web_enabled=False, hero_enabled=False, image_url=None)
+        assert not await visible("web") and await visible("app")
+        _, count = await repo.get_all(session=session, q=(await session.get(Banner, banner_id)).title,
+                                     page=1, limit=1, has_image=True)
+        assert count == 1
+        with pytest.raises(BannerPublicationError):
+            await edit(stories_enabled=False)
+        await edit(starts_at=now + timedelta(days=1))
+        assert not await visible("app")
+        with pytest.raises(BannerPublicationError):
+            await edit(ends_at=now)
+        await edit(starts_at=None, ends_at=now - timedelta(minutes=1))
+        assert not await visible("app")
+        await edit(ends_at=None, stories_enabled=False, web_enabled=True)
+        assert await visible("web") and not await visible("app")
+        await edit(is_active=False)
+        assert not await visible("web")
 
 
 @pytest.mark.asyncio
