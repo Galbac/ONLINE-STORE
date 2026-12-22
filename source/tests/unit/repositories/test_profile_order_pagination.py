@@ -36,3 +36,16 @@ async def test_status_counts_are_bound_to_customer_in_database_query():
     assert 'orders.user_id =' in str(compiled)
     assert compiled.params == {'user_id_1': 42}
     assert counts == {'delivered': 4, 'new': 2}
+
+
+@pytest.mark.asyncio
+async def test_order_previews_are_bounded_and_grouped_in_one_query_for_current_page():
+    orders = [SimpleNamespace(id=12, preview_images=[]), SimpleNamespace(id=8, preview_images=[])]
+    session = SimpleNamespace(execute=AsyncMock(return_value=[(8, "fruit"), (12, "milk"), (12, "bread")]))
+    await OrderRepository()._add_previews(session=session, orders=orders)
+    assert session.execute.await_count == 1
+    query = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert [12, 8] in query.params.values()
+    assert 4 in query.params.values()
+    assert "PARTITION BY" in str(query)
+    assert [o.preview_images for o in orders] == [["milk", "bread"], ["fruit"]]

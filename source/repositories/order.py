@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
 from source.db.models.order import Order
+from source.db.models.order_item import OrderItem
+from source.db.models.product import Product
 from source.db.models.payment import Payment
 from source.db.models.refund import Refund
 from source.schemas.pydantic.order import AdminOrderListItemResponse, AdminOrderListQueryParams, OrderMyListQueryParams, OrderShortResponse
@@ -410,8 +412,32 @@ class OrderRepository:
         statement = statement.order_by(desc(Order.created_date), desc(Order.id)).limit(query.limit).offset(query.offset)
         result = await session.execute(statement)
         if isinstance(query, OrderMyListQueryParams):
-            return [self._build_my_order_response(order) for order in result.scalars().all()]
+            orders = [self._build_my_order_response(order) for order in result.scalars().all()]
+            if orders:
+                await self._add_previews(session=session, orders=orders)
+            return orders
         return [self._build_order_response(order) for order in result.scalars().all()]
+
+    async def _add_previews(self, *, session: AsyncSession, orders: list[OrderShortResponse]) -> None:
+        page = {order.id: order for order in orders}
+        ranked = (
+            select(
+                OrderItem.order_id,
+                Product.preview_image_url,
+                func.row_number().over(partition_by=OrderItem.order_id, order_by=OrderItem.id).label("position"),
+            )
+            .join(Product, Product.id == OrderItem.product_id)
+            .where(OrderItem.order_id.in_(list(page)), Product.preview_image_url.is_not(None),
+                   Product.preview_image_url != "", Product.is_deleted.is_(False))
+            .subquery()
+        )
+        previews = await session.execute(
+            select(ranked.c.order_id, ranked.c.preview_image_url)
+            .where(ranked.c.position <= 4)
+            .order_by(ranked.c.order_id, ranked.c.position)
+        )
+        for order_id, url in previews:
+            page[order_id].preview_images.append(url)
 
     async def get_recent_by_user_id(
         self,

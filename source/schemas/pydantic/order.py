@@ -84,6 +84,7 @@ class OrderUnavailableItemResponse(BaseModel):
 
 
 class OrderShortResponse(BaseModel):
+    preview_images: list[str] = Field(default_factory=list, max_length=4)
     id: int
     order_number: str
     status: str

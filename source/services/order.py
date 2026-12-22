@@ -593,7 +593,7 @@ class OrderService:
             user_id=user.id,
             query_hash=query_hash,
         )
-        if cached_orders is not None:
+        if cached_orders is not None and all("preview_images" in item.model_fields_set for item in cached_orders.items):
             return cached_orders
 
         items = await order_repository.get_by_user_id(
