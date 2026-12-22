@@ -197,6 +197,7 @@ def build_pickup_point(
         working_hours="Пн-Вс 09:00–22:00",
         phone="+79990000000",
         description="Вход со стороны улицы",
+        is_warehouse=True,
         is_active=is_active,
         latitude=Decimal("55.755800"),
         longitude=Decimal("37.617300"),
@@ -648,6 +649,18 @@ async def test_current_delivery_constraints_override_a_previously_cached_quote(f
     setattr(repository.delivery_settings, field, value)
     with pytest.raises(error):
         await execute_calculate(redis_service=redis_service, delivery_settings_repository=repository)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("warehouse", [False, True])
+async def test_pickup_list_and_detail_use_warehouse_flag(warehouse: bool) -> None:
+    point = build_pickup_point(point_id=1, name="Тест", city="Москва")
+    point.is_warehouse = warehouse
+    repo = FakePickupPointRepository(pickup_points=[point])
+    result = await execute_get_pickup_points(pickup_point_repository=repo)
+    detail = await execute_get_pickup_point_by_id(pickup_point_repository=repo)
+    assert result.items[0].is_warehouse is warehouse
+    assert detail.is_warehouse is warehouse
 
 
 @pytest.mark.asyncio

@@ -317,6 +317,7 @@ class DeliveryService:
             schedule=getattr(pickup_point, "schedule", None),
             phone=pickup_point.phone,
             is_active=pickup_point.is_active,
+            is_warehouse=pickup_point.is_warehouse,
             latitude=pickup_point.latitude,
             longitude=pickup_point.longitude,
         )
