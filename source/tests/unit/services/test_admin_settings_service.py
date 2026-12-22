@@ -569,3 +569,34 @@ async def test_phone_method_is_independent_of_registration(method):
     assert result.response.phone_verification_method == method
     assert result.settings_repository.store_settings.phone_verification_method == method
     assert result.response.registration_verification_methods == ["email"]
+
+
+@pytest.mark.asyncio
+async def test_mobile_home_partial_update_preserves_order_and_hidden_sections():
+    repo = FakeSettingsRepository(build_store_settings())
+    home = {"sections": ["catalog", "collections"], "collection_ids": [11, 9], "show_banner": False}
+    first = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
+        mobile_home=home, promo_codes_enabled=False,
+    ))
+    assert not first.response.promo_codes_enabled
+    assert first.response.mobile_home.collection_ids == [11, 9]
+    second = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
+        mobile_home={"collections_title": " Вкусная неделя ", "story_seconds": 6},
+    ))
+    saved = second.response.mobile_home.model_dump()
+    assert {key: saved[key] for key in home} == home
+    assert saved["story_seconds"] == 6 and saved["collections_title"] == "Вкусная неделя"
+    assert not second.response.promo_codes_enabled
+    assert repo.updated[-1] == {"mobile_home": saved}
+
+
+@pytest.mark.parametrize("invalid", [
+    {"sections": []}, {"sections": ["popular", "popular"]}, {"sections": ["unknown"]},
+    {"story_seconds": 2}, {"story_seconds": 61}, {"story_seconds": "4"},
+    {"collection_ids": [3, 3]}, {"collection_ids": [False]}, {"collection_ids": [0]},
+    {"collection_ids": list(range(1, 26))}, {"discounts_title": " "}, {"popular_title": "a" * 41},
+    {"show_banner": None}, {"shelf_limit": 0}, {"shelf_limit": 25}, {"extra_field": True},
+])
+def test_mobile_home_rejects_invalid_layout(invalid):
+    with pytest.raises(ValidationError):
+        AdminSettingsUpdateRequest(mobile_home=invalid)

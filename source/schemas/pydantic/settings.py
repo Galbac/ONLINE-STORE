@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
-from source.schemas.pydantic.constraints import MoneyAmount
+from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount
 from source.utils.schedule import DAY_NAMES
 from source.utils.user_profile import validate_email, validate_phone
 
@@ -120,7 +120,40 @@ class LegalDocumentLinks(BaseModel):
         return "/personal-data-consent"
 
 
+HomeSection = Literal["shortcuts", "account", "stories", "collections", "discounts", "popular", "catalog"]
+
+
+class MobileHomeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+    show_banner: bool = True
+    story_seconds: int = Field(default=12, ge=3, le=60)
+    sections: list[HomeSection] = Field(
+        default_factory=lambda: ["shortcuts", "account", "stories", "collections", "discounts", "popular", "catalog"],
+        min_length=1, max_length=7,
+    )
+    collection_ids: list[DatabaseId] = Field(default_factory=list, max_length=24)
+    collections_title: str = Field(default="Подборки", min_length=1, max_length=40)
+    discounts_title: str = Field(default="Выгодная полка", min_length=1, max_length=40)
+    popular_title: str = Field(default="Популярное", min_length=1, max_length=40)
+    shelf_limit: int = Field(default=12, ge=1, le=24)
+
+    @model_validator(mode="after")
+    def unique_items(self) -> "MobileHomeSettings":
+        if len(set(self.sections)) != len(self.sections):
+            raise ValueError("Разделы витрины не должны повторяться")
+        if len(set(self.collection_ids)) != len(self.collection_ids):
+            raise ValueError("Выберите каждую категорию только один раз")
+        return self
+
+
+def mobile_home_settings(store) -> MobileHomeSettings:
+    return MobileHomeSettings.model_validate(getattr(store, "mobile_home", None) or {})
+
+
 class AdminSettingsResponse(LegalDocumentLinks):
+    mobile_home: MobileHomeSettings = Field(default_factory=MobileHomeSettings)
+    promo_codes_enabled: bool = True
     customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     legal_name: str | None = None
     inn: str | None = None
@@ -155,6 +188,8 @@ class AdminSettingsResponse(LegalDocumentLinks):
 
 
 class AdminSettingsUpdateRequest(BaseModel):
+    mobile_home: MobileHomeSettings = Field(default_factory=MobileHomeSettings)
+    promo_codes_enabled: bool = Field(default=True, strict=True)
     customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     model_config = ConfigDict(extra="forbid")
 

@@ -158,3 +158,16 @@ async def test_unconfigured_hours_and_missing_promotions_are_hidden():
     assert response.current_status_text is None
     assert not response.is_open_now
     assert not response.promo_codes_enabled
+
+
+@pytest.mark.asyncio
+async def test_public_settings_return_saved_mobile_layout():
+    store = StoreSettings(shop_name="Победа", promo_codes_enabled=False, mobile_home={
+        "show_banner": False, "sections": ["catalog", "account"], "story_seconds": 20,
+    })
+    repo = AsyncMock()
+    repo.get_or_create_default.return_value = (store, False)
+    result = await unwrap(get_public_store_settings)(session=AsyncMock(), settings_repository=repo)
+    assert result.mobile_home.sections == ["catalog", "account"]
+    assert result.mobile_home.story_seconds == 20
+    assert not result.mobile_home.show_banner

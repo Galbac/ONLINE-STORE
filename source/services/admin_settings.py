@@ -3,7 +3,7 @@ import json
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
 from source.errors.settings import EmptyAdminSettingsUpdateError
-from source.schemas.pydantic.settings import CustomerAuthSettings, customer_auth_settings, AdminSettingsResponse, AdminSettingsUpdateRequest, DayScheduleItem
+from source.schemas.pydantic.settings import mobile_home_settings, CustomerAuthSettings, customer_auth_settings, AdminSettingsResponse, AdminSettingsUpdateRequest, DayScheduleItem
 from source.services.admin_auth import STAFF_ROLES
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.redis import RedisService
@@ -100,6 +100,10 @@ class AdminSettingsService:
         store_settings, _store_created = await settings_repository.get_or_create_default(session=session)
         delivery_settings, _delivery_created = await delivery_settings_repository.get_or_create_default(session=session)
 
+        if "mobile_home" in update_fields:
+            current_home = mobile_home_settings(store_settings).model_dump()
+            update_fields["mobile_home"] = current_home | update_fields["mobile_home"]
+
         if "customer_auth" in update_fields:
             update_fields["registration_verification_methods"] = data.customer_auth.website.registration
         elif "registration_verification_methods" in update_fields and getattr(store_settings, "customer_auth", None):
@@ -111,6 +115,7 @@ class AdminSettingsService:
             validate_free_delivery_threshold(update_fields["min_order_amount"], delivery_settings.free_from_amount)
 
         store_fields = {
+            "mobile_home", "promo_codes_enabled",
             "customer_auth", "legal_name", "inn", "ogrn", "phone_verification_method", "registration_verification_methods",
             "shop_name",
             "phone",
@@ -242,6 +247,8 @@ class AdminSettingsService:
         working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
         return AdminSettingsResponse(
+            mobile_home=mobile_home_settings(store_settings),
+            promo_codes_enabled=getattr(store_settings, "promo_codes_enabled", True) is not False,
             legal_name=getattr(store_settings, "legal_name", None),
             inn=getattr(store_settings, "inn", None),
             ogrn=getattr(store_settings, "ogrn", None),

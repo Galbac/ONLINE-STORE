@@ -6,7 +6,7 @@ from source.repositories.promo_code import PromoCodeRepository
 from source.repositories.settings import SettingsRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
 from source.schemas.pydantic.public_settings import PublicStoreSettingsResponse
-from source.schemas.pydantic.settings import customer_auth_settings, DayScheduleItem
+from source.schemas.pydantic.settings import mobile_home_settings, customer_auth_settings, DayScheduleItem
 from source.utils.schedule import calculate_schedule_status, format_schedule_summary, normalize_schedule
 
 router = APIRouter(tags=["settings"])
@@ -49,6 +49,7 @@ async def get_public_store_settings(
 
     return PublicStoreSettingsResponse(
         phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
+        mobile_home=mobile_home_settings(store_settings),
         customer_auth=customer_auth_settings(store_settings),
         registration_verification_methods=getattr(store_settings, "registration_verification_methods", None) or ["email"],
         shop_name=store_settings.shop_name,
