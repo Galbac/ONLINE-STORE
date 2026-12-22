@@ -32,7 +32,7 @@ async def catalog(address_database, staff_api):
         products = [
             Product(name=f"{marker} {index}", slug=f"{marker}-{index}", category_id=category.id,
                     article=article, price=210, old_price=250, unit="шт", stock_quantity=7, is_available=index != 1)
-            for index, article in enumerate([str(uuid4().int), marker + "²", marker + "-other"])
+            for index, article in enumerate([str(uuid4().int), marker + "-²", marker + "-other"])
         ]
         products[0].unit = "кг"
         products[0].product_type = "weight"
@@ -121,6 +121,7 @@ async def test_numeric_article_is_not_limited_to_a_database_id(catalog):
         ("/search/suggestions", {"q": product.article}, "products"),
     ]:
         assert [row["id"] for row in (await get(path, **params))[key]] == [product.id]
+    assert [row["id"] for row in (await get("/search", q=category.name + "-²"))["items"]] == [products[1].id]
     for query in ("22²", "9" * 100):
         assert (await get("/search", q=query))["items"] == []
     assert (await get("/search", q=f"арт. {product.id}"))["items"][0]["id"] == product.id
@@ -253,3 +254,78 @@ async def test_store_related_items_are_filtered_before_the_limit(catalog, addres
         await session.commit()
     detail = await get(f"/{products[0].id}", with_similar=True)
     assert [(item["id"], Decimal(item["price"])) for item in detail["similar"]] == [(products[-1].id, 90)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sort", ["name_asc", "name_desc"])
+async def test_search_name_sort_matches_catalog_across_pages(catalog, sort):
+    get, category, products, _ = catalog
+    expected = sorted([item.name for item in products[:2]], reverse=sort == "name_desc")
+    for page, name in enumerate(expected, 1):
+        result = await get("/search", q=category.name, sort=sort, limit=1, page=page)
+        assert [item["name"] for item in result["items"]] == [name]
+
+
+@pytest.mark.asyncio
+async def test_food_label_survives_admin_edit_and_public_cache(catalog, staff_api):
+    get, _, products, _ = catalog
+    api, admin = staff_api
+    item = products[0]
+    endpoint = f"/api/admin/products/{item.id}"
+    assert (await get(f"/{item.id}")).get("food_info") is None
+    label = {"basis": "100 мл", "kcal": "47", "fat": "0", "protein": "3.2", "ingredients": "Молоко"}
+    for payload in ({"food_info": label}, {"description": "Свежее молоко"}):
+        status, response = await call(api, endpoint, "PATCH", payload, admin)
+        assert status == 200, response
+        detail = await get(f"/{item.id}")
+        assert {k: detail["food_info"][k] for k in label} == label
+    status, admin_detail = await call(api, endpoint, token=admin)
+    assert status == 200 and admin_detail["food_info"]["fat"] == "0"
+    for invalid in ({"protein": -1}, {"fat": 101}, {"carbs": "0.001"}, {"basis": "кг"}, {"brand": " "}):
+        status, _ = await call(api, endpoint, "PATCH", {"food_info": invalid}, admin)
+        assert status in (400, 422)
+    assert (await get(f"/{item.id}"))["food_info"]["protein"] == "3.2"
+    status, _ = await call(api, endpoint, "PATCH", {"food_info": None}, admin)
+    assert status == 200
+    assert (await get(f"/{item.id}")).get("food_info") is None
+
+
+@pytest.mark.asyncio
+async def test_exact_barcode_preserves_zero_and_respects_store(catalog, address_database, staff_api):
+    get, _, products, store = catalog
+    factory, _ = address_database
+    code = "00" + str(uuid4().int)[:11]
+    async with factory() as session:
+        for index, suffix in enumerate(("", "1", "2")):
+            row = await session.get(Product, products[index].id)
+            row.barcode = code + suffix
+        await session.commit()
+    assert [i["id"] for i in (await get(barcode=code))["items"]] == [products[0].id]
+    assert (await get(barcode=code[1:]))["total"] == 0
+    assert (await get(barcode=code + "2"))["total"] == 0
+    for invalid in ("", "123", "12345A", "1" * 33):
+        status, _ = await call(staff_api[0], "/api/products?" + urlencode({"store_id": store, "barcode": invalid}))
+        assert status == 400
+
+
+@pytest.mark.asyncio
+async def test_store_label_filters_and_facets_follow_admin_updates(catalog, staff_api):
+    get, category, products, _ = catalog
+    api, admin = staff_api
+    endpoint = f"/api/admin/products/{products[0].id}"
+    brand = "Марка" + uuid4().hex[:6]
+    assert (await get("/facets", category_id=category.id))["brands"] == []
+    for confirmed in (True, False, None):
+        info = {"brand": brand, "gluten_free": confirmed}
+        status, response = await call(api, endpoint, "PATCH", {"food_info": info}, admin)
+        assert status == 200, response
+        facets = await get("/facets", category_id=category.id)
+        assert facets["brands"] == [brand]
+        assert facets["has_gluten_free"] is (confirmed is True)
+        for path, query in [("", {}), ("/search", {"q": category.name})]:
+            assert (await get(path, brand=brand, **query))["total"] == 1
+            assert (await get(path, brand=brand[:-1], **query))["total"] == 0
+            for flag in (True, False):
+                data = await get(path, category_id=category.id, gluten_free=flag, **query)
+                assert data["total"] == int(confirmed is flag)
+    assert (await get("/search", q=brand))["items"][0]["id"] == products[0].id

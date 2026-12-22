@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -21,6 +21,7 @@ class Product(IdBigIntPkMixin, CreateUpdateMixin, Base):
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source: Mapped[str | None] = mapped_column(String(50), index=True)
     description: Mapped[str | None] = mapped_column(Text)
+    food_info: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     search_keywords: Mapped[str | None] = mapped_column(Text)
     preview_image_url: Mapped[str | None] = mapped_column(String(500))
     unit: Mapped[str] = mapped_column(String(20), nullable=False)

@@ -266,6 +266,7 @@ class AdminProductService:
             name=data.name,
             slug=slug,
             description=data.description,
+            food_info=data.food_info.model_dump(mode="json", exclude_none=True) if data.food_info else None,
             category_id=data.category_id,
             price=data.price,
             old_price=data.old_price,
@@ -309,6 +310,7 @@ class AdminProductService:
             name=product.name,
             slug=product.slug,
             description=product.description,
+            food_info=getattr(product, "food_info", None),
             category_id=product.category_id,
             price=product.price,
             old_price=product.old_price,
@@ -369,6 +371,7 @@ class AdminProductService:
             name=product.name,
             slug=product.slug,
             description=product.description,
+            food_info=getattr(product, "food_info", None),
             category_id=product.category_id,
             price=product.price,
             old_price=product.old_price,
@@ -430,6 +433,8 @@ class AdminProductService:
         self._check_update_permission(user=user, permission_service=permission_service)
 
         update_fields = data.model_dump(exclude_unset=True, exclude={"seo"})
+        if data.food_info is not None:
+            update_fields["food_info"] = data.food_info.model_dump(mode="json", exclude_none=True)
         if not update_fields:
             raise ValueError("Не передано ни одного поля для обновления")
 

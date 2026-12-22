@@ -377,6 +377,7 @@ class ProductRepository:
         statement = select(
             func.count(case(((old_price.is_not(None)) & (old_price > price), 1))).label("discount_count"),
             func.count(case((Product.is_halal.is_(True), 1))).label("halal_count"),
+            func.count(case((Product.food_info["gluten_free"].as_boolean().is_(True), 1))).label("gluten_free_count"),
             func.coalesce(func.min(price), Decimal("0.00")).label("min_price"),
             func.coalesce(func.max(price), Decimal("0.00")).label("max_price"),
             func.count(Product.id).label("total_count"),
@@ -395,7 +396,13 @@ class ProductRepository:
         min_price = Decimal(str(result.min_price or "0.00"))
         max_price = Decimal(str(result.max_price or "0.00"))
 
+        brand = Product.food_info["brand"].as_string()
+        brands = await session.scalars(
+            statement.with_only_columns(brand).where(brand.is_not(None)).distinct().order_by(brand)
+        )
         return ProductFacetsResponse(
+            brands=list(brands),
+            has_gluten_free=result.gluten_free_count > 0,
             has_discounts=discount_count > 0,
             discount_count=discount_count,
             has_halal=halal_count > 0,
@@ -433,6 +440,10 @@ class ProductRepository:
             statement = statement.where(
                 (old_price.is_(None)) | (old_price <= price),
             )
+        if query.brand is not None:
+            statement = statement.where(Product.food_info["brand"].as_string() == query.brand)
+        if query.gluten_free is not None:
+            statement = statement.where(Product.food_info["gluten_free"].as_boolean().is_(query.gluten_free))
         if query.product_type is not None:
             statement = statement.where(Product.product_type == query.product_type)
         if query.tag is not None:
@@ -450,6 +461,8 @@ class ProductRepository:
                     | text_matches(Product.description, tag_val)
                     | text_matches(Product.search_keywords, tag_val)
                 )
+        if query.barcode is not None:
+            statement = statement.where(Product.barcode == query.barcode)
         if query.article is not None:
             article_val = query.article.strip()
             clean_val = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", article_val, flags=re.IGNORECASE).strip()
@@ -483,6 +496,7 @@ class ProductRepository:
         search_conditions = [
             catalog_matches(Category.name, query.q),
             catalog_matches(Product.name, query.q),
+            catalog_matches(Product.food_info["brand"].as_string(), query.q),
             catalog_matches(Product.description, query.q),
             text_matches(Product.article, query.q),
             text_matches(Product.barcode, query.q),
@@ -520,6 +534,10 @@ class ProductRepository:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
             statement = statement.where(price <= query.max_price)
+        if query.brand is not None:
+            statement = statement.where(Product.food_info["brand"].as_string() == query.brand)
+        if query.gluten_free is not None:
+            statement = statement.where(Product.food_info["gluten_free"].as_boolean().is_(query.gluten_free))
         if query.product_type is not None:
             statement = statement.where(Product.product_type == query.product_type)
         if query.tag is not None:
@@ -550,6 +568,8 @@ class ProductRepository:
                 return statement.order_by(desc(Product.created_date), Product.name.asc())
             case "popular":
                 return statement.order_by(Product.popularity.desc(), Product.name.asc())
+            case "name_asc" | "name_desc":
+                return self._apply_sort(statement, sort=query.sort, store_id=query.store_id).order_by(Product.id)
             case "relevance" | _:
                 clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", query.q, flags=re.IGNORECASE).strip()
                 relevance_cases = [
@@ -1275,6 +1295,7 @@ class ProductRepository:
             slug=product.slug,
             article=product.article,
             description=product.description,
+            food_info=getattr(product, "food_info", None),
             category=product_category,
             price=product.price,
             old_price=product.old_price,

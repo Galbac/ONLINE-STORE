@@ -7,7 +7,7 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage, ProductQuantity
-from source.schemas.pydantic.product import ProductType
+from source.schemas.pydantic.product import FoodInfo, ProductType
 
 
 AdminProductSort = Literal["newest", "name_asc", "price_asc", "stock_asc", "views_desc", "views_asc"]
@@ -98,6 +98,7 @@ class AdminProductCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=255)
     slug: str = Field(min_length=2, max_length=255)
     description: str | None = None
+    food_info: FoodInfo | None = None
     category_id: DatabaseId = Field(ge=1)
     price: MoneyAmount = Field(gt=0)
     old_price: MoneyAmount | None = Field(default=None, gt=0)
@@ -159,6 +160,7 @@ class AdminProductUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=255)
     slug: str | None = Field(default=None, min_length=2, max_length=255)
     description: str | None = None
+    food_info: FoodInfo | None = None
     category_id: DatabaseId | None = Field(default=None, ge=1)
     price: MoneyAmount | None = Field(default=None, gt=0)
     old_price: MoneyAmount | None = Field(default=None, gt=0)
@@ -309,6 +311,7 @@ class AdminProductDetailResponse(BaseModel):
     name: str
     slug: str
     description: str | None = None
+    food_info: FoodInfo | None = None
     category_id: int | None = None
     price: Decimal
     old_price: Decimal | None = None
