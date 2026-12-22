@@ -31,6 +31,8 @@ async def banner_database():
                 title="Banner regression " + uuid4().hex,
                 subtitle="Subtitle",
                 badge="Badge",
+                button_text="К товарам",
+                mobile_image_url="/media/banner/mobile.png",
                 image_url="/images/banner.png",
                 link="/catalog",
                 sort_order=5,
@@ -49,7 +51,7 @@ async def banner_database():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("field", ["subtitle", "badge", "image_url", "link"])
+@pytest.mark.parametrize("field", ["subtitle", "badge", "image_url", "link", "mobile_image_url", "button_text"])
 async def test_banner_patch_can_clear_nullable_field_in_real_postgres(banner_database, field):
     factory, banner_id = banner_database
     async with factory() as session:

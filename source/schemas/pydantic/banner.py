@@ -12,6 +12,8 @@ class BannerResponse(BaseModel):
     subtitle: str | None = None
     badge: str | None = None
     image_url: str | None = None
+    mobile_image_url: str | None = None
+    button_text: str | None = None
     link: str | None = None
     bg_color: str = "#059669"
     sort_order: int = 0
@@ -23,12 +25,14 @@ class BannerResponse(BaseModel):
 
 class BannerCreateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    validate_urls = field_validator("link", "image_url")(validate_public_link)
+    validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
     title: str = Field(min_length=1, max_length=255)
     subtitle: str | None = Field(default=None, max_length=255)
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
+    mobile_image_url: str | None = Field(default=None, max_length=500)
+    button_text: str | None = Field(default=None, min_length=1, max_length=32)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str = Field(default="#059669", max_length=50)
     sort_order: int = Field(default=0, ge=0, le=2**31 - 1)
@@ -37,12 +41,14 @@ class BannerCreateRequest(BaseModel):
 
 class BannerUpdateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    validate_urls = field_validator("link", "image_url")(validate_public_link)
+    validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
     subtitle: str | None = Field(default=None, max_length=255)
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
+    mobile_image_url: str | None = Field(default=None, max_length=500)
+    button_text: str | None = Field(default=None, min_length=1, max_length=32)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str | None = Field(default=None, max_length=50)
     sort_order: int | None = Field(default=None, ge=0, le=2**31 - 1)
