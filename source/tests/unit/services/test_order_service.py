@@ -23,6 +23,7 @@ from source.errors.auth import (
     PhoneVerificationRequiredError,
     OrderMaintenanceError,
     OrderPaymentMethodUnavailableError,
+    OrderDeliveryPriceChangedError,
     RepeatOrderUnavailableError,
 )
 from source.repositories.order import ACTIVE_ORDER_STATUSES
@@ -544,6 +545,7 @@ def build_order_item():
 
 async def execute_create_order(
     *,
+    expected_delivery_price=None,
     delivery_type="delivery",
     payment_method="on_delivery",
     items=None,
@@ -592,6 +594,7 @@ async def execute_create_order(
         redis_service=redis_service,
         user=user,
         data=OrderCreateRequest(
+            expected_delivery_price=expected_delivery_price,
             delivery_type=delivery_type,
             payment_method=payment_method,
             delivery_date=delivery_date,
@@ -815,6 +818,18 @@ async def execute_cancel_order(
         cart_cache_service=cart_cache_service,
         notification_service=notification_service,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method, price", [("pickup", "0"), ("delivery", "250.00")])
+async def test_order_checks_delivery_price_before_reservation(method, price):
+    product = build_product()
+    stock = product.stock_quantity, product.reserved_quantity
+    with pytest.raises(OrderDeliveryPriceChangedError):
+        await execute_create_order(product=product, delivery_type=method, expected_delivery_price="199")
+    assert (product.stock_quantity, product.reserved_quantity) == stock
+    result = await execute_create_order(product=product, delivery_type=method, expected_delivery_price=price)
+    assert result.response.delivery_price == Decimal(price)
 
 
 @pytest.mark.asyncio

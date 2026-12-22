@@ -21,7 +21,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.errors.auth import OrderPriceChangedError
+from source.errors.auth import OrderDeliveryPriceChangedError, OrderPriceChangedError
 from source.api.dependencies import select_store_context
 from source.api.dependencies import get_current_user
 from source.common.commiter import Commiter
@@ -544,7 +544,9 @@ async def create_order(
     loyalty_repository: FromDishka[LoyaltyRepository] = None,
     loyalty_service: FromDishka[LoyaltyService] = None,
 ) -> OrderCreateResponse:
-    request_hash = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    # Сохраняем хеш повторных запросов клиентов, выпущенных до проверки тарифа.
+    exclude = {"expected_delivery_price"} if body.expected_delivery_price is None else set()
+    request_hash = hashlib.sha256(body.model_dump_json(exclude=exclude).encode()).hexdigest()
     if idempotency_key:
         if len(idempotency_key) > 128:
             raise HTTPException(status_code=400, detail="Слишком длинный ключ оформления заказа")
@@ -720,6 +722,11 @@ async def create_order(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Не удалось проверить цены и остатки в магазине. Повторите оформление позже",
         ) from error
+    except OrderDeliveryPriceChangedError:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"code": "DELIVERY_PRICE_CHANGED", "detail": "Стоимость получения изменилась. Проверьте сумму заново"},
+        )
     except OrderPriceChangedError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

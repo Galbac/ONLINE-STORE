@@ -295,6 +295,10 @@ class OrderUnavailableItemsError(Exception):
         self.items = items
 
 
+class OrderDeliveryPriceChangedError(Exception):
+    pass
+
+
 class OrderPriceChangedError(Exception):
     pass
 

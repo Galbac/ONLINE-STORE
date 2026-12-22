@@ -11,6 +11,7 @@ from source.utils.delivery import validate_future_date
 
 class OrderCreateRequest(BaseModel):
     expected_cart_total: MoneyAmount | None = Field(default=None, ge=0)
+    expected_delivery_price: MoneyAmount | None = Field(default=None, ge=0)
     delivery_type: str = Field(pattern="^(delivery|pickup)$")
     payment_method: str = Field(pattern="^(online|on_delivery|sbp)$")
     address_id: DatabaseId | None = Field(default=None, gt=0)

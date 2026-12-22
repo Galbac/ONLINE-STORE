@@ -4,7 +4,7 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-from source.errors.auth import OrderPriceChangedError
+from source.errors.auth import OrderDeliveryPriceChangedError, OrderPriceChangedError
 from source.utils.money import validate_calculated_amount
 from source.services.store_catalog import StoreCatalogService
 from source.repositories.discount import DiscountRepository
@@ -884,6 +884,8 @@ class OrderService:
         if cart_snapshot.final_price < minimum:
             raise DeliveryMinOrderAmountError(min_amount=minimum, current_amount=cart_snapshot.final_price)
         delivery_price = delivery_calculation.delivery_price
+        if data.expected_delivery_price is not None and data.expected_delivery_price != delivery_price:
+            raise OrderDeliveryPriceChangedError
         final_price = calculate_order_totals(
             subtotal=cart_snapshot.subtotal,
             discount_amount=cart_snapshot.discount_amount,
