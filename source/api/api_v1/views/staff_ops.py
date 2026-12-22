@@ -155,7 +155,7 @@ async def start_order_assembly(
     )
     notify_customer = await customer_notification_enabled(session=session, event="order_status")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=f"Заказ {order.order_number}: сборка началась", message="Собираем ваш заказ.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status", title=f"Заказ {order.order_number}: сборка началась", message="Собираем ваш заказ.")
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
@@ -217,7 +217,7 @@ async def complete_order_assembly(
     message = f"Заказ {order.order_number} собран." if order.delivery_type != "pickup" else f"Заказ {order.order_number} собран и ждёт вас в пункте выдачи."
     notify_customer = await customer_notification_enabled(session=session, event="order_status")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, type="order_status", title=title, message=message)
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status", title=title, message=message)
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
@@ -325,7 +325,7 @@ async def take_order_delivery(
     )
     notify_customer = await customer_notification_enabled(session=session, event="delivery")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Курьер в пути с заказом {order.order_number}", message=f"Курьер {current_user.name} выехал к вам.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=f"Курьер в пути с заказом {order.order_number}", message=f"Курьер {current_user.name} выехал к вам.")
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
@@ -413,7 +413,7 @@ async def mark_order_delivered(
     )
     notify_customer = await customer_notification_enabled(session=session, event="delivery")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, type="delivery", title=f"Заказ {order.order_number} доставлен", message=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=f"Заказ {order.order_number} доставлен", message=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.")
 
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)

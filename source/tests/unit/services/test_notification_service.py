@@ -143,6 +143,7 @@ def build_notification(
 ):
     return SimpleNamespace(
         id=notification_id,
+        order_id=101,
         user_id=user_id,
         type=type,
         title="Заказ собирается",
@@ -272,6 +273,7 @@ async def test_mark_as_read_success() -> None:
     )
 
     assert response.is_read is True
+    assert response.order_id == 101
     assert response.read_at == datetime(2026, 5, 12, 11)
     assert redis_service.deleted_patterns == []
     assert redis_service.values["notifications:1:test"] == "{}"

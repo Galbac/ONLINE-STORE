@@ -32,6 +32,7 @@ class NotificationQueryParams(BaseModel):
 
 class NotificationResponse(BaseModel):
     id: int
+    order_id: int | None = None
     type: str
     title: str
     message: str

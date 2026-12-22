@@ -86,6 +86,7 @@ class NotificationRepository:
     def _build_response(self, notification: Notification) -> NotificationResponse:
         return NotificationResponse(
             id=notification.id,
+            order_id=notification.order_id,
             type=notification.type,
             title=notification.title,
             message=notification.message,

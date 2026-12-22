@@ -402,6 +402,7 @@ class NotificationService:
         notification = await notification_repository.mark_as_read(session=session, notification=notification)
         return NotificationResponse(
             id=notification.id,
+            order_id=notification.order_id,
             type=notification.type,
             title=notification.title,
             message=notification.message,
@@ -513,7 +514,7 @@ class NotificationService:
             return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
-                session=session, user_id=order.user_id, type="order_status",
+                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
                 title=f"Заказ {order.order_number} оформлен",
                 message=f"Заказ принят. Сумма: {order.final_price} ₽.",
             )
@@ -548,7 +549,7 @@ class NotificationService:
             return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
-                session=session, user_id=order.user_id, type="order_status",
+                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
                 title=f"Заказ {order.order_number} отменён",
                 message=(f"Причина: {order.cancel_reason}" if getattr(order, "cancel_reason", None) else "Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата."),
             )
@@ -587,6 +588,7 @@ class NotificationService:
         await notification_repository.create(
             session=session,
             user_id=order.user_id,
+            order_id=getattr(order, "id", None),
             type="order_status",
             title=title,
             message=message,
@@ -651,6 +653,7 @@ class NotificationService:
         await notification_repository.create(
             session=session,
             user_id=order.user_id,
+            order_id=getattr(order, "id", None),
             type="order_status",
             title=title,
             message=message,
@@ -690,7 +693,7 @@ class NotificationService:
             return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
-                session=session, user_id=order.user_id, type="payment",
+                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                 title=f"Оплата заказа {order.order_number} прошла",
                 message=f"Получена оплата {order.final_price} ₽.",
             )
@@ -726,7 +729,7 @@ class NotificationService:
             return
         if session is not None and notification_repository is not None:
             await notification_repository.create(
-                session=session, user_id=order.user_id, type="payment",
+                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                 title=f"Возврат по заказу {order.order_number} оформлен",
                 message="Средства поступят в соответствии со сроками вашего банка.",
             )

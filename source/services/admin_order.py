@@ -686,6 +686,7 @@ class AdminOrderService:
                 await notification_repository.create(
                     session=session,
                     user_id=order.user_id,
+                    order_id=getattr(order, "id", None),
                     type="order_status",
                     title=f"Заказ {order.order_number} отменён",
                     message=(f"Причина: {order.cancel_reason}" if order.cancel_reason else "Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата."),

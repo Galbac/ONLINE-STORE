@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 @pytest.mark.parametrize('commit_fails', [False, True])
 async def test_notification_read_invalidates_after_commit_and_preserves_cache_on_failure(commit_fails):
     now = datetime(2026, 11, 28, tzinfo=timezone.utc)
-    notification = SimpleNamespace(id=7, user_id=11, type='order_status', title='Заказ', message='Собирается', is_read=False, read_at=None, created_date=now)
+    notification = SimpleNamespace(id=7, user_id=11, order_id=None, type='order_status', title='Заказ', message='Собирается', is_read=False, read_at=None, created_date=now)
     original = NotificationListResponse(items=[NotificationResponse(id=7, type=notification.type, title=notification.title, message=notification.message, is_read=False, read_at=None, created_at=now)], total=1, unread_count=1, page=1, limit=20, pages=1)
     values = {'notifications:11:warm': original.model_dump_json(), 'notifications:12:warm': 'foreign-cache'}
     events = []

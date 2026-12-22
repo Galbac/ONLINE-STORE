@@ -623,7 +623,7 @@ class PaymentService:
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                     await notification_repository.create(
-                        session=session, user_id=order.user_id, type="payment",
+                        session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                         title=f"Оплата заказа {order.order_number} прошла",
                         message=f"Получена оплата {order.final_price} ₽.",
                     )
@@ -796,7 +796,7 @@ class PaymentService:
                         await OneCIntegrationService().mark_order_pending_sync(order=order)
                         if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                             await notification_repository.create(
-                                session=session, user_id=order.user_id, type="payment",
+                                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                                 title=f"Оплата заказа {order.order_number} прошла",
                                 message=f"Получена оплата {order.final_price} ₽.",
                             )
@@ -918,7 +918,7 @@ class PaymentService:
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                     await notification_repository.create(
-                        session=session, user_id=order.user_id, type="payment",
+                        session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                         title=f"Оплата заказа {order.order_number} прошла",
                         message=f"Получена оплата {order.final_price} ₽.",
                     )

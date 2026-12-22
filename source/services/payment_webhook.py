@@ -334,6 +334,7 @@ class PaymentWebhookService:
             await notification_repository.create(
                 session=session,
                 user_id=order.user_id,
+                order_id=getattr(order, "id", None),
                 type="payment",
                 title=f"Не удалось оплатить заказ {order.order_number}",
                 message="Платёж не прошёл или был отменён. Откройте заказ, чтобы проверить статус и выбрать способ оплаты.",
@@ -359,6 +360,7 @@ class PaymentWebhookService:
             await notification_repository.create(
                 session=session,
                 user_id=order.user_id,
+                order_id=getattr(order, "id", None),
                 type="payment",
                 title=f"Возврат по заказу {order.order_number} выполнен",
                 message="Платёжная система подтвердила возврат средств.",
