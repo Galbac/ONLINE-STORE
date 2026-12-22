@@ -33,6 +33,8 @@ class DeliveryOptionsResponse(BaseModel):
 
 
 class AdminDeliverySettingsResponse(BaseModel):
+    delivery_title: str = "Доставка"
+    pickup_title: str = "Самовывоз"
     delivery_enabled: bool
     pickup_enabled: bool
     min_order_amount: Decimal
@@ -47,6 +49,8 @@ class AdminDeliverySettingsResponse(BaseModel):
 
 
 class AdminDeliverySettingsUpdateRequest(BaseModel):
+    delivery_title: str | None = Field(default=None, min_length=1, max_length=255)
+    pickup_title: str | None = Field(default=None, min_length=1, max_length=255)
     delivery_enabled: bool | None = None
     pickup_enabled: bool | None = None
     min_order_amount: MoneyAmount | None = None
@@ -57,6 +61,13 @@ class AdminDeliverySettingsUpdateRequest(BaseModel):
     pickup_comment: str | None = Field(default=None, max_length=1000)
     default_city: str | None = Field(default=None, max_length=100)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
+
+    @field_validator("delivery_title", "pickup_title", mode="before")
+    @classmethod
+    def normalize_title(cls, value: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Укажите название способа получения")
+        return " ".join(value.split())
 
     @field_validator("delivery_comment", "pickup_comment", "default_city", mode="before")
     @classmethod

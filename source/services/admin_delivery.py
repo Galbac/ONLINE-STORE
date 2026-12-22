@@ -750,6 +750,8 @@ class AdminDeliveryService:
 
     def _build_response(self, *, delivery_settings) -> AdminDeliverySettingsResponse:
         return AdminDeliverySettingsResponse(
+            delivery_title=delivery_settings.delivery_title,
+            pickup_title=delivery_settings.pickup_title,
             delivery_enabled=delivery_settings.delivery_enabled,
             pickup_enabled=delivery_settings.pickup_enabled,
             min_order_amount=delivery_settings.min_order_amount,

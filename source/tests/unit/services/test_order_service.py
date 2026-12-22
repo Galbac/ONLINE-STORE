@@ -618,7 +618,7 @@ async def execute_create_order(
         promo_code_service=PromoCodeService(),
         delivery_service=DeliveryService(),
         settings_repository=FakeSettingsRepository(store_settings),
-        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings or SimpleNamespace(delivery_enabled=True, pickup_enabled=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
+        delivery_settings_repository=FakeDeliverySettingsRepository(delivery_settings or SimpleNamespace(delivery_enabled=True, pickup_enabled=True, has_time_slots=True, min_order_amount=Decimal("0"), base_price=Decimal("250.00"), free_from_amount=Decimal("3000.00"))),
         delivery_zone_repository=delivery_zone_repository or FakeDeliveryZoneRepository(),
         delivery_zone_service=DeliveryZoneService(),
         delivery_cache_service=delivery_cache_service or DeliveryCacheService(),
@@ -1656,7 +1656,7 @@ async def test_order_rejects_addresses_without_a_delivery_zone():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["wrong_weekday", "elapsed_today", "wrong_method", "pickup_only_slot"])
+@pytest.mark.parametrize("case", ["wrong_weekday", "elapsed_today", "wrong_method", "pickup_only_slot", "disabled"])
 async def test_create_order_rejects_unavailable_slot_before_reserving_stock(case) -> None:
     from source.config.settings import settings
 
@@ -1666,7 +1666,10 @@ async def test_create_order_rejects_unavailable_slot_before_reserving_stock(case
         id=22, is_active=True, delivery_type="delivery", pickup_point_id=None,
         weekdays="0,1,2,3,4,5,6", start_time=time(10), end_time=time(12), orders_limit=10,
     )
-    if case == "wrong_weekday":
+    config = None
+    if case == "disabled":
+        config = SimpleNamespace(has_time_slots=False)
+    elif case == "wrong_weekday":
         slot.weekdays = str((delivery_date.weekday() + 1) % 7)
     elif case == "elapsed_today":
         delivery_date = today
@@ -1679,7 +1682,7 @@ async def test_create_order_rejects_unavailable_slot_before_reserving_stock(case
     stock_before = (product.stock_quantity, product.reserved_quantity)
 
     with pytest.raises(DeliveryTimeSlotUnavailableError):
-        await execute_create_order(product=product, delivery_date=delivery_date, time_slot=slot)
+        await execute_create_order(product=product, delivery_date=delivery_date, time_slot=slot, delivery_settings=config)
 
     assert (product.stock_quantity, product.reserved_quantity) == stock_before
 

@@ -326,6 +326,8 @@ def build_delivery_settings(
         base_price=Decimal("250.00"),
         free_from_amount=Decimal("3000.00"),
         has_time_slots=True,
+        delivery_title="Доставка",
+        pickup_title="Самовывоз",
         delivery_description="Доставка по городу",
         pickup_description=pickup_comment,
         default_city="Москва",
@@ -380,6 +382,7 @@ def build_pickup_point(
 ):
     return SimpleNamespace(
         id=point_id,
+        is_warehouse=True,
         external_1c_id=None,
         name=name,
         city=city,
@@ -787,6 +790,21 @@ async def update_settings(
         commiter=commiter,
         audit_log_repository=audit_log_repository,
     )
+
+
+@pytest.mark.asyncio
+async def test_delivery_titles_partial_update() -> None:
+    result = await update_settings(data=AdminDeliverySettingsUpdateRequest(delivery_title="  Курьер  магазина "))
+    assert result.response.delivery_title == "Курьер магазина"
+    assert result.response.pickup_title == "Самовывоз"
+    assert result.commiter.committed
+
+
+@pytest.mark.parametrize("field", ["delivery_title", "pickup_title"])
+@pytest.mark.parametrize("value", [None, " ", 123, "А" * 256])
+def test_invalid_delivery_title(field, value) -> None:
+    with pytest.raises(ValidationError):
+        AdminDeliverySettingsUpdateRequest(**{field: value})
 
 
 @pytest.mark.asyncio

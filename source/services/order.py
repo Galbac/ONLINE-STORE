@@ -766,6 +766,9 @@ class OrderService:
             and delivery_time_slot_service is not None
             and delivery_time_slot_repository is not None
         ):
+            current_settings = await delivery_settings_repository.get_settings(session=session)
+            if current_settings is not None and not current_settings.has_time_slots:
+                raise DeliveryTimeSlotUnavailableError
             time_slot = await delivery_time_slot_repository.get_by_id(
                 session=session,
                 slot_id=data.delivery_time_slot_id,
