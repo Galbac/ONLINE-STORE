@@ -295,7 +295,7 @@ class UserService:
                 code_key=code_key, attempts_key=f"phone_otp:attempts:{user.phone}",
                 code=otp_code.strip(), max_attempts=5, invalidate_at_limit=True,
             )
-            if result == 0:
+            if result in (0, -2):
                 raise PhoneOtpExpiredError
             if result != 1:
                 raise PhoneOtpInvalidError

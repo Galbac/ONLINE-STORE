@@ -70,3 +70,18 @@ async def test_call_requires_confirmation_for_current_number(monkeypatch, status
         redis.delete.assert_awaited_once_with("phone_call:1:+79990000003")
     redis.get.assert_awaited_once_with("phone_call:1:+79990000003")
     call_status.assert_awaited_once_with("check-123")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result,expected", [(-1, PhoneOtpInvalidError), (0, PhoneOtpExpiredError), (-2, PhoneOtpExpiredError)])
+async def test_phone_verification_requires_a_new_code_after_exhaustion(monkeypatch, result, expected):
+    service, redis = UserService(), AsyncMock()
+    user = SimpleNamespace(id=1, phone="+79990000003", is_active=True, is_deleted=False, is_phone_verified=False)
+    monkeypatch.setattr(service, "_require_phone_delivery", lambda: None)
+    redis.verify_otp.return_value = result
+    with pytest.raises(expected):
+        await service.verify_phone_otp(
+            session=AsyncMock(), redis_service=redis, user_cache_service=AsyncMock(),
+            auth_cache_service=AsyncMock(), profile_cache_service=AsyncMock(), user=user, otp_code="1234",
+        )
+    assert not user.is_phone_verified
