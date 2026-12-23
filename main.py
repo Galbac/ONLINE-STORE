@@ -25,15 +25,19 @@ async def lifespan(app: FastAPI):
     except OSError:
         pass
     stop_event = asyncio.Event()
-    delivery_task = None
+    delivery_tasks = []
+    from source.services.web_push import WebPushService
+    if settings.fcm.project_id or WebPushService.is_configured():
+        from source.services.mobile_push import run_push_delivery
+        delivery_tasks.append(asyncio.create_task(run_push_delivery(stop_event, db_helper.session_factory)))
     if settings.stock_alert_delivery.enabled and (settings.email_notifications.enabled or settings.sms.enabled):
         from source.services.stock_alert_delivery import run_stock_alert_delivery
-        delivery_task = asyncio.create_task(run_stock_alert_delivery(stop_event=stop_event, session_factory=db_helper.session_factory))
+        delivery_tasks.append(asyncio.create_task(run_stock_alert_delivery(stop_event=stop_event, session_factory=db_helper.session_factory)))
     try:
         yield
     finally:
         stop_event.set()
-        if delivery_task is not None:
+        for delivery_task in delivery_tasks:
             try:
                 await asyncio.wait_for(delivery_task, timeout=15)
             except TimeoutError:

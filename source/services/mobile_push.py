@@ -1,0 +1,310 @@
+import asyncio
+import time
+from decimal import Decimal
+from functools import lru_cache
+from urllib.parse import urlsplit
+
+import google.auth
+from google.auth.transport.requests import AuthorizedSession
+from google.oauth2.service_account import Credentials
+from sqlalchemy import func, select, text, update
+
+from source.config.logging import logger
+from source.config.settings import settings
+from source.db.models.favorite import Favorite
+from source.db.models.product import Product
+from source.db.models.product_stock import ProductStock
+from source.repositories.product import ProductRepository
+from source.db.models.push_subscription import PushSubscription
+from source.repositories.push_subscription import PushSubscriptionRepository
+from source.services.web_push import WebPushService
+
+
+def public_image(url):
+    if not url:
+        return None
+    if url.startswith("/") and not url.startswith("//"):
+        url = settings.fcm.media_origin + url
+    try:
+        parts = urlsplit(url)
+        if parts.scheme == "https" and parts.hostname and parts.username is None and len(url) <= 1000:
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def fcm_payload(job):
+    image = public_image(job.image)
+    notification = {"title": job.title[:80], "body": job.body[:200]}
+    android = {"channel_id": "pobeda", "sound": "default", "tag": str(job.id)}
+    apns = {
+        "payload": {"aps": {"sound": "default"}},
+        "headers": {"apns-expiration": str(int(time.time()) + 600), "apns-collapse-id": str(job.id)},
+    }
+    if image:
+        android["image"] = image
+        apns["fcm_options"] = {"image": image}
+        apns["payload"]["aps"]["mutable-content"] = 1
+    return {
+        "message": {
+            "fid": job.token,
+            "notification": notification,
+            "data": {"user_id": str(job.user_id), "url": job.url, "kind": job.kind, "id": str(job.id)},
+            "android": {"priority": "high", "ttl": "600s", "notification": android},
+            "apns": apns,
+        }
+    }
+
+
+@lru_cache(maxsize=1)
+def credentials():
+    scopes = ["https://www.googleapis.com/auth/firebase.messaging"]
+    if settings.fcm.credentials_file:
+        return Credentials.from_service_account_file(settings.fcm.credentials_file, scopes=scopes)
+    return google.auth.default(scopes=scopes)[0]
+
+
+def send_fcm(job):
+    url = f"https://fcm.googleapis.com/v1/projects/{settings.fcm.project_id}/messages:send"
+    with AuthorizedSession(credentials(), refresh_timeout=8) as client:
+        response = client.post(url, json=fcm_payload(job), timeout=10, allow_redirects=False)
+    if response.status_code == 200:
+        return "sent"
+    if response.status_code == 404:
+        details = response.json().get("error", {}).get("details", [])
+        if any(detail.get("errorCode") == "UNREGISTERED" for detail in details):
+            return "unregistered"
+    return "retry" if response.status_code in (408, 429) or response.status_code >= 500 else "failed"
+
+
+def price_snapshot():
+    available = (
+        func.coalesce(
+            ProductStock.stock_quantity - ProductStock.reserved_quantity,
+            Product.stock_quantity - Product.reserved_quantity,
+        )
+        >= Product.min_quantity
+    )
+    price, _, _ = ProductRepository.branch_prices()
+    return (
+        select(
+            price.label("sale"),
+            Favorite.id,
+            Favorite.user_id,
+            Favorite.last_push_price,
+            Product.name,
+            Product.slug,
+            Product.preview_image_url,
+            available.label("available"),
+        )
+        .select_from(Favorite)
+        .join(Product, Product.id == Favorite.product_id)
+        .outerjoin(
+            ProductStock,
+            ((ProductStock.product_id == Product.id) & (ProductStock.pickup_point_id == Favorite.store_id)),
+        )
+        .where(
+            Product.is_active,
+            Product.is_available,
+            ~Product.is_deleted,
+            Favorite.store_id.is_(None) | ProductStock.id.is_not(None),
+        )
+    )
+
+
+async def plan_price_drops(session):
+    # Reuse the catalog price, including offers that start without a product edit.
+    targets = select(text("user_id")).select_from(text("push_targets"))
+    prices = price_snapshot().where(Favorite.user_id.in_(targets)).cte("prices").prefix_with("MATERIALIZED")
+    changed = (
+        await session.execute(
+            update(Favorite)
+            .where(
+                Favorite.id == prices.c.id,
+                Favorite.last_push_price.is_distinct_from(prices.c.sale),
+            )
+            .values(last_push_price=prices.c.sale, updated_date=Favorite.updated_date)
+            .returning(*prices.c)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
+    if not changed or not await session.scalar(text("SELECT prices FROM push_policy")):
+        return
+    drops = [
+        dict(
+            uid=row.user_id,
+            favorite=row.id,
+            amount=str(row.sale),
+            message=f"{row.name} — теперь {row.sale:.2f} ₽",
+            url=f"/product/{row.slug}",
+            image=row.preview_image_url,
+        )
+        for row in changed
+        if row.available and row.last_push_price is not None and row.sale < row.last_push_price
+    ]
+    if drops:
+        await session.execute(
+            text("""
+            INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url,image)
+            SELECT user_id,device_id,subscription_id,
+                   concat('price:',cast(:favorite AS bigint),':',txid_current(),':',cast(:amount AS text)),
+                   'prices','Снижение цены в избранном',:message,:url,:image
+            FROM push_targets WHERE user_id=:uid ON CONFLICT DO NOTHING"""),
+            drops,
+        )
+
+
+async def plan_pushes(session):
+    if not await session.scalar(text("SELECT pg_try_advisory_xact_lock(2051219107)")):
+        return
+    await session.execute(
+        text("""DELETE FROM push_devices d USING refresh_tokens r
+        WHERE r.id=d.refresh_id AND (r.revoked_at IS NOT NULL OR r.expires_at<=now())""")
+    )
+    await session.execute(text("DELETE FROM push_jobs WHERE created_at<now()-interval '7 days'"))
+    await session.execute(
+        text("""UPDATE push_jobs SET status='expired'
+        WHERE status='pending' AND created_at<now()-interval '1 hour'""")
+    )
+    await plan_price_drops(session)
+    await session.execute(
+        text("""WITH due AS (
+        SELECT c.id,c.user_id,c.push_changed_at FROM carts c CROSS JOIN push_policy p
+        WHERE p.cart_minutes>0 AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
+        AND c.push_changed_at>now()-make_interval(mins=>p.cart_minutes)-interval '1 hour'
+        AND EXISTS(SELECT 1 FROM cart_items i WHERE i.cart_id=c.id AND i.quantity>0)
+    )
+    INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url)
+        SELECT t.user_id,device_id,subscription_id,'cart:'||c.id||':'||extract(epoch FROM c.push_changed_at),
+          'cart','Вы оставили товары в корзине','Вернитесь в корзину, чтобы завершить заказ.','/cart'
+        FROM due c JOIN push_targets t ON t.user_id=c.user_id
+        WHERE t.marketing_consent AND t.role='customer' ON CONFLICT DO NOTHING""")
+    )
+    await session.execute(
+        text("""WITH available AS (
+        UPDATE stock_alerts a SET push_sent=true FROM products p
+        WHERE (SELECT stock FROM push_policy) AND NOT a.push_sent
+        AND a.user_id IS NOT NULL AND p.id=a.product_id AND p.is_active AND p.is_available AND NOT p.is_deleted
+        AND p.stock_quantity-p.reserved_quantity>=p.min_quantity
+        RETURNING a.id,a.user_id,p.name,p.slug,p.preview_image_url
+    )
+    INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url,image)
+        SELECT t.user_id,device_id,subscription_id,'stock:'||a.id,'stock','Снова в наличии',
+          a.name,'/product/'||a.slug,a.preview_image_url
+        FROM available a JOIN push_targets t ON t.user_id=a.user_id ON CONFLICT DO NOTHING""")
+    )
+    await session.execute(
+        text("""WITH offers AS (
+        UPDATE promo_codes SET push_sent=true WHERE (SELECT coupons FROM push_policy) AND NOT push_sent
+        AND show_in_app AND is_active AND NOT is_deleted AND (starts_at IS NULL OR starts_at<=now())
+        AND (ends_at IS NULL OR ends_at>now()) RETURNING id,code,name
+    )
+    INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url)
+        SELECT user_id,device_id,subscription_id,'coupon:'||o.id,'coupons','Новый купон',
+          coalesce(o.name,'Промокод')||' · '||o.code,'/catalog'
+        FROM offers o CROSS JOIN push_targets WHERE marketing_consent AND role='customer'
+        ON CONFLICT DO NOTHING""")
+    )
+
+
+async def deliver_next(session):
+    job = (
+        await session.execute(
+            text("""
+        SELECT j.*,d.token,t.user_id AS active,t.marketing_consent,
+        CASE j.kind WHEN 'cart' THEN p.cart_minutes>0 AND EXISTS (
+          SELECT 1 FROM carts c JOIN cart_items i ON i.cart_id=c.id WHERE i.quantity>0
+          AND c.user_id=j.user_id AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
+          AND j.event='cart:'||c.id||':'||extract(epoch FROM c.push_changed_at))
+        WHEN 'prices' THEN p.prices
+        WHEN 'loyalty' THEN p.loyalty WHEN 'support' THEN p.support
+        WHEN 'stock' THEN p.stock AND EXISTS (
+          SELECT 1 FROM stock_alerts a JOIN products pr ON pr.id=a.product_id
+          WHERE 'stock:'||a.id=j.event AND a.user_id=j.user_id AND pr.is_active AND NOT pr.is_deleted
+            AND pr.is_available AND pr.stock_quantity-pr.reserved_quantity>=pr.min_quantity)
+        WHEN 'coupons' THEN p.coupons AND EXISTS (
+          SELECT 1 FROM promo_codes pc WHERE 'coupon:'||pc.id=j.event AND pc.is_active AND NOT pc.is_deleted
+          AND pc.show_in_app AND (pc.ends_at IS NULL OR pc.ends_at>now()) AND (pc.starts_at IS NULL OR pc.starts_at<=now()))
+        ELSE true END AS enabled
+        FROM push_jobs j CROSS JOIN push_policy p
+        LEFT JOIN push_targets t ON j.user_id=t.user_id AND
+          (t.device_id=j.device_id OR t.subscription_id=j.subscription_id)
+        LEFT JOIN push_devices d ON d.id=j.device_id
+        WHERE j.status='pending' AND j.due<=now() AND j.created_at>now()-interval '1 hour'
+        AND ((:web AND j.subscription_id IS NOT NULL) OR (:fcm AND j.device_id IS NOT NULL))
+        ORDER BY (j.kind IN ('coupons','campaign','cart')),j.due,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
+    """),
+            dict(web=WebPushService.is_configured(), fcm=bool(settings.fcm.project_id)),
+        )
+    ).first()
+    if not job:
+        return False
+    if job.kind == "prices":
+        _, favorite, _, amount = job.event.split(":")
+        row = (
+            await session.execute(
+                price_snapshot().where(
+                    Favorite.id == int(favorite),
+                    Favorite.user_id == job.user_id,
+                )
+            )
+        ).first()
+        if not row or not row.available or row.sale != Decimal(amount):
+            await session.execute(text("UPDATE push_jobs SET status='skipped' WHERE id=:id"), {"id": job.id})
+            return True
+    state = "skipped"
+    if job.active and job.enabled and (job.kind not in ("campaign", "cart", "coupons") or job.marketing_consent):
+        if job.device_id:
+            try:
+                state = await asyncio.to_thread(send_fcm, job)
+            except Exception as error:
+                logger.warning("FCM job %s: %s", job.id, type(error).__name__)
+                state = "retry"
+            if state == "unregistered":
+                await session.execute(
+                    text("DELETE FROM push_devices WHERE id=:id AND token=:token"),
+                    {"id": job.device_id, "token": job.token},
+                )
+                state = "failed"
+        else:
+            sub = await session.get(PushSubscription, job.subscription_id)
+            if sub and sub.user_id == job.user_id and sub.is_active:
+                sent = await WebPushService().send_to_subscription(
+                    session=session,
+                    push_subscription_repository=PushSubscriptionRepository(),
+                    subscription=sub,
+                    title=job.title,
+                    body=job.body,
+                    url=job.url,
+                    image=public_image(job.image),
+                    tag=f"push-{job.id}",
+                )
+                state = "sent" if sent else "retry"
+    if state == "retry":
+        state = "pending" if job.attempts < 4 else "failed"
+    await session.execute(
+        text("""UPDATE push_jobs SET status=:state,attempts=attempts+1,
+        due=now()+make_interval(secs=>:delay) WHERE id=:id"""),
+        dict(state=state, delay=60 * 2**job.attempts, id=job.id),
+    )
+    return True
+
+
+async def run_push_delivery(stop_event, session_factory):
+    next_plan = 0
+    while not stop_event.is_set():
+        try:
+            if time.monotonic() >= next_plan:
+                async with session_factory.begin() as session:
+                    await plan_pushes(session)
+                next_plan = time.monotonic() + 30
+            async with session_factory.begin() as session:
+                if await deliver_next(session):
+                    continue
+        except Exception as error:
+            logger.error("Push delivery: %s", type(error).__name__)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=3)
+        except TimeoutError:
+            pass

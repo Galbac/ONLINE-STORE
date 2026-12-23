@@ -9,6 +9,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 class StockAlert(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "stock_alerts"
 
+    push_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     product_id: Mapped[int] = mapped_column(
         ForeignKey("products.id", ondelete="CASCADE"),
         index=True,

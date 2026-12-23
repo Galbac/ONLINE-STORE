@@ -61,6 +61,7 @@ class WebPushService:
         icon: str | None = None,
         badge: str | None = None,
         tag: str | None = None,
+        image: str | None = None,
     ) -> bool:
         if not self.is_configured():
             logger.info("Web Push notifications are disabled in settings")
@@ -84,6 +85,7 @@ class WebPushService:
                 "badge": badge or "/icons/badge-72x72.png",
                 "tag": tag or (f"grocery_order_{order[1]}" if order else "grocery_push"),
                 "data": {"url": url},
+                **({"image": image} if image else {}),
             },
             ensure_ascii=False,
         )
@@ -170,7 +172,7 @@ class WebPushService:
         badge: str | None = None,
         tag: str | None = None,
     ) -> tuple[int, int]:
-        subscriptions = await push_subscription_repository.get_all_active(session=session)
+        subscriptions = await push_subscription_repository.get_all_active(session=session, marketing_only=True)
         sent = 0
         failed = 0
         for sub in subscriptions:

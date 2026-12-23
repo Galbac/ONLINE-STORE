@@ -10,6 +10,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 
 
 class PromoCode(IdBigIntPkMixin, CreateUpdateMixin, Base):
+    push_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     code: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
     name: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(String(1000))

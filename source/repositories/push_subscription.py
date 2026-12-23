@@ -85,8 +85,12 @@ class PushSubscriptionRepository:
         self,
         *,
         session: AsyncSession,
+        marketing_only: bool = False,
     ) -> list[PushSubscription]:
-        result = await session.execute(self._active_recipients())
+        statement = self._active_recipients()
+        if marketing_only:
+            statement = statement.where(User.marketing_consent.is_(True), User.role == "customer")
+        result = await session.execute(statement)
         return list(result.scalars().all())
 
     async def deactivate(

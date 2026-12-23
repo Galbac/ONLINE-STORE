@@ -8,12 +8,13 @@ from uuid import uuid4
 
 from jose import ExpiredSignatureError, JWTError, jwt
 from passlib.context import CryptContext
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
 from source.db.models.admin_audit_log import AdminAuditLog
 from source.db.models.choises.enum import UserRole
+from source.db.models.mobile_push import PushDevice
 from source.db.models.refresh_token import RefreshToken
 from source.db.models.user import User
 from source.errors.auth import (
@@ -340,6 +341,8 @@ class AuthService:
         if token.revoked_at is not None:
             raise RefreshTokenAlreadyRevokedError
 
+        if isinstance(token, RefreshToken) and token.id:
+            await session.execute(delete(PushDevice).where(PushDevice.refresh_id == token.id))
         token.revoked_at = datetime.now(UTC)
         session.add(token)
         await session.flush()
@@ -431,11 +434,15 @@ class AuthService:
             token.revoked_at = now
             session.add(token)
             refresh_token = self.create_refresh_token(user_id=user.id, role=user.role)
-            await self._store_refresh_token(
+            replacement = await self._store_refresh_token(
                 session=session,
                 user_id=user.id,
                 refresh_token=refresh_token,
             )
+            if isinstance(token, RefreshToken) and token.id:
+                await session.execute(update(PushDevice).where(
+                    PushDevice.refresh_id == token.id,
+                ).values(refresh_id=replacement.id))
         await self._log_auth_security_event(
             session=session,
             user_id=user.id,
@@ -959,15 +966,15 @@ class AuthService:
         session: AsyncSession,
         user_id: int,
         refresh_token: str,
-    ) -> None:
-        session.add(
-            RefreshToken(
-                user_id=user_id,
-                token_hash=sha256(refresh_token.encode("utf-8")).hexdigest(),
-                expires_at=datetime.now(UTC) + timedelta(minutes=settings.auth.refresh_token_expire_minutes),
-            ),
+    ) -> RefreshToken:
+        token = RefreshToken(
+            user_id=user_id,
+            token_hash=sha256(refresh_token.encode("utf-8")).hexdigest(),
+            expires_at=datetime.now(UTC) + timedelta(minutes=settings.auth.refresh_token_expire_minutes),
         )
+        session.add(token)
         await session.flush()
+        return token
 
     async def _get_refresh_token(
         self,

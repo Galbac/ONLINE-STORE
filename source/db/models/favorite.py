@@ -1,4 +1,6 @@
-from sqlalchemy import ForeignKey, UniqueConstraint
+from decimal import Decimal
+
+from sqlalchemy import ForeignKey, Numeric, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -11,6 +13,7 @@ class Favorite(IdBigIntPkMixin, CreateUpdateMixin, Base):
         UniqueConstraint("user_id", "product_id", "store_id", name="uq_favorites_user_product_store"),
     )
 
+    last_push_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     store_id: Mapped[int | None] = mapped_column(ForeignKey("pickup_points.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True, nullable=False)

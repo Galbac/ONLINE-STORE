@@ -609,6 +609,13 @@ class MediaSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
 
+class FcmSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    credentials_file: str = Field(default="", alias="GOOGLE_APPLICATION_CREDENTIALS", repr=False, exclude=True)
+    project_id: str = Field(default="", alias="FCM_PROJECT_ID", pattern=r"^[a-z0-9-]*$")
+    media_origin: str = Field(default="", alias="PUSH_MEDIA_ORIGIN", pattern=r"^(https://[a-zA-Z0-9.-]+)?$")
+
+
 class WebPushSettings(BaseSettings):
     allowed_endpoint_hosts: str = Field(
         default="fcm.googleapis.com,android.googleapis.com,*.push.services.mozilla.com,*.push.apple.com,*.notify.windows.com",
@@ -654,6 +661,7 @@ class Settings(BaseSettings):
     telegram: TelegramSettings = TelegramSettings()
     sms: SmsSettings = SmsSettings()
     stock_alert_delivery: StockAlertDeliverySettings = StockAlertDeliverySettings()
+    fcm: FcmSettings = FcmSettings()
     web_push: WebPushSettings = WebPushSettings()
     web: WebSettings = WebSettings()
     redis: RedisSettings = RedisSettings()

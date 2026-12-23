@@ -5,9 +5,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.db.models.category import Category
 from source.db.models.favorite import Favorite
 from source.db.models.product import Product
+from source.db.models.product_stock import ProductStock
+from source.repositories.product import ProductRepository
 from source.schemas.pydantic.favorite import FavoriteProductResponse, FavoritesQueryParams
 from source.schemas.pydantic.product import ProductCategoryShortResponse
 from source.utils.product import build_stock_display, calculate_discount_percent
+
+
+def favorite_prices(store_id, product_id):
+    price, _, _ = ProductRepository.branch_prices()
+    return select(price.label("sale")).select_from(Product).outerjoin(ProductStock, (
+        (ProductStock.product_id == Product.id) & (ProductStock.pickup_point_id == store_id)
+    )).where(Product.id == product_id)
 
 
 class FavoriteRepository:
@@ -51,6 +60,7 @@ class FavoriteRepository:
         product_id: int,
     ) -> Favorite:
         await session.execute(insert(Favorite).values(
+            last_push_price=favorite_prices(session.info.get("store_id"), product_id).scalar_subquery(),
             user_id=user_id, product_id=product_id, store_id=session.info.get("store_id"),
         ).on_conflict_do_nothing(index_elements=[Favorite.user_id, Favorite.product_id, Favorite.store_id]))
         return await self.get_by_user_and_product(session=session, user_id=user_id, product_id=product_id)

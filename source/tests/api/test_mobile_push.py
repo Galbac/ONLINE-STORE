@@ -1,0 +1,354 @@
+import asyncio
+from secrets import token_hex
+from uuid import uuid4
+
+import pytest
+import requests
+from sqlalchemy import select, text
+
+from source.api.api_v1.views.mobile_push import Campaign, enqueue_campaign
+from source.config.settings import settings
+from source.db.models import (
+    Cart,
+    CartItem,
+    Favorite,
+    Feedback,
+    FeedbackReply,
+    LoyaltyTransaction,
+    Notification,
+    Product,
+    PromoCode,
+    PushDevice,
+    PushJob,
+    StockAlert,
+    User,
+)
+from source.services import mobile_push
+from source.services.auth import AuthService
+from source.tests.api import test_profile_address_concurrency, test_staff_operation_boundaries
+
+address_database = test_profile_address_concurrency.address_database
+staff_api = test_staff_operation_boundaries.staff_api
+
+
+async def request(api, method, path, token=None, data=None, expected=200):
+    response = await asyncio.to_thread(
+        requests.request,
+        method,
+        api + "/api/" + path,
+        headers={"Authorization": "Bearer " + token} if token else {},
+        json=data,
+        timeout=10,
+    )
+    assert response.status_code == expected, (path, response.status_code)
+    return response.json() if response.content else None
+
+
+@pytest.mark.asyncio
+async def test_device_lifecycle_and_permissions(address_database, staff_api):
+    factory, uid = address_database
+    api, admin = staff_api
+    async with factory.begin() as s:
+        user = await s.get(User, uid)
+        first = await AuthService().issue_session(session=s, user=user)
+        second = await AuthService().issue_session(session=s, user=user)
+    path = "notifications/devices"
+    a = dict(
+        refresh_token=first.refresh_token,
+        token=token_hex(16),
+        installation=token_hex(32),
+        allowed=False,
+        platform="android",
+    )
+    b = dict(
+        refresh_token=second.refresh_token,
+        token=token_hex(16),
+        installation=token_hex(32),
+        allowed=True,
+        platform="ios",
+    )
+    await request(api, "PUT", path, None, a, 401)
+    await request(api, "PUT", path, admin, a, 403)
+    await request(api, "PUT", path, first.access_token, {**a, "platform": "other"}, 400)
+    await request(api, "GET", "admin/notifications/push", first.access_token, expected=403)
+    stats = await request(api, "GET", "admin/notifications/push", admin)
+    await request(api, "PATCH", "admin/notifications/push", admin, {**stats["options"], "cart_minutes": -1}, 400)
+    await request(api, "PATCH", "admin/notifications/push", admin, stats["options"])
+    for mode in ("test", "campaign"):
+        payload = dict(request_id=str(uuid4()), title="Test", body="Test")
+        await request(api, "POST", "admin/notifications/push/" + mode, first.access_token, payload, 403)
+    await request(api, "PUT", path, first.access_token, a, 204)
+    await request(api, "PUT", path, second.access_token, b, 204)
+    async with factory.begin() as s:
+        s.add(Notification(user_id=uid, type="payment", title="Оплата", message="Принята"))
+        await s.flush()
+        assert len((await s.scalars(select(PushJob).where(PushJob.user_id == uid))).all()) == 1
+        device = await s.scalar(select(PushDevice).where(PushDevice.token == a["token"]))
+        assert not device.allowed
+        device_id = device.id
+    a.update(allowed=True, token=token_hex(16))
+    await request(api, "PUT", path, first.access_token, a, 204)
+    await request(api, "PUT", path, first.access_token, a, 204)
+    rotated = await request(api, "POST", "auth/refresh", data={"refresh_token": first.refresh_token})
+    async with factory.begin() as s:
+        s.add(Notification(user_id=uid, type="order_status", title="Заказ", message="Собран"))
+        await s.flush()
+        assert len((await s.scalars(select(PushJob).where(PushJob.user_id == uid))).all()) == 3
+        assert (await s.get(PushDevice, device_id)).token == a["token"]
+    await request(api, "POST", "auth/logout", rotated["access_token"], {"refresh_token": rotated["refresh_token"]})
+    async with factory.begin() as s:
+        assert await s.get(PushDevice, device_id) is None
+        assert len((await s.scalars(select(PushJob).where(PushJob.user_id == uid))).all()) == 2
+    await request(api, "POST", path + "/revoke", data={"installation": b["installation"]}, expected=204)
+    async with factory.begin() as s:
+        assert not await s.scalar(select(PushJob.id).where(PushJob.user_id == uid))
+
+
+@pytest.mark.asyncio
+async def test_event_outbox_with_mock_fcm(address_database, monkeypatch):
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    sent = []
+
+    def send(job):
+        sent.append(mobile_push.fcm_payload(job)["message"])
+        return "sent"
+
+    monkeypatch.setattr(mobile_push, "send_fcm", send)
+    async with factory() as s:
+        # All fixture mutations and job processing are rolled back together.
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        owner.marketing_consent = True
+        pair = await AuthService().issue_session(session=s, user=owner)
+        refresh = await AuthService()._get_refresh_token(session=s, refresh_token=pair.refresh_token)
+        device = PushDevice(
+            refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16), platform="android", allowed=True
+        )
+        product = Product(
+            name="Тест",
+            slug=uuid4().hex,
+            price=120,
+            unit="шт",
+            stock_quantity=4,
+            preview_image_url="https://example.org/product.png",
+        )
+        cart = Cart(user_id=uid)
+        thread = Feedback(user_id=uid, name="Тест", subject="Тест", message="Тест")
+        s.add_all([device, product, cart, thread])
+        await s.flush()
+        item = CartItem(
+            cart_id=cart.id, product_id=product.id, name=product.name, price=120, quantity=1, total_price=120, unit="шт"
+        )
+        s.add_all(
+            [
+                Favorite(user_id=uid, product_id=product.id),
+                item,
+                StockAlert(user_id=uid, product_id=product.id),
+                PromoCode(code=uuid4().hex, discount_type="percent", discount_value=5, show_in_app=True),
+                FeedbackReply(feedback_id=thread.id, message="Приватный ответ", from_support=True),
+                FeedbackReply(feedback_id=thread.id, message="Вопрос", from_support=False),
+                LoyaltyTransaction(user_id=uid, amount=40, transaction_type="accrual", description="Тест"),
+                Notification(user_id=uid, type="payment", title="Оплата", message="Принята"),
+            ]
+        )
+        await s.flush()
+        await mobile_push.plan_price_drops(s)
+        product.price = 99
+        await s.flush()
+        await s.execute(text("UPDATE push_policy SET cart_minutes=30"))
+        await mobile_push.plan_pushes(s)
+        assert not await s.scalar(select(PushJob.id).where(PushJob.kind == "cart", PushJob.user_id == uid))
+        await s.execute(
+            text("UPDATE carts SET push_changed_at=now()-interval '31 minutes' WHERE id=:id"), {"id": cart.id}
+        )
+        await mobile_push.plan_pushes(s)
+        await mobile_push.plan_pushes(s)
+        campaign = Campaign(request_id=uuid4(), title="Акция", body="Скидка", product_id=product.id)
+        assert (await enqueue_campaign(s, owner, campaign, test=False)).queued >= 1
+        assert (await enqueue_campaign(s, owner, campaign, test=False)).queued == 0
+        kinds = (await s.scalars(select(PushJob.kind).where(PushJob.user_id == uid))).all()
+        assert sorted(kinds) == sorted(
+            ["cart", "prices", "stock", "support", "loyalty", "inbox", "coupons", "campaign"]
+        )
+        owner.marketing_consent = False
+        await s.flush()
+        while await mobile_push.deliver_next(s):
+            pass
+        messages = [m for m in sent if m["fid"] == device.token]
+        assert {m["data"]["kind"] for m in messages} == {"prices", "stock", "support", "loyalty", "inbox"}
+        assert "Приватный ответ" not in str(messages)
+        assert any(m["android"]["notification"].get("image") == product.preview_image_url for m in messages)
+        assert not await mobile_push.deliver_next(s)
+
+
+@pytest.mark.asyncio
+async def test_old_logout_cannot_remove_new_owner(address_database, staff_api):
+    factory, uid = address_database
+    api, _ = staff_api
+    async with factory.begin() as s:
+        old = await AuthService().issue_session(session=s, user=await s.get(User, uid))
+        other = await s.scalar(
+            select(User).where(
+                User.id != uid, User.is_active.is_(True), User.is_deleted.is_(False), User.role == "customer"
+            )
+        )
+        assert other is not None
+        new = await AuthService().issue_session(session=s, user=other)
+    path = "notifications/devices"
+    fid = token_hex(16)
+    first, second = token_hex(32), token_hex(32)
+    try:
+        for pair, key in [(old, first), (new, second)]:
+            await request(
+                api,
+                "PUT",
+                path,
+                pair.access_token,
+                dict(
+                    refresh_token=pair.refresh_token,
+                    token=fid,
+                    installation=key,
+                    allowed=True,
+                    platform="ios",
+                ),
+                204,
+            )
+        await request(api, "POST", path + "/revoke", data={"installation": first}, expected=204)
+        async with factory() as s:
+            current = await s.scalar(
+                text("""SELECT user_id FROM push_targets JOIN push_devices d
+                ON d.id=device_id WHERE token=:token"""),
+                {"token": fid},
+            )
+            assert current == other.id
+    finally:
+        await request(api, "POST", "auth/logout", new.access_token, {"refresh_token": new.refresh_token})
+
+
+@pytest.mark.asyncio
+async def test_worker_rechecks_cart_and_retries_only_transient_errors(address_database, monkeypatch):
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    attempts = []
+
+    def sender(job):
+        attempts.append(job.kind)
+        return "retry" if len(attempts) == 1 else "unregistered"
+
+    monkeypatch.setattr(mobile_push, "send_fcm", sender)
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        owner.marketing_consent = True
+        pair = await AuthService().issue_session(session=s, user=owner)
+        refresh = await AuthService()._get_refresh_token(session=s, refresh_token=pair.refresh_token)
+        device = PushDevice(
+            refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16), platform="ios", allowed=True
+        )
+        s.add(device)
+        await s.flush()
+        for kind in ("cart", "test"):
+            s.add(
+                PushJob(
+                    device_id=device.id, user_id=uid, event=uuid4().hex, kind=kind, title="Test", body="Test", url="/"
+                )
+            )
+        await s.flush()
+        assert await mobile_push.deliver_next(s)
+        assert await mobile_push.deliver_next(s)
+        assert not await mobile_push.deliver_next(s)
+        assert attempts == ["test"]
+        await s.execute(text("UPDATE push_jobs SET due=now() WHERE user_id=:id"), {"id": uid})
+        assert await mobile_push.deliver_next(s)
+        assert attempts == ["test", "test"]
+        assert not await s.scalar(select(PushDevice.id).where(PushDevice.id == device.id))
+
+
+@pytest.mark.asyncio
+async def test_web_campaign_requires_consent_and_carries_image(address_database, monkeypatch):
+    from source.db.models.push_subscription import PushSubscription
+    from source.repositories.push_subscription import PushSubscriptionRepository
+
+    factory, uid = address_database
+    monkeypatch.setattr(settings.web_push, "enabled", True)
+    monkeypatch.setattr(settings.web_push, "vapid_public_key", "mock")
+    monkeypatch.setattr(settings.web_push, "vapid_private_key", "mock")
+    monkeypatch.setattr(settings.fcm, "project_id", "")
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        owner.marketing_consent = False
+        sub = PushSubscription(
+            user_id=uid, endpoint=f"https://fcm.googleapis.com/fcm/send/{uuid4().hex}", auth="fixture", p256dh="fixture"
+        )
+        s.add(sub)
+        await s.flush()
+        campaign = Campaign(request_id=uuid4(), title="Акция", body="Тест", image="https://example.org/a.png")
+        assert sub not in await PushSubscriptionRepository().get_all_active(session=s, marketing_only=True)
+        await enqueue_campaign(s, owner, campaign, test=False)
+        assert not await s.scalar(select(PushJob.id).where(PushJob.user_id == uid))
+        owner.marketing_consent = True
+        await s.flush()
+        await enqueue_campaign(s, owner, campaign, test=False)
+        calls = []
+
+        async def send(self, **kwargs):
+            calls.append(kwargs)
+            return True
+
+        monkeypatch.setattr(mobile_push.WebPushService, "send_to_subscription", send)
+        while await mobile_push.deliver_next(s):
+            pass
+        messages = [i for i in calls if i["subscription"].id == sub.id]
+        assert len(messages) == 1 and messages[0]["image"] == campaign.image
+
+
+@pytest.mark.asyncio
+async def test_favorite_follows_store_price_and_temporary_discounts(address_database, monkeypatch):
+    from source.db.models import Discount, PickupPoint, ProductStock
+    from source.repositories.favorite import FavoriteRepository
+
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    monkeypatch.setattr(mobile_push, "send_fcm", lambda job: pytest.fail("Expired offer delivered"))
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        pair = await AuthService().issue_session(session=s, user=owner)
+        refresh = await AuthService()._get_refresh_token(session=s, refresh_token=pair.refresh_token)
+        s.add(
+            PushDevice(
+                refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16), allowed=True, platform="android"
+            )
+        )
+        store_id = await s.scalar(select(PickupPoint.id).limit(1))
+        assert store_id
+        s.info["store_id"] = store_id
+        item = Product(name="Тест", slug=uuid4().hex, price=300, unit="шт")
+        s.add(item)
+        await s.flush()
+        s.add(ProductStock(product_id=item.id, pickup_point_id=store_id, price=200, stock_quantity=5))
+        await s.flush()
+        favorite = await FavoriteRepository().create(session=s, user_id=uid, product_id=item.id)
+        assert favorite.last_push_price == 200
+        item.price = 100
+        await s.flush()
+        await mobile_push.plan_price_drops(s)
+        assert not await s.scalar(select(PushJob.id).where(PushJob.user_id == uid))
+        offer = Discount(
+            name="Тест", type="product", discount_type="percent", discount_value=20, applicable_product_id=item.id
+        )
+        s.add(offer)
+        await s.flush()
+        await mobile_push.plan_price_drops(s)
+        job = await s.scalar(select(PushJob).where(PushJob.user_id == uid))
+        assert job and "160.00" in job.body
+        offer.is_active = False
+        await s.flush()
+        assert await mobile_push.deliver_next(s)
+        await s.refresh(job)
+        assert job.status == "skipped"
