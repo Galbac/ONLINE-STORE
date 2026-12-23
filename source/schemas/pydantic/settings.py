@@ -121,6 +121,7 @@ class LegalDocumentLinks(BaseModel):
 
 
 HomeSection = Literal["shortcuts", "account", "stories", "collections", "discounts", "feed", "popular", "catalog"]
+CartShelf = Literal["off", "discounts", "popular"]
 
 
 class MobileHomeSettings(BaseModel):
@@ -139,6 +140,10 @@ class MobileHomeSettings(BaseModel):
     discounts_title: str = Field(default="Выгодная полка", min_length=1, max_length=40)
     popular_title: str = Field(default="Популярное", min_length=1, max_length=40)
     shelf_limit: int = Field(default=12, ge=1, le=24)
+    cart_shelf: CartShelf = "popular"
+    empty_cart_shelf: CartShelf = "discounts"
+    cart_shelf_title: str = Field(default="Может быть интересно", min_length=1, max_length=40)
+    empty_cart_shelf_title: str = Field(default="Выгодно сегодня", min_length=1, max_length=40)
 
     @model_validator(mode="after")
     def unique_items(self) -> "MobileHomeSettings":
