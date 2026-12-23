@@ -1,13 +1,33 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import unquote, urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 from source.utils.public_link import validate_public_link
 
 
 BannerChannel = Literal["web", "app"]
+
+
+def validate_story_video(value: str | None) -> str | None:
+    url = validate_public_link(value)
+    if not url:
+        return None
+    parts = urlsplit(url)
+    path = unquote(parts.path)
+    if (
+        not (parts.scheme == "https" or url.startswith("/media/"))
+        or "@" in parts.netloc or ".." in path.split("/") or "\\" in path
+        or not path.lower().endswith(".mp4")
+        or any(c.isspace() for c in url)
+    ):
+        raise ValueError("Для истории укажите HTTPS-ссылку на MP4 или файл из медиатеки")
+    return url
+
+
+StoryVideo = Annotated[str | None, Field(max_length=500), AfterValidator(validate_story_video)]
 
 
 class BannerPublication(BaseModel):
@@ -34,6 +54,7 @@ class BannerResponse(BannerPublication):
     badge: str | None = None
     image_url: str | None = None
     mobile_image_url: str | None = None
+    story_video_url: StoryVideo = None
     button_text: str | None = None
     link: str | None = None
     bg_color: str = "#059669"
@@ -53,6 +74,7 @@ class BannerCreateRequest(BannerPublication):
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
     mobile_image_url: str | None = Field(default=None, max_length=500)
+    story_video_url: StoryVideo = None
     button_text: str | None = Field(default=None, min_length=1, max_length=32)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str = Field(default="#059669", max_length=50)
@@ -69,6 +91,7 @@ class BannerUpdateRequest(BaseModel):
     badge: str | None = Field(default=None, max_length=100)
     image_url: str | None = Field(default=None, max_length=500)
     mobile_image_url: str | None = Field(default=None, max_length=500)
+    story_video_url: StoryVideo = None
     button_text: str | None = Field(default=None, min_length=1, max_length=32)
     link: str | None = Field(default=None, max_length=500)
     bg_color: str | None = Field(default=None, max_length=50)

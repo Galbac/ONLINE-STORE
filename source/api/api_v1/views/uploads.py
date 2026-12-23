@@ -106,6 +106,50 @@ async def list_admin_uploads(
     )
 
 
+@router.post("/admin/uploads/story-video", response_model=AdminUploadImageResponse, status_code=status.HTTP_201_CREATED)
+@inject
+async def admin_upload_story_video(
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    current_user: User = Depends(require_permission("admin:uploads:create")),
+    session: FromDishka[AsyncSession] = None,
+    commiter: FromDishka[Commiter] = None,
+    storage_service: FromDishka[StorageService] = None,
+    admin_upload_service: FromDishka[AdminUploadService] = None,
+    upload_repository: FromDishka[UploadRepository] = None,
+    permission_service: FromDishka[PermissionService] = None,
+    audit_log_service: FromDishka[AuditLogService] = None,
+    admin_audit_log_repository: FromDishka[AdminAuditLogRepository] = None,
+) -> AdminUploadImageResponse:
+    try:
+        response = await admin_upload_service.upload_story_video(
+            session=session,
+            user=current_user,
+            file=file,
+            storage_service=storage_service,
+            upload_repository=upload_repository,
+            permission_service=permission_service,
+            audit_log_service=audit_log_service,
+            admin_audit_log_repository=admin_audit_log_repository,
+            ip_address=request.client.host if request.client is not None else None,
+            user_agent=request.headers.get("user-agent"),
+        )
+        await commiter.commit()
+        return response
+    except UploadFileTooLargeError as error:
+        await commiter.rollback()
+        raise HTTPException(400, "Видео должно быть не больше 20 МБ") from error
+    except (UploadFileMissingError, UploadUnsupportedFormatError, UploadUnsupportedExtensionError) as error:
+        await commiter.rollback()
+        raise HTTPException(400, "Выберите видео MP4 с кодеком H.264") from error
+    except UploadStorageError as error:
+        await commiter.rollback()
+        raise HTTPException(500, "Ошибка сохранения видео") from error
+    except (AdminAuthAccessDeniedError, InactiveUserError) as error:
+        await commiter.rollback()
+        raise HTTPException(403, "Нет доступа к загрузке видео") from error
+
+
 @router.post("/admin/uploads/image", response_model=AdminUploadImageResponse, status_code=status.HTTP_201_CREATED)
 @inject
 async def admin_upload_image(

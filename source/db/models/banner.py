@@ -20,6 +20,7 @@ class Banner(IdBigIntPkMixin, CreateUpdateMixin, Base):
     badge: Mapped[str | None] = mapped_column(String(100), nullable=True)
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     mobile_image_url: Mapped[str | None] = mapped_column(String(500))
+    story_video_url: Mapped[str | None] = mapped_column(String(500))
     button_text: Mapped[str | None] = mapped_column(String(32))
     link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     bg_color: Mapped[str] = mapped_column(String(50), default="#059669", server_default="#059669", nullable=False)

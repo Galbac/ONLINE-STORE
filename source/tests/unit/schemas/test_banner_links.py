@@ -57,3 +57,13 @@ def test_new_banners_require_an_explicit_opt_in_to_the_feed():
     assert not BannerCreateRequest(title="Акция").feed_enabled
     with pytest.raises(ValidationError):
         BannerCreateRequest(title="Акция", web_enabled=False, hero_enabled=False, stories_enabled=False)
+
+
+@pytest.mark.parametrize("schema", [BannerCreateRequest, BannerUpdateRequest])
+def test_story_video_link(schema):
+    for url in ("/media/banner/abc.mp4", "https://cdn.example/video.MP4?version=2", None):
+        assert schema(title="Акция", story_video_url=url).story_video_url == url
+    for url in ("http://example.org/ad.mp4", "/media/../ad.mp4", "//example.org/ad.mp4",
+                "https://user:pass@example.org/ad.mp4", "/media/image.jpg", "data:video/mp4"):
+        with pytest.raises(ValidationError):
+            schema(title="Акция", story_video_url=url)

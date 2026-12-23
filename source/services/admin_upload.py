@@ -8,7 +8,7 @@ from source.errors.upload import UploadInUseError, UploadNotFoundError
 from source.schemas.pydantic.upload import AdminUploadImageResponse, AdminUploadListItem, AdminUploadListResponse
 from source.services.admin_auth import STAFF_ROLES
 from source.services.storage import StorageService
-from source.utils.upload import convert_image_to_webp, generate_safe_filename, validate_image_file
+from source.utils.upload import convert_image_to_webp, generate_safe_filename, validate_image_file, validate_story_file
 
 
 class AdminUploadService:
@@ -76,15 +76,40 @@ class AdminUploadService:
             quality=getattr(media_settings, "webp_quality", 82),
             max_dimension=getattr(media_settings, "max_image_dimension", 1920),
         )
+        return await self._save(
+            session=session, user=user, file=file, entity_type=entity_type, content=webp_content,
+            extension=extension, mime_type=mime_type, storage_service=storage_service,
+            upload_repository=upload_repository, audit_log_service=audit_log_service,
+            admin_audit_log_repository=admin_audit_log_repository, ip_address=ip_address, user_agent=user_agent,
+        )
+
+    async def upload_story_video(
+        self, *, session, user, file: UploadFile | None, storage_service: StorageService,
+        upload_repository, permission_service, audit_log_service, admin_audit_log_repository,
+        ip_address: str | None = None, user_agent: str | None = None,
+    ) -> AdminUploadImageResponse:
+        self._check_create_permission(user=user, permission_service=permission_service)
+        content = await validate_story_file(file)
+        return await self._save(
+            session=session, user=user, file=file, entity_type="banner", content=content,
+            extension=".mp4", mime_type="video/mp4", storage_service=storage_service,
+            upload_repository=upload_repository, audit_log_service=audit_log_service,
+            admin_audit_log_repository=admin_audit_log_repository, ip_address=ip_address, user_agent=user_agent,
+        )
+
+    async def _save(
+        self, *, session, user, file, entity_type, content, extension, mime_type, storage_service,
+        upload_repository, audit_log_service, admin_audit_log_repository, ip_address, user_agent,
+    ) -> AdminUploadImageResponse:
         stored_filename = generate_safe_filename(extension=extension, entity_type=entity_type)
-        url, storage_type = await storage_service.save_file(stored_filename=stored_filename, content=webp_content)
+        url, storage_type = await storage_service.save_file(stored_filename=stored_filename, content=content)
 
         upload = await upload_repository.create(
             session=session,
             original_filename=file.filename,
             stored_filename=stored_filename,
             mime_type=mime_type,
-            size=len(webp_content),
+            size=len(content),
             storage_type=storage_type,
             url=url,
             entity_type=entity_type,
@@ -95,7 +120,7 @@ class AdminUploadService:
             audit_log_repository=admin_audit_log_repository,
             user_id=user.id,
             login=getattr(user, "email", None) or getattr(user, "phone", None) or str(user.id),
-            event="admin_upload_image_create",
+            event="admin_upload_video_create" if mime_type == "video/mp4" else "admin_upload_image_create",
             status="success",
             ip_address=ip_address,
             user_agent=user_agent,

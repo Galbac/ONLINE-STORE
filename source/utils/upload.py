@@ -140,3 +140,44 @@ def convert_image_to_webp(
         return output.getvalue(), "image/webp", ".webp"
     except Exception as error:
         raise UploadInvalidImageError from error
+
+
+STORY_MAX_BYTES = 20 * 1024 * 1024
+
+
+async def validate_story_file(file: UploadFile | None) -> bytes:
+    if not file or not file.filename:
+        raise UploadFileMissingError
+    if Path(file.filename).suffix.lower() != ".mp4":
+        raise UploadUnsupportedExtensionError
+    if file.content_type != "video/mp4":
+        raise UploadUnsupportedFormatError
+    content = await file.read(STORY_MAX_BYTES + 1)
+    validate_file_size(content=content, max_size_bytes=STORY_MAX_BYTES)
+    # Check container boundaries and a video track before publishing the file.
+    offset = 0
+    video = data = False
+    while offset < len(content):
+        if offset + 8 > len(content):
+            raise UploadUnsupportedFormatError
+        size = int.from_bytes(content[offset:offset + 4], "big")
+        tag = content[offset + 4:offset + 8]
+        if offset == 0 and (tag != b"ftyp" or size < 16):
+            raise UploadUnsupportedFormatError
+        if size == 1:
+            size = int.from_bytes(content[offset + 8:offset + 16], "big")
+            if size < 16:
+                raise UploadUnsupportedFormatError
+        elif size == 0:
+            size = len(content) - offset
+        if size < 8 or offset + size > len(content):
+            raise UploadUnsupportedFormatError
+        if tag == b"moov":
+            metadata = content[offset + 8:offset + size]
+            video = b"vide" in metadata and (b"avc1" in metadata or b"avc3" in metadata)
+        if tag == b"mdat" and size > 8:
+            data = True
+        offset += size
+    if not video or not data:
+        raise UploadUnsupportedFormatError
+    return content

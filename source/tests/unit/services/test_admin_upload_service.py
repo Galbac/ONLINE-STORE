@@ -447,3 +447,38 @@ async def test_admin_delete_upload_audit_log_created() -> None:
 
     assert audit_log_repository.created_payload["event"] == "admin_upload_file_delete"
     assert audit_log_repository.created_payload["details"]["file_id"] == 1001
+
+
+@pytest.mark.asyncio
+async def test_story_video_permissions_and_container():
+    from starlette.datastructures import Headers, UploadFile
+
+    def box(tag, data):
+        return (len(data) + 8).to_bytes(4, "big") + tag + data
+
+    content = box(b"ftyp", b"isom0000") + box(b"moov", b"vide-avc1") + box(b"mdat", b"payload")
+    storage = FakeLocalProvider()
+
+    async def send(data, role=UserRole.ADMIN, name="story.mp4"):
+        return await AdminUploadService().upload_story_video(
+            session=object(), user=build_user(role=role),
+            file=UploadFile(io.BytesIO(data), filename=name, headers=Headers({"content-type": "video/mp4"})),
+            storage_service=StorageService(build_media_settings(), local_provider=storage),
+            permission_service=PermissionService(), upload_repository=FakeUploadRepository(),
+            audit_log_service=AuditLogService(), admin_audit_log_repository=FakeAuditLogRepository(),
+        )
+
+    with pytest.raises(AdminAuthAccessDeniedError):
+        await send(content, role=UserRole.MANAGER)
+    with pytest.raises(UploadUnsupportedExtensionError):
+        await send(content, name="ad.html")
+    for invalid in (PNG_BYTES, content[:-1], content.replace(b"vide", b"soun")):
+        with pytest.raises(UploadUnsupportedFormatError):
+            await send(invalid)
+    with pytest.raises(UploadFileTooLargeError):
+        await send(b"x" * (20 * 1024 * 1024 + 1))
+    uploaded = await send(content)
+    assert uploaded.mime_type == "video/mp4"
+    assert uploaded.stored_filename.startswith("banner/")
+    assert uploaded.stored_filename.endswith(".mp4")
+    assert uploaded.size == len(content)

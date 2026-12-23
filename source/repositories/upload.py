@@ -12,8 +12,11 @@ from source.db.models.upload import Upload
 
 def _banner_matches(url):
     # Local uploads store a path, while the copied banner link includes the site origin.
-    link = func.regexp_replace(Banner.image_url, "[?#].*$", "")
-    return (link == url) | (func.regexp_replace(link, "^https?://[^/]+", "") == url)
+    def matches(field):
+        link = func.regexp_replace(field, "[?#].*$", "")
+        return (link == url) | (func.regexp_replace(link, "^https?://[^/]+", "") == url)
+
+    return matches(Banner.image_url) | matches(Banner.mobile_image_url) | matches(Banner.story_video_url)
 
 
 def public_image_filters():
@@ -24,7 +27,10 @@ class UploadRepository:
     async def list_images(
         self, *, session: AsyncSession, page: int, limit: int, entity_type: str | None, q: str | None,
     ) -> tuple[list[Upload], int]:
-        filters = list(public_image_filters())
+        filters = [
+            Upload.is_deleted.is_(False), Upload.is_public.is_(True),
+            Upload.mime_type.like("image/%") | ((Upload.entity_type == "banner") & (Upload.mime_type == "video/mp4")),
+        ]
         if entity_type == "other":
             filters.append((Upload.entity_type == "other") | Upload.entity_type.is_(None))
         elif entity_type:
