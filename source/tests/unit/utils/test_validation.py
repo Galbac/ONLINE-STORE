@@ -33,6 +33,18 @@ def test_exclusive_limits_are_still_strict():
     assert format_validation_error_message("Input should be less than 1.5") == "должно быть меньше 1.5"
 
 
+def test_cart_shelf_error_mentions_the_affected_cart():
+    from source.schemas.pydantic.settings import AdminSettingsUpdateRequest
+
+    with pytest.raises(ValidationError) as error:
+        AdminSettingsUpdateRequest(mobile_home={"empty_cart_shelf": "wrong"})
+    response = asyncio.run(validation_exception_handler(None, RequestValidationError(error.value.errors())))
+    payload = json.loads(response.body)
+    assert response.status_code == 400
+    assert "Рекомендации в пустой корзине" in payload["message"]
+    assert "товары со скидкой" in payload["message"]
+
+
 def test_settings_error_shows_translated_field_and_limit():
     error = RequestValidationError([{
         "type": "decimal_max_places",

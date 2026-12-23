@@ -3,6 +3,16 @@ from typing import Any
 from pydantic import ValidationError
 
 FIELD_NAMES_RU: dict[str, str] = {
+    "mobile_home": "«Мобильное приложение»",
+    "cart_shelf": "«Рекомендации в корзине с товарами»",
+    "empty_cart_shelf": "«Рекомендации в пустой корзине»",
+    "cart_shelf_title": "«Заголовок в корзине с товарами»",
+    "empty_cart_shelf_title": "«Заголовок в пустой корзине»",
+    "shelf_limit": "«Товаров на полке»",
+    "story_seconds": "«Длительность истории в секундах»",
+    "collections_title": "«Заголовок подборок»",
+    "popular_title": "«Заголовок популярных товаров»",
+    "discounts_title": "«Заголовок товаров со скидкой»",
     "order_amount": "«Сумма заказа»",
     "min_order_amount": "«Минимальная сумма заказа»",
     "base_delivery_price": "«Базовая стоимость доставки»",

@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
@@ -144,6 +144,13 @@ class MobileHomeSettings(BaseModel):
     empty_cart_shelf: CartShelf = "discounts"
     cart_shelf_title: str = Field(default="Может быть интересно", min_length=1, max_length=40)
     empty_cart_shelf_title: str = Field(default="Выгодно сегодня", min_length=1, max_length=40)
+
+    @field_validator("cart_shelf", "empty_cart_shelf", mode="before")
+    @classmethod
+    def check_cart_shelf(cls, value: object) -> object:
+        if value not in get_args(CartShelf):
+            raise ValueError("Выберите популярные товары, товары со скидкой или скройте подборку")
+        return value
 
     @model_validator(mode="after")
     def unique_items(self) -> "MobileHomeSettings":
