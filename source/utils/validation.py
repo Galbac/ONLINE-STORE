@@ -5,6 +5,8 @@ from pydantic import ValidationError
 FIELD_NAMES_RU: dict[str, str] = {
     "mobile_home": "«Мобильное приложение»",
     "cart_shelf": "«Рекомендации в корзине с товарами»",
+    "account_tiles": "«Кнопки профиля»",
+    "support_topics": "«Темы обращений»",
     "empty_cart_shelf": "«Рекомендации в пустой корзине»",
     "cart_shelf_title": "«Заголовок в корзине с товарами»",
     "empty_cart_shelf_title": "«Заголовок в пустой корзине»",

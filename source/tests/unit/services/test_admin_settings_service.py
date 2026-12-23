@@ -612,7 +612,8 @@ async def test_mobile_home_partial_update_preserves_order_and_hidden_sections():
 async def test_cart_shelves_have_independent_defaults_and_partial_updates():
     repo = FakeSettingsRepository(build_store_settings())
     first = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
-        mobile_home={"cart_shelf": "off", "empty_cart_shelf_title": "  К завтраку  "},
+        mobile_home={"cart_shelf": "off", "empty_cart_shelf_title": "  К завтраку  ",
+                     "account_tiles": ["coupons", "favorites"], "support_topics": ["  Чек  ", "Покупка"]},
     ))
     assert first.response.mobile_home.empty_cart_shelf == "discounts"
     second = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
@@ -620,6 +621,8 @@ async def test_cart_shelves_have_independent_defaults_and_partial_updates():
     ))
     saved = second.response.mobile_home
     assert saved.cart_shelf == "off" and saved.empty_cart_shelf == "popular"
+    assert saved.account_tiles == ["coupons", "favorites"]
+    assert saved.support_topics == ["Чек", "Покупка"]
     assert saved.empty_cart_shelf_title == "К завтраку" and saved.cart_shelf_title == "Готовые блюда"
     assert repo.updated[-1]["mobile_home"] == saved.model_dump()
 
@@ -627,6 +630,10 @@ async def test_cart_shelves_have_independent_defaults_and_partial_updates():
 @pytest.mark.parametrize("invalid", [
     {"sections": []}, {"sections": ["popular", "popular"]}, {"sections": ["unknown"]},
     {"cart_shelf": "all"}, {"empty_cart_shelf": False},
+    {"support_topics": []}, {"support_topics": ["Чек", " чек "]}, {"support_topics": [" "]},
+    {"support_topics": ["А" * 61]}, {"support_topics": [str(i + 10) for i in range(13)]},
+    {"account_tiles": ["other"]}, {"account_tiles": ["orders", "orders"]}, {"account_tiles": []},
+    {"account_tiles": ["orders", "favorites", "coupons", "loyalty"]},
     {"empty_cart_shelf_title": " "}, {"cart_shelf_title": "я" * 41},
     {"story_seconds": 2}, {"story_seconds": 61}, {"story_seconds": "4"},
     {"collection_ids": [3, 3]}, {"collection_ids": [False]}, {"collection_ids": [0]},

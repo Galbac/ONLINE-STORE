@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal, get_args
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
@@ -122,6 +122,7 @@ class LegalDocumentLinks(BaseModel):
 
 HomeSection = Literal["shortcuts", "account", "stories", "collections", "discounts", "feed", "popular", "catalog"]
 CartShelf = Literal["off", "discounts", "popular"]
+AccountTile = Literal["loyalty", "favorites", "orders", "coupons"]
 
 
 class MobileHomeSettings(BaseModel):
@@ -131,6 +132,13 @@ class MobileHomeSettings(BaseModel):
     store_map_enabled: bool = False
     nearby_stores_enabled: bool = False
     story_seconds: int = Field(default=12, ge=3, le=60)
+    account_tiles: list[AccountTile] = Field(
+        default_factory=lambda: ["loyalty", "favorites", "orders"], min_length=1, max_length=3,
+    )
+    support_topics: list[Annotated[str, Field(min_length=2, max_length=60)]] = Field(
+        default_factory=lambda: ["Качество продуктов", "Обслуживание", "Цены и акции", "Возврат покупки", "Доставка заказа", "Другое"],
+        min_length=1, max_length=12,
+    )
     sections: list[HomeSection] = Field(
         default_factory=lambda: ["shortcuts", "account", "stories", "collections", "discounts", "feed", "popular", "catalog"],
         min_length=1, max_length=8,
@@ -154,6 +162,10 @@ class MobileHomeSettings(BaseModel):
 
     @model_validator(mode="after")
     def unique_items(self) -> "MobileHomeSettings":
+        if len(set(self.account_tiles)) != len(self.account_tiles):
+            raise ValueError("Кнопки профиля не должны повторяться")
+        if len({s.casefold() for s in self.support_topics}) != len(self.support_topics):
+            raise ValueError("Темы обращений не должны повторяться")
         if len(set(self.sections)) != len(self.sections):
             raise ValueError("Разделы витрины не должны повторяться")
         if len(set(self.collection_ids)) != len(self.collection_ids):
