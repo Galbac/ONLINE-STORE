@@ -31,6 +31,7 @@ async def test_banner_service():
         web_enabled=True,
         hero_enabled=True,
         stories_enabled=True,
+        feed_enabled=False,
         subtitle="Скидки до 30%",
         badge="Акция",
         image_url=None,

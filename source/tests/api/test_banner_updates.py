@@ -106,8 +106,13 @@ async def test_publication_filters_and_partial_updates(banner_database):
         assert not await visible("app")
         await edit(ends_at=None, stories_enabled=False, web_enabled=True)
         assert await visible("web") and not await visible("app")
+        await edit(feed_enabled=True)
+        await edit(web_enabled=False, hero_enabled=False, stories_enabled=False)
+        assert await visible("app") and not await visible("web")
+        with pytest.raises(BannerPublicationError):
+            await edit(feed_enabled=False)
         await edit(is_active=False)
-        assert not await visible("web")
+        assert not await visible("web") and not await visible("app")
 
 
 @pytest.mark.asyncio

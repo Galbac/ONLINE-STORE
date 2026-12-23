@@ -7,7 +7,7 @@ from source.schemas.pydantic.banner import BannerChannel
 
 class BannerRepository:
     async def get_active_banners(self, *, session: AsyncSession, channel: BannerChannel = "web") -> list[Banner]:
-        placement = or_(Banner.hero_enabled, Banner.stories_enabled) if channel == "app" else Banner.web_enabled
+        placement = or_(Banner.hero_enabled, Banner.stories_enabled, Banner.feed_enabled) if channel == "app" else Banner.web_enabled
         stmt = (
             select(Banner)
             .where(

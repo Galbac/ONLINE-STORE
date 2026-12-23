@@ -12,7 +12,7 @@ class Banner(IdBigIntPkMixin, CreateUpdateMixin, Base):
     __tablename__ = "banners"
     __table_args__ = (
         CheckConstraint("starts_at < ends_at", name="banner_period"),
-        CheckConstraint("web_enabled OR hero_enabled OR stories_enabled", name="banner_placement"),
+        CheckConstraint("web_enabled OR hero_enabled OR stories_enabled OR feed_enabled", name="banner_placement"),
     )
 
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -28,5 +28,6 @@ class Banner(IdBigIntPkMixin, CreateUpdateMixin, Base):
     web_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     hero_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     stories_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    feed_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

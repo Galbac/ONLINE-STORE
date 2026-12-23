@@ -120,7 +120,7 @@ class LegalDocumentLinks(BaseModel):
         return "/personal-data-consent"
 
 
-HomeSection = Literal["shortcuts", "account", "stories", "collections", "discounts", "popular", "catalog"]
+HomeSection = Literal["shortcuts", "account", "stories", "collections", "discounts", "feed", "popular", "catalog"]
 
 
 class MobileHomeSettings(BaseModel):
@@ -131,8 +131,8 @@ class MobileHomeSettings(BaseModel):
     nearby_stores_enabled: bool = False
     story_seconds: int = Field(default=12, ge=3, le=60)
     sections: list[HomeSection] = Field(
-        default_factory=lambda: ["shortcuts", "account", "stories", "collections", "discounts", "popular", "catalog"],
-        min_length=1, max_length=7,
+        default_factory=lambda: ["shortcuts", "account", "stories", "collections", "discounts", "feed", "popular", "catalog"],
+        min_length=1, max_length=8,
     )
     collection_ids: list[DatabaseId] = Field(default_factory=list, max_length=24)
     collections_title: str = Field(default="Подборки", min_length=1, max_length=40)

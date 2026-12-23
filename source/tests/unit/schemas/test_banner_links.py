@@ -44,9 +44,16 @@ def test_mobile_button_is_trimmed_and_bounded(schema):
 @pytest.mark.parametrize("fields", [
     {"starts_at": "2026-12-24T11:00"},
     {"starts_at": "2026-12-24T12:00+03:00", "ends_at": "2026-12-24T09:00Z"},
-    {"web_enabled": False, "hero_enabled": False, "stories_enabled": False},
+    {"web_enabled": False, "hero_enabled": False, "stories_enabled": False, "feed_enabled": False},
+    {"feed_enabled": None},
     {"stories_enabled": None},
 ])
 def test_banner_publication_requires_placement_and_aware_ordered_dates(schema, fields):
     with pytest.raises(ValidationError):
         schema(title="Test", **fields)
+
+
+def test_new_banners_require_an_explicit_opt_in_to_the_feed():
+    assert not BannerCreateRequest(title="Акция").feed_enabled
+    with pytest.raises(ValidationError):
+        BannerCreateRequest(title="Акция", web_enabled=False, hero_enabled=False, stories_enabled=False)

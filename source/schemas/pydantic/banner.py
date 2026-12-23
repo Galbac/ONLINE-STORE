@@ -14,12 +14,13 @@ class BannerPublication(BaseModel):
     web_enabled: bool = True
     hero_enabled: bool = True
     stories_enabled: bool = True
+    feed_enabled: bool = False
     starts_at: AwareDatetime | None = None
     ends_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def validate_publication(self) -> "BannerPublication":
-        if not (self.web_enabled or self.hero_enabled or self.stories_enabled):
+        if not (self.web_enabled or self.hero_enabled or self.stories_enabled or self.feed_enabled):
             raise ValueError("Выберите хотя бы одно место показа баннера")
         if self.starts_at and self.ends_at and self.starts_at >= self.ends_at:
             raise ValueError("Завершение показа должно быть позже начала")
@@ -76,15 +77,20 @@ class BannerUpdateRequest(BaseModel):
     web_enabled: bool | None = None
     hero_enabled: bool | None = None
     stories_enabled: bool | None = None
+    feed_enabled: bool | None = None
     starts_at: AwareDatetime | None = None
     ends_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "BannerUpdateRequest":
-        for field in ('title', 'bg_color', 'sort_order', 'is_active', 'web_enabled', 'hero_enabled', 'stories_enabled'):
+        for field in ('title', 'bg_color', 'sort_order', 'is_active', 'web_enabled', 'hero_enabled', 'stories_enabled', 'feed_enabled'):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} не может быть null")
-        BannerPublication.model_validate(self.model_dump(exclude_unset=True))
+        # The service validates omitted placements against the locked row.
+        fields = self.model_dump(exclude_unset=True)
+        if not {"web_enabled", "hero_enabled", "stories_enabled", "feed_enabled"} <= fields.keys():
+            fields = {key: fields[key] for key in ("starts_at", "ends_at") if key in fields}
+        BannerPublication.model_validate(fields)
         return self
 
 
