@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import func, literal, select, union_all
+from sqlalchemy import column, func, literal, select, union_all
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.banner import Banner
@@ -16,7 +17,14 @@ def _banner_matches(url):
         link = func.regexp_replace(field, "[?#].*$", "")
         return (link == url) | (func.regexp_replace(link, "^https?://[^/]+", "") == url)
 
-    return matches(Banner.image_url) | matches(Banner.mobile_image_url) | matches(Banner.story_video_url)
+    frames = func.jsonb_array_elements(Banner.story_frames).table_valued(column("value", JSONB))
+    frame = frames.c.value
+    in_series = (
+        select(1).select_from(frames)
+        .where(matches(frame["image_url"].astext) | matches(frame["video_url"].astext))
+        .correlate(Banner, Upload).exists()
+    )
+    return matches(Banner.image_url) | matches(Banner.mobile_image_url) | matches(Banner.story_video_url) | in_series
 
 
 def public_image_filters():

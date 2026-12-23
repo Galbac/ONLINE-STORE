@@ -137,3 +137,27 @@ async def test_banner_patch_preserves_omitted_fields_and_saves_false_and_zero(ba
         assert stored.badge == "Badge"
         assert stored.image_url == "/images/banner.png"
         assert stored.link == "/catalog"
+
+
+@pytest.mark.asyncio
+async def test_frame_media_and_partial_edits(banner_database):
+    from source.repositories.upload import UploadRepository
+
+    factory, banner_id = banner_database
+    async with factory() as session:
+        async def edit(**changes):
+            return await BannerService().update_banner(
+                session=session, banner_repository=BannerRepository(), commiter=SACommiter(session),
+                banner_id=banner_id, data=BannerUpdateRequest(**changes),
+            )
+
+        image = f"/media/banner/{uuid4().hex}.webp"
+        video = f"/media/banner/{uuid4().hex}.mp4"
+        await edit(story_frames=[{"image_url": image}, {"video_url": f"https://shop.test{video}?v=1"}])
+        response = await edit(title="Правка обложки")
+        assert response.story_frames[0].image_url == image
+        uploads = UploadRepository()
+        for path in (image, video):
+            assert await uploads.used_in_banner(session=session, url=path)
+        await edit(story_frames=[])
+        assert not await uploads.used_in_banner(session=session, url=video)

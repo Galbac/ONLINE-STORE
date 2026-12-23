@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
@@ -21,6 +22,9 @@ class Banner(IdBigIntPkMixin, CreateUpdateMixin, Base):
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     mobile_image_url: Mapped[str | None] = mapped_column(String(500))
     story_video_url: Mapped[str | None] = mapped_column(String(500))
+    story_frames: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")
+    advertiser: Mapped[str | None] = mapped_column(String(255))
+    erid: Mapped[str | None] = mapped_column(String(100))
     button_text: Mapped[str | None] = mapped_column(String(32))
     link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     bg_color: Mapped[str] = mapped_column(String(50), default="#059669", server_default="#059669", nullable=False)

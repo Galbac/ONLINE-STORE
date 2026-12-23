@@ -67,3 +67,21 @@ def test_story_video_link(schema):
                 "https://user:pass@example.org/ad.mp4", "/media/image.jpg", "data:video/mp4"):
         with pytest.raises(ValidationError):
             schema(title="Акция", story_video_url=url)
+
+
+@pytest.mark.parametrize("schema", [BannerCreateRequest, BannerUpdateRequest])
+def test_story_frames_are_ordered_and_validated(schema):
+    photos = [{"image_url": "/media/1.webp", "duration_seconds": 5}, {"video_url": "/media/2.mp4"}]
+    data = schema(title="Акция", story_frames=photos, advertiser=" Магазин ", erid="abc123")
+    assert data.advertiser == "Магазин"
+    assert data.model_dump(exclude_unset=True)["story_frames"] == photos
+    for values in (None, [{}], [{"video_url": "/media/a.png"}], [{"image_url": "javascript:alert(1)"}],
+                   [{"image_url": "/media/a", "link": "//invalid"}], photos * 11,
+                   [{"image_url": "/media/a", "duration_seconds": 0}]):
+        with pytest.raises(ValidationError):
+            schema(title="Акция", story_frames=values)
+
+
+def test_story_patch_distinguishes_omitted_and_empty_frames():
+    assert "story_frames" not in BannerUpdateRequest(title="Акция").model_dump(exclude_unset=True)
+    assert BannerUpdateRequest(story_frames=[]).model_dump(exclude_unset=True) == {"story_frames": []}

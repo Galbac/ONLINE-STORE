@@ -30,6 +30,31 @@ def validate_story_video(value: str | None) -> str | None:
 StoryVideo = Annotated[str | None, Field(max_length=500), AfterValidator(validate_story_video)]
 
 
+class StoryFrame(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    validate_urls = field_validator("link", "image_url")(validate_public_link)
+
+    image_url: str | None = Field(default=None, max_length=500)
+    video_url: StoryVideo = None
+    title: str | None = Field(default=None, max_length=255)
+    subtitle: str | None = Field(default=None, max_length=500)
+    button_text: str | None = Field(default=None, min_length=1, max_length=32)
+    link: str | None = Field(default=None, max_length=500)
+    duration_seconds: int | None = Field(default=None, ge=1, le=120, strict=True)
+
+    @model_validator(mode="after")
+    def require_media(self) -> "StoryFrame":
+        if not self.image_url and not self.video_url:
+            raise ValueError("Для кадра нужна фотография или видео")
+        return self
+
+
+class BannerStory(BaseModel):
+    story_frames: list[StoryFrame] = Field(default_factory=list, max_length=20)
+    advertiser: str | None = Field(default=None, min_length=1, max_length=255)
+    erid: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^\S+$")
+
+
 class BannerPublication(BaseModel):
     web_enabled: bool = True
     hero_enabled: bool = True
@@ -47,7 +72,7 @@ class BannerPublication(BaseModel):
         return self
 
 
-class BannerResponse(BannerPublication):
+class BannerResponse(BannerPublication, BannerStory):
     id: int
     title: str
     subtitle: str | None = None
@@ -65,7 +90,7 @@ class BannerResponse(BannerPublication):
     model_config = ConfigDict(from_attributes=True)
 
 
-class BannerCreateRequest(BannerPublication):
+class BannerCreateRequest(BannerPublication, BannerStory):
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
@@ -82,7 +107,7 @@ class BannerCreateRequest(BannerPublication):
     is_active: bool = True
 
 
-class BannerUpdateRequest(BaseModel):
+class BannerUpdateRequest(BannerStory):
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
