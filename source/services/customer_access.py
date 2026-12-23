@@ -26,6 +26,7 @@ from source.services.sms import SmsService
 EXPIRED = "Срок подтверждения истёк. Начните заново."
 DISABLED = "Этот способ отключён. Выберите другой способ."
 UNAVAILABLE = "Вход недоступен. Обратитесь в поддержку."
+RESEND_AFTER_SECONDS = 60
 
 
 class CustomerAccessService:
@@ -57,7 +58,7 @@ class CustomerAccessService:
             if count > limit:
                 raise HTTPException(429, "Слишком много запросов. Повторите позже.")
         cooldown = "access:cooldown:" + target
-        if not await self.redis.set_if_not_exists(cooldown, "1", ttl_seconds=60):
+        if not await self.redis.set_if_not_exists(cooldown, "1", ttl_seconds=RESEND_AFTER_SECONDS):
             raise HTTPException(429, "Повторный запрос возможен через минуту.")
 
         challenge_id = token_urlsafe(32)
@@ -81,7 +82,10 @@ class CustomerAccessService:
             raise HTTPException(503, "Не удалось отправить запрос. Попробуйте другой способ.") from exc
         values[key] = json.dumps(meta)
         await self.redis.set_many(values, ttl_seconds=limits.otp_ttl_seconds)
-        return AccessChallenge(challenge_id=challenge_id, call_phone=call_phone, expires_in=limits.otp_ttl_seconds)
+        return AccessChallenge(
+            challenge_id=challenge_id, call_phone=call_phone, expires_in=limits.otp_ttl_seconds,
+            resend_after_seconds=RESEND_AFTER_SECONDS,
+        )
 
     async def _proof(self, data: AccessConfirm) -> dict:
         key = "access:challenge:" + data.challenge_id

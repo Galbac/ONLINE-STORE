@@ -60,6 +60,24 @@ def setup_access(*, verified=False, purpose="access", role=UserRole.CUSTOMER):
 
 
 @pytest.mark.asyncio
+async def test_resend_delay_matches_the_cooldown_for_email():
+    service, _ = setup_access()
+    service.policy.return_value = ChannelAuthSettings.model_validate(WEB)
+    service.redis.incr.return_value = 1
+    service.redis.set_if_not_exists.return_value = True
+    data = AccessStart(channel="website", method="email", purpose="access", login="buyer@example.com")
+    response = await service.start(data, AsyncMock(), "127.0.0.1")
+    assert 0 < response.resend_after_seconds < response.expires_in
+    service.redis.set_if_not_exists.assert_awaited_once_with(
+        "access:cooldown:buyer@example.com", "1", ttl_seconds=response.resend_after_seconds,
+    )
+    service.redis.set_if_not_exists.return_value = False
+    with pytest.raises(HTTPException) as exc:
+        await service.start(data, AsyncMock(), "127.0.0.1")
+    assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
 async def test_verified_customer_uses_same_profile_without_registration():
     service, user = setup_access(verified=True)
     await service.confirm(CONFIRM)

@@ -35,6 +35,7 @@ class AccessChallenge(BaseModel):
     challenge_id: Handle
     call_phone: str | None = None
     expires_in: int
+    resend_after_seconds: int = Field(ge=1)
 
 
 class AccessConfirm(BaseModel):
