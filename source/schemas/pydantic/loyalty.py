@@ -1,5 +1,9 @@
 from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
+
+LoyaltyDirection = Literal["all", "credit", "debit"]
 
 
 class LoyaltyTransactionResponse(BaseModel):

@@ -168,6 +168,7 @@ def mobile_home_settings(store) -> MobileHomeSettings:
 class AdminSettingsResponse(LegalDocumentLinks):
     mobile_home: MobileHomeSettings = Field(default_factory=MobileHomeSettings)
     promo_codes_enabled: bool = True
+    loyalty_program_enabled: bool = True
     customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     legal_name: str | None = None
     inn: str | None = None
@@ -204,6 +205,7 @@ class AdminSettingsResponse(LegalDocumentLinks):
 class AdminSettingsUpdateRequest(BaseModel):
     mobile_home: MobileHomeSettings = Field(default_factory=MobileHomeSettings)
     promo_codes_enabled: bool = Field(default=True, strict=True)
+    loyalty_program_enabled: bool = Field(default=True, strict=True)
     customer_auth: CustomerAuthSettings = Field(default_factory=customer_auth_settings)
     model_config = ConfigDict(extra="forbid")
 

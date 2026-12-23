@@ -572,6 +572,23 @@ async def test_phone_method_is_independent_of_registration(method):
 
 
 @pytest.mark.asyncio
+async def test_loyalty_switch_does_not_change_promo_codes():
+    repo = FakeSettingsRepository(build_store_settings())
+    paused = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(
+        loyalty_program_enabled=False,
+    ))
+    assert repo.updated[-1] == {"loyalty_program_enabled": False}
+    assert not paused.response.loyalty_program_enabled and paused.response.promo_codes_enabled
+    saved = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(promo_codes_enabled=False))
+    assert not saved.response.loyalty_program_enabled
+    enabled = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(loyalty_program_enabled=True))
+    assert enabled.response.loyalty_program_enabled and not enabled.response.promo_codes_enabled
+    for bad in (None, "false", 1):
+        with pytest.raises(ValidationError):
+            AdminSettingsUpdateRequest(loyalty_program_enabled=bad)
+
+
+@pytest.mark.asyncio
 async def test_mobile_home_partial_update_preserves_order_and_hidden_sections():
     repo = FakeSettingsRepository(build_store_settings())
     home = {"sections": ["catalog", "collections"], "collection_ids": [11, 9], "show_banner": False}

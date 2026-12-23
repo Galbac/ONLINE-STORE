@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.repositories.loyalty import LoyaltyRepository
-from source.schemas.pydantic.loyalty import LoyaltyResponse, LoyaltyTransactionResponse
+from source.schemas.pydantic.loyalty import LoyaltyDirection, LoyaltyResponse, LoyaltyTransactionResponse
 
 
 class LoyaltyService:
@@ -49,10 +49,11 @@ class LoyaltyService:
         settings_repository=None,
         page: int = 1,
         limit: int = 20,
+        direction: LoyaltyDirection = "all",
     ) -> LoyaltyResponse:
         account = await loyalty_repository.get_or_create_account(session=session, user_id=user.id)
         transactions, total = await loyalty_repository.get_transactions(
-            session=session, user_id=user.id, page=page, limit=limit,
+            session=session, user_id=user.id, page=page, limit=limit, direction=direction,
         )
 
         level = "Золотой" if account.balance >= 1000 else "Серебряный" if account.balance >= 300 else "Базовый"

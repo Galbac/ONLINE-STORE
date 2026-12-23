@@ -115,7 +115,7 @@ class AdminSettingsService:
             validate_free_delivery_threshold(update_fields["min_order_amount"], delivery_settings.free_from_amount)
 
         store_fields = {
-            "mobile_home", "promo_codes_enabled",
+            "mobile_home", "promo_codes_enabled", "loyalty_program_enabled",
             "customer_auth", "legal_name", "inn", "ogrn", "phone_verification_method", "registration_verification_methods",
             "shop_name",
             "phone",
@@ -249,6 +249,7 @@ class AdminSettingsService:
         return AdminSettingsResponse(
             mobile_home=mobile_home_settings(store_settings),
             promo_codes_enabled=getattr(store_settings, "promo_codes_enabled", True) is not False,
+            loyalty_program_enabled=getattr(store_settings, "loyalty_program_enabled", True) is not False,
             legal_name=getattr(store_settings, "legal_name", None),
             inn=getattr(store_settings, "inn", None),
             ogrn=getattr(store_settings, "ogrn", None),

@@ -17,7 +17,10 @@ class SettingsCacheService:
         except ValidationError:
             return None
         # Rebuild older entries that contained payment credentials.
-        flags = {"mobile_home", "promo_codes_enabled", "customer_auth", "robokassa_password_1_configured", "robokassa_password_2_configured", "yookassa_secret_key_configured"}
+        flags = {
+            "mobile_home", "promo_codes_enabled", "loyalty_program_enabled", "customer_auth",
+            "robokassa_password_1_configured", "robokassa_password_2_configured", "yookassa_secret_key_configured",
+        }
         if not flags.issubset(response.model_fields_set):
             return None
         return response

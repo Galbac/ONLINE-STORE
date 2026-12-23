@@ -75,6 +75,19 @@ async def test_checkout_reconfirms_changed_points_and_keeps_order_breakdown(addr
             assert Decimal(data["subtotal"]) == Decimal("1562.50")
             assert Decimal(data["final_price"]) == Decimal("1539.50")
         assert (await call(api, f"/api/orders/{order_id}/cancel", "POST", {"reason": "Audit"}, token))[0] == 200
+        for direction, page, total, kind, amount in [
+            ("credit", 1, 2, "refund", 23),
+            ("credit", 2, 2, "accrual", 23),
+            ("debit", 1, 1, "write_off", -23),
+            ("all", 2, 3, "write_off", -23),
+        ]:
+            path = f"/api/profile/loyalty?direction={direction}&page={page}&limit=1"
+            status, history = await call(api, path, token=token)
+            assert status == 200 and history["balance"] == 23
+            assert history["total"] == history["pages"] == total
+            item, = history["transactions"]
+            assert item["transaction_type"] == kind and item["amount"] == amount
+            assert item["order_id"] == (None if kind == "accrual" else order_id)
         async with factory() as session:
             amounts = await session.scalars(select(LoyaltyTransaction.amount).where(LoyaltyTransaction.order_id == order_id))
             assert sorted(amounts.all()) == [-23, 23]
@@ -178,6 +191,10 @@ async def test_disabled_loyalty_reports_zero_cashback_and_rejects_spending_witho
         status, info = await call(api, "/api/profile/loyalty", token=token)
         assert status == 200 and info["cashback_percent"] == 0 and info["balance"] == 100
         assert [item["amount"] for item in info["transactions"]] == [100]
+        status, history = await call(api, "/api/profile/loyalty?direction=debit", token=token)
+        assert status == 200 and history["total"] == history["pages"] == 0
+        assert history["transactions"] == [] and history["balance"] == 100
+        assert (await call(api, "/api/profile/loyalty?direction=unknown", token=token))[0] == 400
         assert (await call(api, f"/api/cart/items?store_id={point_id}", "POST", {"product_id": product_id, "quantity": 1}, token))[0] == 201
         status, response = await call(api, f"/api/orders?store_id={point_id}", "POST", {
             "delivery_type": "pickup", "pickup_point_id": point_id, "payment_method": "on_delivery",

@@ -8,7 +8,7 @@ from source.db.models.user import User
 from source.repositories.loyalty import LoyaltyRepository
 from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.constraints import PaginationLimit, PaginationPage
-from source.schemas.pydantic.loyalty import LoyaltyResponse
+from source.schemas.pydantic.loyalty import LoyaltyDirection, LoyaltyResponse
 from source.schemas.pydantic.referral import ReferralResponse
 from source.schemas.pydantic.telegram import TelegramConnectResponse, TelegramStatusResponse
 from source.services.loyalty import LoyaltyService
@@ -29,9 +29,10 @@ async def get_my_loyalty(
     settings_repository: FromDishka[SettingsRepository] = None,
     page: PaginationPage = 1,
     limit: PaginationLimit = 20,
+    direction: LoyaltyDirection = "all",
 ) -> LoyaltyResponse:
     return await loyalty_service.get_loyalty_info(
-        page=page, limit=limit,
+        page=page, limit=limit, direction=direction,
         settings_repository=settings_repository,
         session=session,
         loyalty_repository=loyalty_repository,

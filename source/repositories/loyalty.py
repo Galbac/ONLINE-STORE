@@ -2,6 +2,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
+from source.schemas.pydantic.loyalty import LoyaltyDirection
 
 
 class LoyaltyRepository:
@@ -51,13 +52,19 @@ class LoyaltyRepository:
         user_id: int,
         page: int,
         limit: int,
+        direction: LoyaltyDirection = "all",
     ) -> tuple[list[LoyaltyTransaction], int]:
+        conditions = [LoyaltyTransaction.user_id == user_id]
+        if direction == "credit":
+            conditions.append(LoyaltyTransaction.amount > 0)
+        elif direction == "debit":
+            conditions.append(LoyaltyTransaction.amount < 0)
         total = await session.scalar(
-            select(func.count(LoyaltyTransaction.id)).where(LoyaltyTransaction.user_id == user_id)
+            select(func.count(LoyaltyTransaction.id)).where(*conditions)
         ) or 0
         stmt = (
             select(LoyaltyTransaction)
-            .where(LoyaltyTransaction.user_id == user_id)
+            .where(*conditions)
             .order_by(desc(LoyaltyTransaction.created_date), desc(LoyaltyTransaction.id))
             .offset((page - 1) * limit)
             .limit(limit)
