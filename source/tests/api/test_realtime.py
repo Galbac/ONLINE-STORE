@@ -1,0 +1,127 @@
+import asyncio
+import json
+from uuid import uuid4
+
+import pytest
+import websockets
+from sqlalchemy import delete
+
+from source.db.models import Feedback, FeedbackReply, Notification, Order, User
+from source.services.auth import AuthService
+from source.tests.api.test_telegram_notification_channels import call
+from source.tests.api import test_profile_address_concurrency, test_staff_operation_boundaries
+
+address_database = test_profile_address_concurrency.address_database
+staff_api = test_staff_operation_boundaries.staff_api
+
+
+async def join(socket, token):
+    await socket.send(json.dumps({"token": token}))
+    assert json.loads(await asyncio.wait_for(socket.recv(), 6)) == {"ready": True}
+
+
+async def receive(socket):
+    return json.loads(await asyncio.wait_for(socket.recv(), 3))
+
+
+@pytest.mark.asyncio
+async def test_live_support_commit_rollback_and_block(address_database, staff_api):
+    factory, uid = address_database
+    api, admin = staff_api
+    url = api.replace("http:", "ws:") + "/api/ws"
+    async with factory.begin() as s:
+        user = await s.get(User, uid)
+        pair = await AuthService().issue_session(session=s, user=user)
+        ticket = Feedback(user_id=uid, name="Test", subject="Test", message="private")
+        s.add(ticket)
+    try:
+        async with (
+            websockets.connect(url) as customer,
+            websockets.connect(url) as operator,
+            websockets.connect(url) as guest,
+        ):
+            await join(customer, pair.access_token)
+            await join(operator, admin)
+            await join(guest, "")
+            async with factory() as s:
+                s.add(Notification(user_id=uid, type="order", title="rollback", message="private"))
+                await s.flush()
+                await s.rollback()
+            async with factory.begin() as s:
+                for _ in range(2):
+                    s.add(FeedbackReply(feedback_id=ticket.id, message="secret", from_support=True))
+                await s.flush()
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(customer.recv(), 0.5)
+            assert await receive(customer) == {"topics": ["support"]}
+            assert await receive(operator) == {"topics": ["staff-support"]}
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(guest.recv(), 0.4)
+            admin_reply = f"/api/admin/feedback/{ticket.id}/reply"
+            thread = f"/api/profile/feedback/{ticket.id}"
+            status, data = await call(api, admin_reply, "POST", {"message": "Собрали", "send_email": False}, admin)
+            assert status == 200 and data["status"] == "resolved"
+            assert "support" in (await receive(customer))["topics"]
+            assert await receive(operator) == {"topics": ["staff-support"]}
+            assert (await call(api, thread, token=pair.access_token))[1]["replies"][-1]["message"] == "Собрали"
+            status, data = await call(api, thread + "/reply", "POST", {"message": "Спасибо"}, pair.access_token)
+            assert status == 200 and data["status"] == "new"
+            assert await receive(operator) == {"topics": ["staff-support"]}
+            assert await receive(customer) == {"topics": ["support"]}
+            async with factory.begin() as s:
+                (await s.get(User, uid)).is_blocked = True
+            with pytest.raises(websockets.ConnectionClosed) as closed:
+                await receive(customer)
+            assert closed.value.rcvd.code == 4401
+    finally:
+        async with factory.begin() as s:
+            await s.execute(delete(FeedbackReply).where(FeedbackReply.feedback_id == ticket.id))
+            await s.execute(delete(Feedback).where(Feedback.id == ticket.id))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data,code", [({}, 4400), ({"token": "invalid"}, 4401)])
+async def test_invalid_handshake(staff_api, data, code):
+    api, _ = staff_api
+    async with websockets.connect(api.replace("http:", "ws:") + "/api/ws") as socket:
+        await socket.send(json.dumps(data))
+        with pytest.raises(websockets.ConnectionClosed) as closed:
+            await receive(socket)
+        assert closed.value.rcvd.code == code
+
+
+@pytest.mark.asyncio
+async def test_order_and_private_events_are_routed_separately(address_database, staff_api):
+    factory, uid = address_database
+    api, admin = staff_api
+    url = api.replace("http:", "ws:") + "/api/ws"
+    async with factory.begin() as s:
+        user = await s.get(User, uid)
+        pair = await AuthService().issue_session(session=s, user=user)
+    try:
+        async with websockets.connect(url) as customer, websockets.connect(url) as operator:
+            await join(customer, pair.access_token)
+            await join(operator, admin)
+            async with factory.begin() as s:
+                s.add(Order(
+                    user_id=uid, order_number="WS-" + uuid4().hex,
+                    status="pending", sync_status="synced", payment_method="on_delivery",
+                    payment_status="unpaid", delivery_type="pickup", customer_name=user.name,
+                    customer_phone=user.phone, subtotal=5000, final_price=5000, items_count=0,
+                ))
+                s.add(Notification(user_id=uid, type="order", title="Проверка", message="private"))
+            assert await receive(customer) == {"topics": ["notifications", "orders"]}
+            assert await receive(operator) == {"topics": ["staff-orders"]}
+    finally:
+        async with factory.begin() as s:
+            await s.execute(delete(Order).where(Order.user_id == uid))
+            await s.execute(delete(Notification).where(Notification.user_id == uid))
+
+
+@pytest.mark.asyncio
+async def test_cross_origin_denied(staff_api):
+    api, _ = staff_api
+    with pytest.raises(websockets.exceptions.InvalidStatus) as error:
+        async with websockets.connect(api.replace("http:", "ws:") + "/api/ws", origin="https://other.invalid"):
+            pytest.fail("unexpected cross-origin connection")
+    assert error.value.response.status_code == 403

@@ -1,0 +1,107 @@
+import asyncio
+import json
+import time
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from redis.asyncio import Redis
+
+from source.api.dependencies import resolve_access_token, resolve_current_user_by_payload
+from source.config.settings import settings
+from source.db.db_helper import db_helper
+from source.services.realtime import PUBLIC, Audience, RealtimeHub, Subscriber
+from source.services.redis import RedisService
+
+router = APIRouter(prefix=settings.api.prefix)
+
+
+async def identify(token, redis):
+    if not token:
+        return Audience(), None
+    payload = await resolve_access_token(authorization=f"Bearer {token}", redis_service=redis)
+    async with db_helper.session_factory() as session:
+        user = await resolve_current_user_by_payload(token_payload=payload, session=session)
+        return Audience(user.id, user.role, user.assigned_pickup_point_id), payload["exp"]
+
+
+async def publish(ws, client, token, redis, expiry):
+    verified = time.monotonic()
+    while True:
+        wait = 20 if not expiry else min(20, max(0, expiry - time.time()))
+        try:
+            await asyncio.wait_for(client.changed.wait(), timeout=wait)
+            await asyncio.sleep(0.25)
+        except TimeoutError:
+            pass
+        topics = sorted(client.pending)
+        client.pending.clear()
+        client.changed.clear()
+        if "disconnect" in topics:
+            await ws.close(1013)
+            return
+        if expiry and expiry <= time.time():
+            await ws.close(4401)
+            return
+        if token and (time.monotonic() - verified >= 20 or not set(topics).issubset(PUBLIC)):
+            audience, _ = await identify(token, redis)
+            verified = time.monotonic()
+            if audience != client.audience:
+                await ws.close(4401)
+                return
+        await asyncio.wait_for(ws.send_json({"topics": topics}), timeout=5)
+
+
+@router.websocket("/ws")
+async def realtime(ws: WebSocket):
+    origin = ws.headers.get("origin")
+    if origin and origin not in settings.middleware.cors_origins and (
+        urlsplit(origin).scheme not in {"http", "https"} or urlsplit(origin).netloc != ws.headers.get("host")
+    ):
+        await ws.close(1008)
+        return
+    await ws.accept()
+    hub: RealtimeHub = ws.app.state.realtime
+    client = None
+    tasks = set()
+    try:
+        # Keep credentials out of proxy logs and URLs. An empty token joins public topics only.
+        frame = await asyncio.wait_for(ws.receive(), timeout=6)
+        if frame["type"] == "websocket.disconnect":
+            return
+        raw = frame.get("text") or ""
+        if len(raw) > 8250:
+            await ws.close(4400)
+            return
+        message = json.loads(raw)
+        token = message.get("token") if isinstance(message, dict) else None
+        if not isinstance(token, str) or len(token) > 8192:
+            await ws.close(4400)
+            return
+        redis = RedisService(await ws.app.state.dishka_container.get(Redis))
+        audience, expiry = await identify(token, redis)
+        await asyncio.wait_for(hub.connected.wait(), timeout=4)
+        client = Subscriber(audience)
+        hub.clients.add(client)
+        await ws.send_json({"ready": True})
+        reader = asyncio.create_task(ws.receive())
+        writer = asyncio.create_task(publish(ws, client, token, redis, expiry))
+        tasks = {reader, writer}
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if writer in done:
+            await writer
+        elif reader.result()["type"] != "websocket.disconnect":
+            await ws.close(1008)
+    except HTTPException:
+        await ws.close(4401)
+    except (ValueError, KeyError):
+        await ws.close(4400)
+    except TimeoutError:
+        await ws.close(1013)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if client:
+            hub.clients.discard(client)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

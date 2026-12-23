@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from source.api.api_v1.views.realtime import router as realtime_router
+from source.services.realtime import RealtimeHub
 from source.api.routers.http import router as http_router
 from source.config.logging import setup_app_logging, setup_uvicorn_logging
 from source.config.settings import settings
@@ -24,6 +26,8 @@ async def lifespan(app: FastAPI):
         settings.media.root.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
+    app.state.realtime = RealtimeHub()
+    live_task = asyncio.create_task(app.state.realtime.run())
     stop_event = asyncio.Event()
     delivery_tasks = []
     from source.services.web_push import WebPushService
@@ -37,6 +41,9 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         stop_event.set()
+        live_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await live_task
         for delivery_task in delivery_tasks:
             try:
                 await asyncio.wait_for(delivery_task, timeout=15)
@@ -97,6 +104,7 @@ def create_app() -> FastAPI:
         fallback_dir.mkdir(parents=True, exist_ok=True)
         app.mount(settings.media.url, CachedStaticFiles(directory=str(fallback_dir)), name="media")
     app.include_router(http_router)
+    app.include_router(realtime_router)
     fastapi_integration.setup_dishka(container, app)
 
     @app.middleware("http")
