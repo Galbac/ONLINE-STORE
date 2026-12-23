@@ -41,7 +41,7 @@ async def auth_token_database():
     token_key = None
     try:
         async with factory() as session:
-            user = User(name=prefix, email=prefix+'@example.com', phone='+7996'+str(uuid4().int % 10_000_000).zfill(7), password_hash=service.hash_password('OldStrongPassword123'))
+            user = User(name=prefix, email=prefix+'@example.com', is_email_verified=True, phone='+7996'+str(uuid4().int % 10_000_000).zfill(7), password_hash=service.hash_password('OldStrongPassword123'))
             session.add(user)
             await session.flush()
             user_id = user.id
@@ -51,7 +51,7 @@ async def auth_token_database():
         reset_token = prefix+'-reset'
         token_hash = service.hash_password_reset_token(reset_token)
         token_key = 'password_reset:token:'+token_hash
-        await redis.set(token_key, json.dumps({'user_id':user_id}), ex=120)
+        await redis.set(token_key, json.dumps({'user_id': user_id, 'email': user.email, 'channel': 'website'}), ex=120)
         await redis.set(f'password_reset:user:{user_id}', token_hash, ex=120)
         yield factory, redis, service, user_id, reset_token, token_key, refresh_token
     finally:
@@ -67,6 +67,24 @@ async def auth_token_database():
             await redis.delete(token_key)
         await redis.aclose()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["website", "app"])
+async def test_password_reset_requires_the_same_verified_email(auth_token_database, channel):
+    factory, redis, service, user_id, token, key, _ = auth_token_database
+    async with factory() as session:
+        user = await session.get(User, user_id)
+        for verified, address in [(False, user.email), (True, "old@example.com")]:
+            user.is_email_verified = verified
+            await session.commit()
+            await redis.set(key, json.dumps({"user_id": user_id, "email": address, "channel": channel}), ex=120)
+            with pytest.raises(InvalidPasswordResetTokenError):
+                await service.reset_password(
+                    session=session, redis_service=RedisService(redis),
+                    data=ResetPasswordRequest(token=token, new_password="NewPassword123", new_password_confirm="NewPassword123"),
+                )
+            assert service.verify_password("OldStrongPassword123", user.password_hash)
 
 
 @pytest.mark.asyncio
