@@ -85,8 +85,9 @@ async def test_get_admin_documents_success(service, sample_doc, admin_user, perm
         repository=repo,
     )
 
-    assert {doc.slug for doc in results} == {"offer", "privacy", "personal-data-consent", "cookies"}
-    assert len(results) == 4
+    assert {doc.slug for doc in results} == {"offer", "privacy", "personal-data-consent", "cookies", "loyalty"}
+    assert len(results) == 5
+    assert next(doc.title for doc in results if doc.slug == "loyalty") == "Правила программы лояльности"
     assert all(not doc.is_active for doc in results[1:])
 
 
@@ -171,7 +172,7 @@ async def test_update_admin_document_empty_error(service, sample_doc, admin_user
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("slug", ["privacy", "personal-data-consent", "cookies", "offer"])
+@pytest.mark.parametrize("slug", ["privacy", "personal-data-consent", "cookies", "offer", "loyalty"])
 async def test_missing_documents_open_empty(service, admin_user, permission_service, slug):
     repo, session = AsyncMock(), AsyncMock()
     repo.get_by_slug.return_value = repo.get_active_by_slug.return_value = None
