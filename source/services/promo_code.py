@@ -11,11 +11,43 @@ from source.errors.auth import (
     CartPromoCodeNotApplicableError,
     CartPromoCodeNotFoundError,
 )
-from source.schemas.pydantic.promo_code import PromoCodeCheckRequest, PromoCodeCheckResponse
+from source.schemas.pydantic.promo_code import AppCoupon, AppCouponPage, PromoCodeCheckRequest, PromoCodeCheckResponse
 from source.utils.promo_code import calculate_promo_discount
 
 
 class PromoCodeService:
+    async def list_app_coupons(self, *, session, promo_code_repository, user_id: int,
+                               used: bool, page: int, limit: int) -> AppCouponPage:
+        coupons, total = await promo_code_repository.app_coupons(
+            session=session, user_id=user_id, used=used, page=page, limit=limit,
+        )
+        restrictions = []
+        for promo in coupons:
+            products = {link.product_id for link in promo.product_links}
+            categories = {link.category_id for link in promo.category_links}
+            if promo.applicable_product_id:
+                products.add(promo.applicable_product_id)
+            if promo.applicable_category_id:
+                categories.add(promo.applicable_category_id)
+            restrictions.append((promo, products, categories))
+        product_names, category_names = await promo_code_repository.coupon_names(
+            session=session,
+            product_ids={i for _, ids, _ in restrictions for i in ids},
+            category_ids={i for _, _, ids in restrictions for i in ids},
+        )
+        items = [
+            AppCoupon(
+                code=promo.code, name=promo.name, description=promo.description,
+                discount_type=promo.discount_type, discount_value=promo.discount_value,
+                min_order_amount=promo.min_order_amount, max_discount_amount=promo.max_discount_amount,
+                ends_at=promo.ends_at, allow_discounted_products=promo.allow_discounted_products,
+                products=[product_names.get(i, "Товар недоступен") for i in sorted(products)],
+                categories=[category_names.get(i, "Категория недоступна") for i in sorted(categories)],
+            )
+            for promo, products, categories in restrictions
+        ]
+        return AppCouponPage(items=items, total=total, page=page, limit=limit, pages=(total + limit - 1) // limit)
+
     async def check_promo_code(
         self,
         *,

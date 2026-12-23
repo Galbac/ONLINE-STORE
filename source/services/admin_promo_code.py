@@ -202,6 +202,7 @@ class AdminPromoCodeService:
             applicable_product_id=data.product_ids[0] if data.product_ids else None,
             applicable_category_id=data.category_ids[0] if data.category_ids else None,
             is_active=data.is_active,
+            show_in_app=data.show_in_app,
             starts_at=data.starts_at,
             ends_at=data.ends_at,
         )
@@ -450,6 +451,7 @@ class AdminPromoCodeService:
             usage_count=usage_count,
             user_usage_limit=promo_code.per_user_usage_limit,
             is_active=promo_code.is_active,
+            show_in_app=getattr(promo_code, "show_in_app", False) is True,
             starts_at=promo_code.starts_at,
             ends_at=promo_code.ends_at,
         )
@@ -477,6 +479,7 @@ class AdminPromoCodeService:
             starts_at=promo_code.starts_at,
             ends_at=promo_code.ends_at,
             is_active=promo_code.is_active,
+            show_in_app=getattr(promo_code, "show_in_app", False) is True,
             updated_at=getattr(promo_code, "updated_date", None),
             products=[
                 AdminPromoCodeProductResponse(

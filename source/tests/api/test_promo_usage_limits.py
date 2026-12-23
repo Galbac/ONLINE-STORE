@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from source.db.models.order import Order
 from source.db.models.promo_code import PromoCode, PromoCodeUsage
 from source.db.models.user import User
-from source.repositories.promo_code import PromoCodeUsageRepository
+from source.repositories.promo_code import PromoCodeRepository, PromoCodeUsageRepository
+from source.tests.api.test_staff_operation_boundaries import staff_api
+from source.tests.api.test_telegram_notification_channels import call
 
 
 @pytest_asyncio.fixture
@@ -45,6 +47,69 @@ async def usage_database():
                 await session.rollback()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_coupon_publication_requires_explicit_opt_in(staff_api):
+    api, admin = staff_api
+    url = "/api/profile/coupons"
+    assert (await call(api, url))[0] == 401
+    for query in ("page=-1", "limit=0", "used=unknown"):
+        assert (await call(api, f"{url}?{query}", token=admin))[0] == 400
+    code = "COUPON" + uuid4().hex[:12].upper()
+    status, created = await call(api, "/api/admin/promo-codes", "POST", {
+        "code": code, "name": "Проверка публикации", "discount_type": "percent", "discount_value": "15",
+    }, admin)
+    assert status == 201, created
+    path = f"/api/admin/promo-codes/{created['id']}"
+    try:
+        assert created["show_in_app"] is False
+        assert (await call(api, path, "PATCH", {"show_in_app": "true"}, admin))[0] == 400
+        for enabled in (False, True, False):
+            status, details = await call(api, path, "PATCH", {"show_in_app": enabled}, admin)
+            assert status == 200 and details["show_in_app"] is enabled
+            status, offers = await call(api, url, token=admin)
+            assert status == 200
+            assert any(row["code"] == code for row in offers["items"]) is enabled
+    finally:
+        assert (await call(api, path, "DELETE", token=admin))[0] == 200
+
+
+@pytest.mark.asyncio
+async def test_coupon_visibility_limits_and_personal_history(usage_database):
+    session, users, codes, _ = usage_database
+    repo = PromoCodeRepository()
+
+    async def visible(owner, used=False):
+        await session.flush()
+        items, _ = await repo.app_coupons(session=session, user_id=owner.id, used=used, page=1, limit=100)
+        return {p.id for p in items} & {p.id for p in codes}
+
+    a, b = codes
+    assert not await visible(users[0]) and not await visible(users[0], True)
+    a.show_in_app = b.show_in_app = True
+    a.per_user_usage_limit = 1
+    b.usage_limit = 1
+    assert await visible(users[0]) == {b.id}
+    assert await visible(users[0], True) == {a.id}
+    assert await visible(users[1], True) == {a.id}
+    a.per_user_usage_limit = 2
+    assert await visible(users[0]) == {a.id, b.id}
+    a.usage_limit = 2
+    b.is_active = False
+    assert not await visible(users[0])
+    a.is_deleted = True
+    assert not await visible(users[1], True)
+    a.is_deleted = False
+    a.usage_limit = None
+    a.ends_at = func.now()
+    assert not await visible(users[1])
+    a.ends_at = None
+    a.show_in_app = False
+    b.is_active = True
+    session.add(PromoCodeUsage(user_id=users[0].id, promo_code_id=b.id, status="confirmed"))
+    assert await visible(users[0], True) == {b.id}
+    assert not await visible(users[1], True)
 
 
 @pytest.mark.asyncio

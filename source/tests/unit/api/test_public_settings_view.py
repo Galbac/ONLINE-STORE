@@ -44,6 +44,7 @@ async def test_get_public_store_settings_success() -> None:
     )
 
     assert isinstance(response, PublicStoreSettingsResponse)
+    assert response.app_coupons_enabled is True
     assert response.shop_name == "Супермаркет Победа"
     assert response.legal_name == "ИП Победа"
     assert response.privacy_policy_url == "/privacy"

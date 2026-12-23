@@ -58,6 +58,7 @@ class AdminPromoCodeListQueryParams(BaseModel):
 
 
 class AdminPromoCodeListItemResponse(BaseModel):
+    show_in_app: bool = False
     id: int
     code: str
     name: str | None = None
@@ -98,6 +99,7 @@ class AdminPromoCodeListResponse(BaseModel):
 
 
 class AdminPromoCodeCreateRequest(BaseModel):
+    show_in_app: bool = Field(default=False, strict=True)
     code: str = Field(min_length=2, max_length=50)
     name: str = Field(min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
@@ -167,6 +169,7 @@ class AdminPromoCodeCreateRequest(BaseModel):
 
 
 class AdminPromoCodeUpdateRequest(BaseModel):
+    show_in_app: bool = Field(default=False, strict=True)
     code: str | None = Field(default=None, min_length=2, max_length=50)
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=1000)
@@ -257,6 +260,7 @@ class AdminPromoCodeCategoryResponse(BaseModel):
 
 
 class AdminPromoCodeDetailResponse(BaseModel):
+    show_in_app: bool = False
     id: int
     code: str
     name: str | None = None
@@ -274,6 +278,28 @@ class AdminPromoCodeDetailResponse(BaseModel):
     updated_at: datetime | None = None
     products: list[AdminPromoCodeProductResponse] = Field(default_factory=list)
     categories: list[AdminPromoCodeCategoryResponse] = Field(default_factory=list)
+
+
+class AppCoupon(BaseModel):
+    code: str
+    name: str | None
+    description: str | None
+    discount_type: str
+    discount_value: Decimal
+    min_order_amount: Decimal | None
+    max_discount_amount: Decimal | None
+    ends_at: datetime | None
+    allow_discounted_products: bool
+    products: list[str]
+    categories: list[str]
+
+
+class AppCouponPage(BaseModel):
+    items: list[AppCoupon]
+    page: int
+    limit: int
+    total: int
+    pages: int
 
 
 class PromoCodeCheckRequest(BaseModel):

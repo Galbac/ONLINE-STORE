@@ -22,7 +22,8 @@ from source.repositories.cart_item import CartItemRepository
 from source.repositories.product import ProductRepository
 from source.repositories.promo_code import PromoCodeRepository, PromoCodeUsageRepository
 from source.repositories.settings import SettingsRepository
-from source.schemas.pydantic.promo_code import PromoCodeApplyRequest, PromoCodeApplyResponse, PromoCodeCheckRequest, PromoCodeCheckResponse
+from source.schemas.pydantic.constraints import PaginationLimit, PaginationPage
+from source.schemas.pydantic.promo_code import AppCouponPage, PromoCodeApplyRequest, PromoCodeApplyResponse, PromoCodeCheckRequest, PromoCodeCheckResponse
 from source.services.cart import CartCalculatorService, CartService
 from source.services.cart_cache import CartCacheService
 from source.services.promo_code import PromoCodeService
@@ -30,6 +31,24 @@ from source.services.redis import RedisService
 from source.utils.validation import format_pydantic_validation_error
 
 router = APIRouter(tags=["promo-codes"])
+
+
+@router.get("/profile/coupons", response_model=AppCouponPage)
+@inject
+async def list_app_coupons(
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    promo_code_repository: FromDishka[PromoCodeRepository] = None,
+    promo_code_service: FromDishka[PromoCodeService] = None,
+    page: PaginationPage = 1,
+    limit: PaginationLimit = 20,
+    used: bool = False,
+) -> AppCouponPage:
+    """Опубликованные купоны. Повторно доступный купон может также быть в истории использования."""
+    return await promo_code_service.list_app_coupons(
+        session=session, promo_code_repository=promo_code_repository, user_id=current_user.id,
+        page=page, limit=limit, used=used,
+    )
 
 
 @router.post(

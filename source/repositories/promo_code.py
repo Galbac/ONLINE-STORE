@@ -12,6 +12,42 @@ from source.utils.search import text_matches
 
 
 class PromoCodeRepository:
+    async def app_coupons(
+        self, *, session: AsyncSession, user_id: int, used: bool, page: int, limit: int,
+    ) -> tuple[list[PromoCode], int]:
+        usage = select(func.count(PromoCodeUsage.id)).where(
+            PromoCodeUsage.promo_code_id == PromoCode.id, PromoCodeUsage.status != "cancelled",
+        ).correlate(PromoCode)
+        mine = usage.where(PromoCodeUsage.user_id == user_id).scalar_subquery()
+        enabled = select(StoreSettings.promo_codes_enabled).order_by(StoreSettings.id).limit(1).scalar_subquery()
+        query = select(PromoCode).where(
+            PromoCode.show_in_app.is_(True), PromoCode.is_deleted.is_(False),
+            PromoCode.is_active.is_(True), enabled.is_not(False),
+        )
+        if used:
+            query = query.where(mine > 0)
+        else:
+            query = query.where(
+                or_(PromoCode.starts_at.is_(None), PromoCode.starts_at <= func.now()),
+                or_(PromoCode.ends_at.is_(None), PromoCode.ends_at > func.now()),
+                or_(PromoCode.usage_limit.is_(None), usage.scalar_subquery() < PromoCode.usage_limit),
+                or_(PromoCode.per_user_usage_limit.is_(None), mine < PromoCode.per_user_usage_limit),
+            )
+        total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        query = query.order_by(PromoCode.ends_at.asc().nulls_last(), PromoCode.id.desc())
+        items = await session.scalars(query.offset((page - 1) * limit).limit(limit))
+        return list(items.all()), total
+
+    async def coupon_names(self, *, session: AsyncSession, product_ids: set[int], category_ids: set[int]):
+        async def names(model, ids):
+            if not ids:
+                return {}
+            result = await session.execute(select(model.id, model.name).where(
+                model.id.in_(ids), model.is_active.is_(True), model.is_deleted.is_(False),
+            ))
+            return dict(result.all())
+        return await names(Product, product_ids), await names(Category, category_ids)
+
     async def has_current(self, *, session: AsyncSession) -> bool:
         usages = select(func.count(PromoCodeUsage.id)).where(
             PromoCodeUsage.promo_code_id == PromoCode.id, PromoCodeUsage.status != "cancelled",

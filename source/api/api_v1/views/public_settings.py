@@ -68,6 +68,7 @@ async def get_public_store_settings(
         pay_on_delivery_enabled=bool(store_settings.pay_on_delivery_enabled) if store_settings.pay_on_delivery_enabled is not None else True,
         maintenance_mode=bool(store_settings.maintenance_mode) if store_settings.maintenance_mode is not None else False,
         promo_codes_enabled=store_settings.promo_codes_enabled is not False and await PromoCodeRepository().has_current(session=session),
+        app_coupons_enabled=store_settings.promo_codes_enabled is not False,
         referral_program_enabled=bool(store_settings.referral_program_enabled) if store_settings.referral_program_enabled is not None else True,
         loyalty_program_enabled=bool(store_settings.loyalty_program_enabled) if store_settings.loyalty_program_enabled is not None else True,
     )
