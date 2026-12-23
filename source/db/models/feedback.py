@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey, LargeBinary, String, Text
+from sqlalchemy import Boolean, ForeignKey, LargeBinary, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from source.db.models.base import Base
@@ -20,6 +20,21 @@ class Feedback(IdBigIntPkMixin, CreateUpdateMixin, Base):
     attachments: Mapped[list["FeedbackAttachment"]] = relationship(
         cascade="all, delete-orphan", lazy="selectin", order_by="FeedbackAttachment.id",
     )
+    replies: Mapped[list["FeedbackReply"]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="FeedbackReply.id",
+    )
+
+    @property
+    def can_reply_in_app(self) -> bool:
+        return self.user_id is not None
+
+
+class FeedbackReply(IdBigIntPkMixin, CreateUpdateMixin, Base):
+    __tablename__ = "feedback_replies"
+
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("feedbacks.id", ondelete="CASCADE"), index=True)
+    message: Mapped[str] = mapped_column(Text)
+    from_support: Mapped[bool] = mapped_column(Boolean)
 
 
 class FeedbackAttachment(IdBigIntPkMixin, Base):

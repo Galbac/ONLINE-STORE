@@ -44,6 +44,25 @@ async def test_profile_feedback_uses_session_not_contact_fields(address_database
             ids = {i["id"] for i in records["items"]}
             assert (ticket["id"] in ids) == (viewer == token)
             assert guest["id"] not in ids
+        url = f"{endpoint}/{ticket['id']}"
+        staff_url = f"/api/admin/feedback/{ticket['id']}/reply"
+        answer = {"message": " Готово ", "send_email": False}
+        assert ticket["can_reply_in_app"] and not guest["can_reply_in_app"]
+        assert (await call(api, url))[0] == 401
+        assert (await call(api, url, token=admin))[0] == 404
+        assert (await call(api, url + "/reply", "POST", answer, admin))[0] == 404
+        assert (await call(api, f"/api/admin/feedback/{guest['id']}/reply", "POST", answer, admin))[0] == 400
+        assert (await call(api, staff_url, "POST", {"message": "Письмо"}, admin))[0] == 400
+        status, result = await call(api, staff_url, "POST", answer, admin)
+        assert status == 200 and result["status"] == "resolved"
+        assert result["replies"][0]["message"] == "Готово"
+        status, errors = await call(api, url + "/reply", "POST", {"message": " "}, token)
+        assert status == 400 and errors["detail"][0]["loc"] == ["body", "message"]
+        status, result = await call(api, url + "/reply", "POST", {"message": "Уточнение", "from_support": True}, token)
+        assert status == 200 and result["status"] == "new"
+        assert [r["from_support"] for r in result["replies"]] == [True, False]
+        assert (await call(api, url, token=token))[1]["replies"] == result["replies"]
+        assert (await call(api, endpoint, token=token))[1]["items"][0]["replies"] == result["replies"]
     finally:
         async with factory() as session:
             await session.execute(delete(Feedback).where(Feedback.subject == payload["subject"]))

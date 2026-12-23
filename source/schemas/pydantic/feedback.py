@@ -33,6 +33,15 @@ class FeedbackCreateRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+class FeedbackReplyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    message: str
+    from_support: bool
+    created_date: datetime
+
+
 class FeedbackResponse(BaseModel):
     id: int
     name: str
@@ -44,6 +53,8 @@ class FeedbackResponse(BaseModel):
     status: str = "new"
     created_date: datetime
     attachments: list[FeedbackAttachmentResponse] = Field(default_factory=list)
+    replies: list[FeedbackReplyResponse] = Field(default_factory=list)
+    can_reply_in_app: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -63,7 +74,11 @@ class FeedbackStatusUpdateRequest(BaseModel):
     status: str = Field(pattern="^(new|in_progress|resolved)$")
 
 
-class FeedbackReplyRequest(BaseModel):
+class FeedbackMessageRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     message: str = Field(min_length=2, max_length=5000)
+
+
+class FeedbackReplyRequest(FeedbackMessageRequest):
+    send_email: bool = True

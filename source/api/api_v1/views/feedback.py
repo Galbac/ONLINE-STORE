@@ -18,6 +18,7 @@ from source.repositories.feedback import FeedbackRepository
 from source.schemas.pydantic.feedback import (
     FeedbackCreateRequest,
     FeedbackListResponse,
+    FeedbackMessageRequest,
     FeedbackReplyRequest,
     FeedbackResponse,
     FeedbackStatusUpdateRequest,
@@ -69,6 +70,42 @@ async def get_profile_feedback(
         items=[FeedbackResponse.model_validate(item) for item in items],
         page=page, limit=limit, total=total, overall_total=total, pages=(total + limit - 1) // limit,
     )
+
+
+@router.get("/profile/feedback/{feedback_id}", response_model=FeedbackResponse)
+@inject
+async def get_feedback_thread(
+    feedback_id: DatabaseId,
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+) -> FeedbackResponse:
+    feedback = await feedback_repository.get_by_id(
+        session=session, feedback_id=feedback_id, owner_id=current_user.id,
+    )
+    if feedback is None:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    return FeedbackResponse.model_validate(feedback)
+
+
+@router.post("/profile/feedback/{feedback_id}/reply", response_model=FeedbackResponse)
+@inject
+async def follow_up_feedback(
+    feedback_id: DatabaseId,
+    body: FeedbackMessageRequest,
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+    feedback_service: FromDishka[FeedbackService] = None,
+    commiter: FromDishka[Commiter] = None,
+) -> FeedbackResponse:
+    updated = await feedback_service.update_status(
+        session=session, feedback_repository=feedback_repository, commiter=commiter,
+        feedback_id=feedback_id, status="new", message=body.message, owner_id=current_user.id,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
+    return updated
 
 
 async def _submit(
@@ -197,18 +234,21 @@ async def reply_to_feedback(
     email_service: FromDishka[EmailService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> FeedbackResponse:
-    feedback = await feedback_repository.get_by_id(session=session, feedback_id=feedback_id)
+    feedback = await feedback_repository.get_by_id(session=session, feedback_id=feedback_id, for_update=True)
     if feedback is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Обращение не найдено")
 
-    if not feedback.email:
+    if not body.send_email and not feedback.can_reply_in_app:
+        raise HTTPException(status_code=400, detail="Гостю можно ответить только по почте")
+    if body.send_email and not feedback.email:
         raise HTTPException(status_code=400, detail="У обращения не указан email для ответа")
     try:
-        await email_service.send_email(
-            email=feedback.email,
-            subject=f"Ответ на ваше обращение: {feedback.subject}",
-            message=body.message,
-        )
+        if body.send_email:
+            await email_service.send_email(
+                email=feedback.email,
+                subject=f"Ответ на ваше обращение: {feedback.subject}",
+                message=body.message,
+            )
     except (NotificationEmailDisabledError, NotificationSendError, SMTPException, OSError) as error:
         raise HTTPException(status_code=503, detail="Не удалось отправить ответ по email. Попробуйте позже") from error
 
@@ -218,5 +258,8 @@ async def reply_to_feedback(
         commiter=commiter,
         feedback_id=feedback_id,
         status="resolved",
+        message=body.message,
     )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Обращение не найдено")
     return updated

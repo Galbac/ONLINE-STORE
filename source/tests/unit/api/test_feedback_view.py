@@ -183,6 +183,7 @@ async def test_reply_to_feedback_success(admin_user, fake_feedback):
 
     assert response.status == "resolved"
     assert email_service.send_email.called
+    assert service.update_status.await_args.kwargs["message"] == body.message
 
 
 @pytest.mark.asyncio

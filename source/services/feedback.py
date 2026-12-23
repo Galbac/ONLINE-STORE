@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.common.commiter import Commiter
 from source.errors.auth import OrderNotFoundError
-from source.db.models.feedback import FeedbackAttachment
+from source.db.models.feedback import FeedbackAttachment, FeedbackReply
+from source.config.settings import settings
 from source.errors.upload import UploadInvalidImageError
 from source.utils.upload import convert_image_to_webp, detect_mime_type, validate_file_extension, validate_file_size
 from source.repositories.feedback import FeedbackRepository
@@ -105,10 +106,17 @@ class FeedbackService:
         commiter: Commiter,
         feedback_id: int,
         status: str,
+        message: str | None = None,
+        owner_id: int | None = None,
     ) -> FeedbackResponse | None:
-        feedback = await feedback_repository.get_by_id(session=session, feedback_id=feedback_id)
+        feedback = await feedback_repository.get_by_id(
+            session=session, feedback_id=feedback_id, owner_id=owner_id, for_update=True,
+        )
         if feedback is None:
             return None
+        if message is not None:
+            feedback.replies.append(FeedbackReply(message=message, from_support=owner_id is None))
+            feedback.updated_date = datetime.now(settings.tz)
         updated = await feedback_repository.update_status(
             session=session,
             feedback=feedback,

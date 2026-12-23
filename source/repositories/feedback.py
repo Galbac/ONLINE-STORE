@@ -26,7 +26,7 @@ class FeedbackRepository:
     ) -> tuple[list[Feedback], int]:
         owned = Feedback.user_id == user_id
         total = await session.scalar(select(func.count(Feedback.id)).where(owned)) or 0
-        stmt = select(Feedback).where(owned).order_by(Feedback.id.desc()).offset((page - 1) * limit).limit(limit)
+        stmt = select(Feedback).where(owned).order_by(Feedback.updated_date.desc(), Feedback.id.desc()).offset((page - 1) * limit).limit(limit)
         return list((await session.scalars(stmt)).all()), total
 
     async def count_new(self, *, session: AsyncSession) -> int:
@@ -77,14 +77,20 @@ class FeedbackRepository:
             conditions.append(Feedback.status == status)
         stmt = (
             select(Feedback).where(*conditions)
-            .order_by(desc(Feedback.created_date), desc(Feedback.id))
+            .order_by(desc(Feedback.updated_date), desc(Feedback.id))
             .offset((page - 1) * limit).limit(limit)
         )
         result = await session.execute(stmt)
         return list(result.scalars().all()), dict(counts.all()), dict(topics.all())
 
-    async def get_by_id(self, *, session: AsyncSession, feedback_id: int) -> Feedback | None:
+    async def get_by_id(
+        self, *, session: AsyncSession, feedback_id: int, owner_id: int | None = None, for_update: bool = False,
+    ) -> Feedback | None:
         stmt = select(Feedback).where(Feedback.id == feedback_id)
+        if owner_id is not None:
+            stmt = stmt.where(Feedback.user_id == owner_id)
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
