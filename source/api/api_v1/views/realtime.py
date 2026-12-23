@@ -6,9 +6,14 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 
+from source.api.api_v1.views.delivery import calculate_route, route_destination
 from source.api.dependencies import resolve_access_token, resolve_current_user_by_payload
 from source.config.settings import settings
 from source.db.db_helper import db_helper
+from source.repositories.pickup_point import PickupPointRepository
+from source.repositories.settings import SettingsRepository
+from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.delivery import StoreRouteFrame
 from source.services.realtime import PUBLIC, Audience, RealtimeHub, Subscriber
 from source.services.redis import RedisService
 
@@ -51,12 +56,63 @@ async def publish(ws, client, token, redis, expiry):
         await asyncio.wait_for(ws.send_json({"topics": topics}), timeout=5)
 
 
+def allowed_origin(ws: WebSocket) -> bool:
+    origin = ws.headers.get("origin")
+    if not origin or origin in settings.middleware.cors_origins:
+        return True
+    try:
+        parsed = urlsplit(origin)
+        return parsed.scheme in {"http", "https"} and parsed.netloc == ws.headers.get("host")
+    except ValueError:
+        return False
+
+
+@router.websocket("/ws/store-route/{point_id}")
+async def store_route_socket(ws: WebSocket, point_id: DatabaseId):
+    if not allowed_origin(ws):
+        await ws.close(1008)
+        return
+    await ws.accept()
+    redis = await ws.app.state.dishka_container.get(Redis)
+    host = ws.client.host if ws.client else "unknown"
+    stores, points = SettingsRepository(), PickupPointRepository()
+    timeout = 10
+    try:
+        while True:
+            frame = await asyncio.wait_for(ws.receive(), timeout=timeout)
+            if frame["type"] == "websocket.disconnect":
+                return
+            raw = frame.get("text") or ""
+            if not raw or len(raw) > 512:
+                await ws.close(4400)
+                return
+            try:
+                payload = StoreRouteFrame.model_validate_json(raw)
+            except ValueError:
+                await ws.close(4400)
+                return
+            timeout = 120
+            # Never publish coordinates to the shared event hub or hold a DB connection during routing.
+            try:
+                async with db_helper.session_factory() as session:
+                    destination = await route_destination(point_id, host, session, redis, stores, points)
+                route = await calculate_route(payload, destination)
+                result = {"route": route.model_dump(mode="json")}
+            except HTTPException as exc:
+                result = {"status": exc.status_code, "error": exc.detail}
+            await asyncio.wait_for(ws.send_json({"request_id": payload.request_id, **result}), timeout=5)
+            if result.get("status") in (404, 429):
+                await ws.close(1000)
+                return
+    except TimeoutError:
+        await ws.close(1000)
+    except WebSocketDisconnect:
+        pass
+
+
 @router.websocket("/ws")
 async def realtime(ws: WebSocket):
-    origin = ws.headers.get("origin")
-    if origin and origin not in settings.middleware.cors_origins and (
-        urlsplit(origin).scheme not in {"http", "https"} or urlsplit(origin).netloc != ws.headers.get("host")
-    ):
+    if not allowed_origin(ws):
         await ws.close(1008)
         return
     await ws.accept()

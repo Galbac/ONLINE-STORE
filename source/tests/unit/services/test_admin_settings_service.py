@@ -644,3 +644,40 @@ async def test_cart_shelves_have_independent_defaults_and_partial_updates():
 def test_mobile_home_rejects_invalid_layout(invalid):
     with pytest.raises(ValidationError):
         AdminSettingsUpdateRequest(mobile_home=invalid)
+
+
+@pytest.mark.asyncio
+async def test_mobile_store_urls_update_and_clear_independently():
+    repo = FakeSettingsRepository(build_store_settings())
+    ios = "https://apps.apple.com/ru/app/победа/id123456789?l=ru"
+    android = "https://play.google.com/store/apps/details?hl=ru&id=ru.pobeda.pobeda"
+
+    async def patch(**fields):
+        result = await update_settings(settings_repository=repo, data=AdminSettingsUpdateRequest(mobile_home=fields))
+        return result.response.mobile_home
+
+    first = await patch(app_store_url=f" {ios} ", show_banner=False)
+    assert first.app_store_url == ios and first.google_play_url is None
+    second = await patch(google_play_url=android)
+    assert second.app_store_url == ios and second.google_play_url == android
+    cleared = await patch(app_store_url=" ")
+    assert cleared.app_store_url is None and cleared.google_play_url == android
+    assert not cleared.show_banner
+    assert (await patch(google_play_url=None)).google_play_url is None
+
+
+@pytest.mark.parametrize(("key", "url"), [
+    ("app_store_url", "http://apps.apple.com/app/id123"),
+    ("app_store_url", "https://apps.apple.com.example.org/app/id123"),
+    ("app_store_url", "https://apps.apple.com@other.test/app/id123"),
+    ("app_store_url", "https://apps.apple.com/ru/app/name"),
+    ("app_store_url", "https://apps.apple.com/ru/app/id123\nX-Header: text"),
+    ("google_play_url", "https://apps.apple.com/app/id123"),
+    ("google_play_url", "https://play.google.com/store/apps/details"),
+    ("google_play_url", "https://play.google.com/store/apps/details?id=a.b&id=c.d"),
+    ("google_play_url", "https://play.google.com/redirect?id=a.b"),
+    ("google_play_url", "javascript:alert(1)"),
+])
+def test_mobile_store_links_require_official_listing(key, url):
+    with pytest.raises(ValidationError):
+        AdminSettingsUpdateRequest(mobile_home={key: url})

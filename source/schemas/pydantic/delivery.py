@@ -11,6 +11,23 @@ from source.utils.delivery import normalize_address_part
 from source.utils.schedule import format_schedule_summary, normalize_schedule
 
 
+class StoreRouteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    mode: Literal["car", "walk"] = "walk"
+
+
+class StoreRouteFrame(StoreRouteRequest):
+    request_id: DatabaseId
+
+
+class StoreRouteResponse(BaseModel):
+    distance_m: int = Field(ge=0)
+    duration_s: int = Field(ge=0)
+    geometry: list[tuple[float, float]] = Field(min_length=2, max_length=2000)
+
+
 class MessageResponse(BaseModel):
     message: str
 

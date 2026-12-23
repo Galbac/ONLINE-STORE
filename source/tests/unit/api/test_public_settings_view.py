@@ -164,6 +164,8 @@ async def test_unconfigured_hours_and_missing_promotions_are_hidden():
 @pytest.mark.asyncio
 async def test_public_settings_return_saved_mobile_layout():
     store = StoreSettings(shop_name="Победа", promo_codes_enabled=False, mobile_home={
+        "app_store_url": "https://apps.apple.com/app/id123",
+        "google_play_url": "https://play.google.com/store/apps/details?id=ru.pobeda.pobeda",
         "show_banner": False, "sections": ["catalog", "account"], "story_seconds": 20,
     })
     repo = AsyncMock()
@@ -171,4 +173,39 @@ async def test_public_settings_return_saved_mobile_layout():
     result = await unwrap(get_public_store_settings)(session=AsyncMock(), settings_repository=repo)
     assert result.mobile_home.sections == ["catalog", "account"]
     assert result.mobile_home.story_seconds == 20
+    assert result.mobile_home.app_store_url == store.mobile_home["app_store_url"]
+    assert result.mobile_home.google_play_url == store.mobile_home["google_play_url"]
     assert not result.mobile_home.show_banner
+
+
+@pytest.mark.asyncio
+async def test_phone_access_is_reflected_in_both_registration_settings():
+    settings_repo = AsyncMock()
+    base = dict(registration=["email"], recovery=["email"], required_fields=["name"])
+    store = StoreSettings(
+        shop_name="Победа",
+        registration_verification_methods=["email"],
+        customer_auth={
+            "website": {**base, "login": ["email", "call"]},
+            "app": {**base, "login": ["sms", "email"]},
+        },
+    )
+    settings_repo.get_or_create_default.return_value = (store, False)
+    response = await unwrap(get_public_store_settings)(session=AsyncMock(), settings_repository=settings_repo)
+    assert response.customer_auth.website.registration == ["email", "call"]
+    assert response.registration_verification_methods == ["email", "call"]
+    assert response.customer_auth.app.registration == ["email", "sms"]
+    assert response.customer_auth.app.recovery == ["email"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disabled", [None, "store_map_enabled", "nearby_stores_enabled", "store_routes_enabled", "server"])
+async def test_routes_require_map_nearby_and_brouter(monkeypatch, disabled):
+    from source.config.settings import settings
+
+    monkeypatch.setattr(settings.delivery_pickup_points, "brouter_url", "" if disabled == "server" else "http://localhost")
+    flags = {name: name != disabled for name in ("store_map_enabled", "nearby_stores_enabled", "store_routes_enabled")}
+    repo = AsyncMock()
+    repo.get_or_create_default.return_value = StoreSettings(shop_name="Победа", mobile_home=flags), False
+    response = await unwrap(get_public_store_settings)(session=AsyncMock(), settings_repository=repo)
+    assert response.mobile_home.store_routes_enabled is (disabled is None)

@@ -3,6 +3,8 @@ from typing import Any
 from pydantic import ValidationError
 
 FIELD_NAMES_RU: dict[str, str] = {
+    "app_store_url": "«Ссылка на App Store»",
+    "google_play_url": "«Ссылка на Google Play»",
     "mobile_home": "«Мобильное приложение»",
     "cart_shelf": "«Рекомендации в корзине с товарами»",
     "account_tiles": "«Кнопки профиля»",

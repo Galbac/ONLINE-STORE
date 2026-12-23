@@ -2,6 +2,7 @@ from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.config.settings import settings
 from source.repositories.promo_code import PromoCodeRepository
 from source.repositories.settings import SettingsRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
@@ -47,11 +48,15 @@ async def get_public_store_settings(
         if not maintenance:
             current_status_text = None
 
+    auth = customer_auth_settings(store_settings)
+    home = mobile_home_settings(store_settings)
+    if not (settings.delivery_pickup_points.brouter_url and home.store_map_enabled and home.nearby_stores_enabled):
+        home.store_routes_enabled = False
     return PublicStoreSettingsResponse(
         phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
-        mobile_home=mobile_home_settings(store_settings),
-        customer_auth=customer_auth_settings(store_settings),
-        registration_verification_methods=getattr(store_settings, "registration_verification_methods", None) or ["email"],
+        mobile_home=home,
+        customer_auth=auth,
+        registration_verification_methods=auth.website.registration,
         shop_name=store_settings.shop_name,
         legal_name=store_settings.legal_name,
         inn=store_settings.inn,

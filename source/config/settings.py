@@ -499,6 +499,7 @@ class DeliveryCalculateSettings(BaseSettings):
 
 
 class DeliveryPickupPointsSettings(BaseSettings):
+    brouter_url: str = Field(default="", alias="STORE_BROUTER_URL")
     list_cache_ttl_seconds: int = Field(default=600, alias="DELIVERY_PICKUP_POINTS_CACHE_TTL_SECONDS")
     detail_cache_ttl_seconds: int = Field(default=600, alias="DELIVERY_PICKUP_POINT_CACHE_TTL_SECONDS")
 

@@ -1,11 +1,16 @@
 from datetime import date
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Body, Header, HTTPException, Query, status
+from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.config.settings import settings
+from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.constraints import DatabaseId
+from source.schemas.pydantic.settings import mobile_home_settings
+from source.services.store_routes import store_route
 from source.api.dependencies import resolve_current_user
 from source.errors.delivery import (
     DeliveryAddressAccessDeniedError,
@@ -32,6 +37,8 @@ from source.schemas.pydantic.delivery import (
     PickupPointDetailResponse,
     PickupPointListQueryParams,
     PickupPointListResponse,
+    StoreRouteRequest,
+    StoreRouteResponse,
 )
 from source.services.delivery import DeliveryService, DeliveryTimeSlotService, DeliveryZoneService
 from source.services.delivery_cache import DeliveryCacheService
@@ -139,6 +146,57 @@ async def get_pickup_point(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Точка самовывоза не найдена") from error
     except Exception as error:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error
+
+
+@router.post("/delivery/pickup-points/{point_id}/route", responses={
+    404: {"description": "Магазин или маршрут недоступен"},
+    429: {"description": "Слишком много запросов"},
+    503: {"description": "Не удалось построить маршрут"},
+})
+@inject
+async def get_store_route(
+    point_id: DatabaseId,
+    payload: StoreRouteRequest,
+    request: Request,
+    response: Response,
+    session: FromDishka[AsyncSession],
+    redis: FromDishka[Redis],
+    stores: FromDishka[SettingsRepository],
+    points: FromDishka[PickupPointRepository],
+) -> StoreRouteResponse:
+    response.headers["Cache-Control"] = "no-store"
+    destination = await route_destination(point_id, request.client.host if request.client else "unknown",
+                                          session, redis, stores, points)
+    return await calculate_route(payload, destination)
+
+
+async def route_destination(
+    point_id: int, host: str, session: AsyncSession, redis: Redis,
+    stores: SettingsRepository, points: PickupPointRepository,
+) -> tuple[float, float]:
+    if not settings.delivery_pickup_points.brouter_url:
+        raise HTTPException(404, "Построение маршрутов отключено")
+    key = f"store-routes:{host}"
+    async with redis.pipeline() as pipe:
+        pipe.incr(key)
+        pipe.expire(key, 60, nx=True)
+        count, _ = await pipe.execute()
+    if count > 30:
+        raise HTTPException(429, "Слишком много запросов. Повторите через минуту")
+    home = mobile_home_settings(await stores.get(session=session))
+    if not (home.store_map_enabled and home.nearby_stores_enabled and home.store_routes_enabled):
+        raise HTTPException(404, "Построение маршрутов отключено")
+    point = await points.get_active_by_id(session=session, pickup_point_id=point_id)
+    if point is None or point.latitude is None or point.longitude is None:
+        raise HTTPException(404, "Магазин недоступен для построения маршрута")
+    return float(point.latitude), float(point.longitude)
+
+
+async def calculate_route(payload: StoreRouteRequest, destination: tuple[float, float]) -> StoreRouteResponse:
+    route = await store_route(payload, latitude=destination[0], longitude=destination[1])
+    if route is None:
+        raise HTTPException(503, "Не удалось построить маршрут. Попробуйте другой способ передвижения")
+    return route
 
 
 @router.get(

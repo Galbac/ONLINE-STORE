@@ -1,6 +1,8 @@
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, get_args
+from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
@@ -21,9 +23,9 @@ ProfileField = Literal["name", "surname", "patronymic", "birth_date", "city", "e
 class ChannelAuthSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    registration: list[RegistrationMethod] = Field(min_length=1)
+    registration: list[RegistrationMethod]
     login: list[LoginMethod] = Field(min_length=1)
-    recovery: list[RegistrationMethod] = Field(min_length=1)
+    recovery: list[RegistrationMethod]
     required_fields: list[ProfileField]
 
     @model_validator(mode="after")
@@ -31,6 +33,14 @@ class ChannelAuthSettings(BaseModel):
         for values in (self.registration, self.login, self.recovery, self.required_fields):
             if len(set(values)) != len(values):
                 raise ValueError("Не повторяйте способы входа и поля")
+        # A verified phone challenge is shared by sign-in and first-time registration.
+        for method in self.login:
+            if method in ("sms", "call") and method not in self.registration:
+                self.registration.append(method)
+        if not self.registration:
+            raise ValueError("Выберите способ регистрации")
+        if not self.recovery and any(method.endswith("_password") for method in self.login):
+            raise ValueError("Для входа с паролем выберите способ восстановления")
         passwords = "password" in self.required_fields
         for method in self.registration:
             can_login = ("email" in self.login if method == "email" else bool({"sms", "call"} & set(self.login)))
@@ -128,9 +138,12 @@ AccountTile = Literal["loyalty", "favorites", "orders", "coupons"]
 class MobileHomeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
 
+    app_store_url: str | None = Field(default=None, max_length=2048)
+    google_play_url: str | None = Field(default=None, max_length=2048)
     show_banner: bool = True
     store_map_enabled: bool = False
     nearby_stores_enabled: bool = False
+    store_routes_enabled: bool = True
     story_seconds: int = Field(default=12, ge=3, le=60)
     account_tiles: list[AccountTile] = Field(
         default_factory=lambda: ["loyalty", "favorites", "orders"], min_length=1, max_length=3,
@@ -152,6 +165,26 @@ class MobileHomeSettings(BaseModel):
     empty_cart_shelf: CartShelf = "discounts"
     cart_shelf_title: str = Field(default="Может быть интересно", min_length=1, max_length=40)
     empty_cart_shelf_title: str = Field(default="Выгодно сегодня", min_length=1, max_length=40)
+
+    @field_validator("app_store_url", "google_play_url")
+    @classmethod
+    def validate_store_link(cls, value: str | None, info) -> str | None:
+        if not value:
+            return None
+        apple = info.field_name == "app_store_url"
+        host = "apps.apple.com" if apple else "play.google.com"
+        if re.search(r"[\\\s\x00-\x1f\x7f]", value) or not value.lower().startswith(f"https://{host}/"):
+            raise ValueError(f"Укажите HTTPS-ссылку на приложение с сайта {host}")
+        url = urlsplit(value)
+        if apple:
+            if not re.fullmatch(r"/(?:[a-zA-Z]{2}/)?app/(?:[^/]+/)?id[1-9][0-9]*/?", url.path):
+                raise ValueError("Скопируйте ссылку на страницу приложения в App Store")
+        else:
+            ids = parse_qs(url.query, keep_blank_values=True).get("id", [])
+            if (url.path.rstrip("/") != "/store/apps/details" or len(ids) != 1
+                    or not re.fullmatch(r"[a-zA-Z][\w]*(?:\.[a-zA-Z][\w]*)+", ids[0], re.ASCII)):
+                raise ValueError("Скопируйте ссылку на страницу приложения в Google Play")
+        return value
 
     @field_validator("cart_shelf", "empty_cart_shelf", mode="before")
     @classmethod

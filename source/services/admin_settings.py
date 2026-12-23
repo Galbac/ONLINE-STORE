@@ -109,7 +109,9 @@ class AdminSettingsService:
         elif "registration_verification_methods" in update_fields and getattr(store_settings, "customer_auth", None):
             policy = customer_auth_settings(store_settings)
             policy.website.registration = data.registration_verification_methods
-            update_fields["customer_auth"] = CustomerAuthSettings.model_validate(policy.model_dump()).model_dump()
+            policy = CustomerAuthSettings.model_validate(policy.model_dump())
+            update_fields["customer_auth"] = policy.model_dump()
+            update_fields["registration_verification_methods"] = policy.website.registration
 
         if "min_order_amount" in update_fields:
             validate_free_delivery_threshold(update_fields["min_order_amount"], delivery_settings.free_from_amount)
@@ -246,6 +248,7 @@ class AdminSettingsService:
         ]
         working_hours = format_schedule_summary(normalized_sched) if raw_schedule else (getattr(store_settings, "working_hours", None) or format_schedule_summary(normalized_sched))
 
+        auth = customer_auth_settings(store_settings)
         return AdminSettingsResponse(
             mobile_home=mobile_home_settings(store_settings),
             promo_codes_enabled=getattr(store_settings, "promo_codes_enabled", True) is not False,
@@ -254,8 +257,8 @@ class AdminSettingsService:
             inn=getattr(store_settings, "inn", None),
             ogrn=getattr(store_settings, "ogrn", None),
             phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
-            customer_auth=customer_auth_settings(store_settings),
-            registration_verification_methods=getattr(store_settings, "registration_verification_methods", None) or ["email"],
+            customer_auth=auth,
+            registration_verification_methods=auth.website.registration,
             shop_name=store_settings.shop_name,
             phone=store_settings.phone,
             email=store_settings.email,
