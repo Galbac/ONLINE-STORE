@@ -1,7 +1,13 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from redis.asyncio import Redis
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from source.db.models.address_review import AddressReview
+from source.repositories import address_review
+from source.schemas.pydantic.address_search import AddressReview as ReviewResponse, ReviewPoint
 
 from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
@@ -32,6 +38,33 @@ async def preferences(session: AsyncSession, repository: DeliverySettingsReposit
     return SearchPreferences.model_validate(row.address_search if row and row.address_search else {})
 
 
+async def suggest(session, redis, repository, payload, channel) -> SearchResult:
+    prefs = await preferences(session, repository)
+    fields = address_review.search_identity(payload)
+    keys = [] if fields else address_review.pasted_keys(payload)
+    if fields or keys:
+        try:
+            found = await address_review.verified(session, fields, keys)
+            if found:
+                await address_search.count(redis, {f"{channel}:searches": 1, f"{channel}:local": 1})
+                return found
+        except SQLAlchemyError:
+            await session.rollback()
+    if payload.local_only:
+        return SearchResult()
+    result = await address_search.search(payload, channel, prefs, redis)
+    if result.issue:
+        fields = address_review.review_identity(payload, result)
+    if fields and result.issue:
+        try:
+            center = result.items[0].map_center if result.items else None
+            await address_review.record(session, fields, result.issue, center=center)
+            await session.commit()
+        except SQLAlchemyError:
+            await session.rollback()
+    return result
+
+
 @router.post("/delivery/addresses/suggest", responses={429: {"description": "Слишком много запросов"}})
 @inject
 async def suggest_delivery_address(
@@ -42,7 +75,7 @@ async def suggest_delivery_address(
     repository: FromDishka[DeliverySettingsRepository],
 ) -> SearchResult:
     await limit_search(redis, f"ip:{request.client.host if request.client else 'unknown'}")
-    return await address_search.search(payload, "website", await preferences(session, repository), redis)
+    return await suggest(session, redis, repository, payload, "website")
 
 
 @router.post("/profile/addresses/suggest")
@@ -55,7 +88,7 @@ async def suggest_address(
     user: User = Depends(get_current_user),
 ) -> SearchResult:
     await limit_search(redis, user.id)
-    return await address_search.search(payload, "website", await preferences(session, repository), redis)
+    return await suggest(session, redis, repository, payload, "website")
 
 
 @router.post("/admin/delivery/address-search/suggest")
@@ -68,7 +101,7 @@ async def suggest_admin_address(
     user: User = Depends(require_permission("admin:delivery:read")),
 ) -> SearchResult:
     await limit_search(redis, user.id)
-    return await address_search.search(payload, "admin", await preferences(session, repository), redis)
+    return await suggest(session, redis, repository, payload, "admin")
 
 
 @router.get("/admin/delivery/address-search")
@@ -144,3 +177,47 @@ async def check_address_search(
 ) -> list[CheckResult]:
     await limit_search(redis, user.id)
     return await address_search.check(payload, redis)
+
+
+@router.get("/admin/delivery/address-search/reviews")
+@inject
+async def list_reviews(
+    session: FromDishka[AsyncSession],
+    verified: bool = False,
+    offset: int = Query(default=0, ge=0, le=1000000),
+    user: User = Depends(require_permission("admin:delivery:update")),
+) -> list[ReviewResponse]:
+    stmt = (select(AddressReview).where(AddressReview.verified == verified)
+            .order_by(AddressReview.attempts.desc(), AddressReview.id.desc()).limit(21).offset(offset))
+    return [ReviewResponse.model_validate(row) for row in await session.scalars(stmt)]
+
+
+@router.patch("/admin/delivery/address-search/reviews/{review_id}")
+@inject
+async def verify_address(
+    review_id: int,
+    payload: ReviewPoint,
+    request: Request,
+    session: FromDishka[AsyncSession],
+    commiter: FromDishka[Commiter],
+    audit: FromDishka[AuditLogService],
+    logs: FromDishka[AdminAuditLogRepository],
+    user: User = Depends(require_permission("admin:delivery:update")),
+) -> ReviewResponse:
+    row = await session.get(AddressReview, review_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "Адрес не найден")
+    if row.updated_date != payload.updated_date:
+        raise HTTPException(409, "Данные адреса изменились. Обновите список и проверьте точку ещё раз")
+    row.latitude, row.longitude = payload.latitude, payload.longitude
+    row.verified, row.reason = True, "Подтверждено администратором"
+    await audit.log_action(
+        session=session, audit_log_repository=logs, user_id=user.id,
+        login=user.email or user.phone or str(user.id), event="verify_address_point", status="success",
+        ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+        details={"review_id": review_id},
+    )
+    await session.flush()
+    response = ReviewResponse.model_validate(row)
+    await commiter.commit()
+    return response

@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
 from source.db.models.base import Base
 from source.db.models.mixins.create_update import CreateUpdateMixin
@@ -21,6 +21,8 @@ class Address(IdBigIntPkMixin, CreateUpdateMixin, Base):
     street: Mapped[str] = mapped_column(String(150), nullable=False)
     house: Mapped[str] = mapped_column(String(50), nullable=False)
     building: Mapped[str | None] = mapped_column(String(50))
+    entrance_photo: Mapped[bytes | None] = mapped_column(deferred=True)
+    has_photo = column_property(entrance_photo.is_not(None))
     latitude: Mapped[float | None]
     longitude: Mapped[float | None]
     apartment: Mapped[str | None] = mapped_column(String(50))

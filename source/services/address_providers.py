@@ -3,11 +3,11 @@ from collections.abc import Iterator
 
 import aiohttp
 
-from source.config.settings import settings
 from source.schemas.pydantic.address_search import Candidate, Provider, SearchQuery, Suggestion
 
 
 def configured(provider: Provider) -> bool:
+    from source.config.settings import settings
     config = settings.address_search
     return bool({"photon": config.photon_url, "dadata": config.dadata_token, "yandex": config.yandex_key}[provider].strip())
 
@@ -51,11 +51,18 @@ def address_query(query: str) -> str:
     return f"{street} {house}{'к' + building if building else ''}".strip()
 
 
+def fix_layout(text: str) -> str:
+    if re.search("[а-яё]", text, re.I):
+        return text
+    keyboard = str.maketrans("qwertyuiopasdfghjklzxcvbnm", "йцукенгшщзфывапролдячсмить")
+    return re.sub("[a-z]{4,}", lambda m: m[0].lower().translate(keyboard), text, flags=re.I)
+
+
 def prepare_request(request: SearchQuery) -> SearchQuery:
     if request.kind != "address":
-        return request
-    city = clean_city(request.city)
-    text = DELIVERY_DETAILS.sub("", request.query).rstrip(" ,.;")
+        return request.model_copy(update={"query": fix_layout(request.query)})
+    city = clean_city(fix_layout(request.city))
+    text = DELIVERY_DETAILS.sub("", fix_layout(request.query)).rstrip(" ,.;")
     # A pasted address may end with the city, after the house and building.
     suffix = re.search(r"[,\s]+(?:город\s+|г\.\s*|г\s+)?([а-яё]{3,}(?:[ -][а-яё]{2,})*)$", text, re.I)
     if suffix and suffix[1].casefold() not in ("марта", "мая", "лет", "года", "октября", "февраля") and (
@@ -104,6 +111,11 @@ def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
     if words == candidate or (words[:-1] == candidate[:-1] and len(words[-1]) >= 4
                               and words[-1].isalpha() and candidate[-1].startswith(words[-1])):
         return True
+    if (city and len(words) == len(candidate) and len(words) in (2, 3)
+            and words[-1] == candidate[-1] and len(words[-1]) >= 4
+            and all(w == part or (len(w) == 1 and part.startswith(w))
+                    for w, part in zip(words[:-1], candidate[:-1]))):
+        return True
     if len(words) != 1 or len(words[0]) < 4 or candidate[-1] != words[0]:
         return False
     if len(candidate) not in (2, 3) or not all(re.fullmatch("[а-я]+", part) for part in candidate):
@@ -115,6 +127,25 @@ def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
     if len(candidate) == 3 and not candidate[1].endswith(("овича", "евича", "овны", "евны")):
         return False
     return words[0].endswith(("ова", "ева", "ина", "ына", "ского", "цкого", "енко", "вича", "идзе", "швили"))
+
+
+def possible_typo(query: str, row: Suggestion) -> bool:
+    # Never correct a city, a number, an initial or a street type.
+    street = HOUSE_SUFFIX.sub("", query).strip(" ,")
+    words = STREET_TYPE.sub(" ", street).strip(" .").split()
+    if len(words) != 1 or not re.fullmatch("[а-яё]{6,}", words[0], re.I):
+        return False
+    names = STREET_TYPE.sub(" ", row.street).split()
+    if not names:
+        return False
+    a, b = normalized(words[0]), normalized(names[-1])
+    if a == b or abs(len(a) - len(b)) > 1 or a[:2] != b[:2] or a[-1] != b[-1]:
+        return False
+    if len(a) < len(b):
+        a, b = b, a
+    similar = (sum(x != y for x, y in zip(a, b)) == 1 if len(a) == len(b)
+               else any(a[:i] + a[i + 1:] == b for i in range(len(a))))
+    return similar and matches_street(street.replace(words[0], names[-1]) + " " + row.house, row, row.city)
 
 
 def suggestion(city, street="", house="", building="", lon=None, lat=None, *,
@@ -197,6 +228,7 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
     accepted, hints = [], []
     seen = set()
     for row in rows:
+        typo = False
         reason = row.source_error
         parent = normalized(clean_city(row.parent_city))
         nested = bool(parent and (city == parent or (not city and re.match(
@@ -213,12 +245,14 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
                                 or normalized(row.building) != building):
                     reason = "Не совпадает номер дома или корпус"
                 elif house and not matches_street(request.query, row, city):
-                    reason = "Не совпадает название или тип улицы либо населённый пункт"
+                    typo = bool(city and possible_typo(request.query, row))
+                    if not typo:
+                        reason = "Не совпадает название или тип улицы либо населённый пункт"
                 elif not house and row.house:
                     reason = "Дом не запрашивался"
                 elif nested and not house:
                     reason = "Уточните населённый пункт"
-        hint = bool(house and (nested or row.latitude is None or row.longitude is None))
+        hint = bool(house and (typo or nested or row.latitude is None or row.longitude is None))
         key = tuple(map(normalized, (row.city, row.street, row.house, row.building)))
         if not reason and (key, hint) in seen:
             reason = "Адрес уже есть в списке"
@@ -235,6 +269,9 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
                 row = row.model_copy(update={"requires_confirmation": True, "map_center": center,
                                              "latitude": None, "longitude": None})
                 reason = ("Посёлок в составе города" if nested else "Нет точных координат дома") + ". Укажите точку на карте"
+                if typo:
+                    reason = "Возможная опечатка в названии улицы. Проверьте адрес на карте"
+                    row = row.model_copy(update={"warning": reason})
                 hints.append(row)
             else:
                 accepted.append(row)
@@ -251,6 +288,7 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
 
 async def lookup(client: aiohttp.ClientSession, provider: Provider, request: SearchQuery,
                  candidates: list[Candidate] | None = None) -> list[Suggestion]:
+    from source.config.settings import settings
     config = settings.address_search
     request = prepare_request(request)
     cities = request.kind == "city"

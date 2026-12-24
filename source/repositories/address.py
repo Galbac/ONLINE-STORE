@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime
 
 from sqlalchemy import desc, func, select, update
@@ -129,6 +130,7 @@ class AddressRepository:
             city=data.city,
             street=data.street,
             house=data.house,
+            entrance_photo=base64.b64decode(data.entrance_photo) if data.entrance_photo else None,
             latitude=data.latitude,
             longitude=data.longitude,
             building=data.building,
@@ -153,11 +155,17 @@ class AddressRepository:
         data: AddressUpdateRequest,
     ) -> AddressResponse:
         update_data = data.model_dump(exclude_unset=True)
-        if "latitude" not in update_data and any(
+        moved = any(
             field in update_data and update_data[field] != getattr(address, field)
             for field in ("city", "street", "house", "building")
-        ):
+        )
+        if moved and "latitude" not in update_data:
             address.latitude = address.longitude = None
+        if "entrance_photo" in update_data:
+            photo = update_data.pop("entrance_photo")
+            address.entrance_photo = base64.b64decode(photo) if photo else None
+        elif moved or update_data.get("entrance", address.entrance) != address.entrance:
+            address.entrance_photo = None
         for field_name, value in update_data.items():
             setattr(address, field_name, value)
 
@@ -173,6 +181,7 @@ class AddressRepository:
         address: Address,
     ) -> None:
         now = datetime.now(settings.tz)
+        address.entrance_photo = None
         address.is_deleted = True
         address.deleted_at = now
         address.is_default = False
@@ -215,6 +224,7 @@ class AddressRepository:
             city=address.city,
             street=address.street,
             house=address.house,
+            has_photo=bool(getattr(address, "has_photo", False)),
             latitude=address.latitude,
             longitude=address.longitude,
             building=address.building,

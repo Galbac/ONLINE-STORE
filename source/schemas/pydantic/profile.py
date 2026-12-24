@@ -56,6 +56,7 @@ class AddressPoint(BaseModel):
 
 
 class AddressResponse(AddressPoint):
+    has_photo: bool = False
     id: int
     title: str | None = None
     city: str
@@ -72,7 +73,32 @@ class AddressResponse(AddressPoint):
     updated_at: datetime
 
 
-class AddressCreateRequest(AddressPoint):
+class AddressInput(AddressPoint):
+    entrance_photo: str | None = Field(default=None, max_length=1400000, repr=False)
+
+    @field_validator("entrance_photo")
+    @classmethod
+    def private_photo(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        import base64
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        try:
+            with Image.open(BytesIO(base64.b64decode(value, validate=True)), formats=["JPEG", "PNG", "WEBP"]) as image:
+                if image.width * image.height > 4000000 or getattr(image, "is_animated", False):
+                    raise ValueError
+                image.thumbnail((960, 960))
+                clean = ImageOps.exif_transpose(image).convert("RGB")
+                output = BytesIO()
+                clean.save(output, "JPEG", quality=75)
+                return base64.b64encode(output.getvalue()).decode("ascii")
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise ValueError("Нужно фото JPEG, PNG или WebP до 4 мегапикселей") from exc
+
+
+class AddressCreateRequest(AddressInput):
     title: str | None = Field(default=None, max_length=100)
     city: str = Field(min_length=1, max_length=100)
     street: str = Field(min_length=1, max_length=150)
@@ -106,7 +132,7 @@ class AddressCreateRequest(AddressPoint):
         return normalized_value or None
 
 
-class AddressUpdateRequest(AddressPoint):
+class AddressUpdateRequest(AddressInput):
     title: str | None = Field(default=None, max_length=100)
     city: str | None = Field(default=None, min_length=1, max_length=100)
     street: str | None = Field(default=None, min_length=1, max_length=150)

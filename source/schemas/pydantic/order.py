@@ -248,6 +248,7 @@ class AdminOrderAddressResponse(BaseModel):
 
 
 class CourierOrderAddressResponse(AdminOrderAddressResponse):
+    has_photo: bool = False
     building: str | None = None
     entrance: str | None = None
     floor: str | None = None

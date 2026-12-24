@@ -30,6 +30,9 @@ async def lifespan(app: FastAPI):
     live_task = asyncio.create_task(app.state.realtime.run())
     stop_event = asyncio.Event()
     delivery_tasks = []
+    if settings.app.environment in ("prod", "production"):
+        from source.services.address_monitor import run_monitor
+        delivery_tasks.append(asyncio.create_task(run_monitor(stop_event, db_helper.session_factory)))
     from source.services.web_push import WebPushService
     if settings.fcm.project_id or WebPushService.is_configured():
         from source.services.mobile_push import run_push_delivery

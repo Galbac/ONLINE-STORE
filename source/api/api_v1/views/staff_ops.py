@@ -15,6 +15,7 @@ from source.db.models.address import Address
 from source.db.models.order_status_history import OrderStatusHistory
 from source.db.models.product import Product
 from source.db.models.user import User
+from source.repositories.address_review import delivery_completed, record_order
 from source.repositories.loyalty import LoyaltyRepository
 from source.repositories.settings import SettingsRepository
 from source.repositories.order import OrderRepository
@@ -267,7 +268,8 @@ async def get_courier_orders_queue(
         delivery_address = None
         if address is not None and address.user_id == order.user_id:
             delivery_address = CourierOrderAddressResponse(**{
-                field: getattr(address, field) for field in CourierOrderAddressResponse.model_fields
+                field: getattr(address, field, False) if field == "has_photo" else getattr(address, field)
+                for field in CourierOrderAddressResponse.model_fields
             })
         items.append(CourierOrderListItemResponse(
             **order_repository._build_admin_order_response(order).model_dump(),
@@ -390,6 +392,7 @@ async def mark_order_delivered(
 
     old_status = order.status
     order.status = "delivered"
+    await delivery_completed(session, order)
     order.sync_status = "pending_status_update"
     if order.payment_method == "on_delivery":
         order.payment_status = "paid"
@@ -522,3 +525,44 @@ async def export_products_csv(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=products_export.csv"},
     )
+
+
+@router.post("/orders/{order_id}/report-address", status_code=204)
+@inject
+async def report_address(
+    order_id: DatabaseId,
+    session: FromDishka[AsyncSession],
+    commiter: FromDishka[Commiter],
+    order_repository: FromDishka[OrderRepository],
+    current_user: User = Depends(require_permission("admin:orders:deliver")),
+) -> Response:
+    order = await order_repository.get_by_id(session=session, order_id=order_id, for_update=True)
+    if not order:
+        raise HTTPException(404, "Заказ не найден")
+    _validate_operation(order, current_user, target="delivering", allowed={"assembled"})
+    if not await record_order(session, order, report=True):
+        raise HTTPException(409, "Адрес изменился или требует ручной проверки")
+    await commiter.commit()
+    return Response(status_code=204)
+
+
+@router.get("/orders/{order_id}/entrance-photo")
+@inject
+async def entrance_photo(
+    order_id: DatabaseId,
+    session: FromDishka[AsyncSession],
+    response: Response,
+    current_user: User = Depends(require_permission("admin:orders:deliver")),
+) -> dict[str, str]:
+    import base64
+    stmt = select(Address.entrance_photo).join(Order, Order.address_id == Address.id).where(
+        Order.id == order_id, Order.user_id == Address.user_id, Order.delivery_type == "delivery",
+        Order.status.in_(["assembled", "delivering", "in_delivery"]), Address.is_deleted.is_(False),
+        Address.updated_date <= Order.created_date)
+    if current_user.assigned_pickup_point_id is not None:
+        stmt = stmt.where(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
+    photo = await session.scalar(stmt)
+    if not photo:
+        raise HTTPException(404, "Фото недоступно")
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"jpeg": base64.b64encode(photo).decode("ascii")}

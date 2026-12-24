@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+from source.repositories.address_review import delivery_completed
 from source.config.settings import settings
 from source.repositories.loyalty import LoyaltyRepository
 from source.services.delivery_cache import DeliveryCacheService
@@ -367,6 +368,7 @@ class AdminOrderService:
                     **push_kwargs,
                 )
             if order.status in {"completed", "delivered"} and old_status not in {"completed", "delivered"}:
+                await delivery_completed(session, order)
                 if order.payment_method == "on_delivery":
                     order.payment_status = "paid"
                 if stock_service is not None:

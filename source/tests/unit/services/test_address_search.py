@@ -119,7 +119,7 @@ async def test_reserve_and_statistics(monkeypatch, behavior):
     calls = []
     cancelled = asyncio.Event()
 
-    async def lookup(client, provider, query):
+    async def lookup(client, provider, query, candidates):
         calls.append(provider)
         if provider == "photon":
             if behavior == "slow":
@@ -140,14 +140,14 @@ async def test_reserve_and_statistics(monkeypatch, behavior):
     monkeypatch.setattr(search, "configured", lambda provider: True)
     monkeypatch.setattr(search, "lookup", lookup)
     prefs = SearchPreferences(admin=ProviderRoute(automatic=False))
-    query = SearchQuery(query="Победы 87А")
+    query = SearchQuery(query="Победы")
     result = await asyncio.wait_for(search.search(query, "website", prefs, None), timeout=1)
     assert result.provider == "dadata"
     assert calls == ["photon", "dadata"]
     assert cancelled.is_set() == (behavior == "slow")
     assert count.await_args.args[1]["website:hit:1"] == 1
     assert count.await_args.args[1]["website:misses"] == 0
-    expected = "house" if behavior == "empty" else behavior
+    expected = behavior
     assert count.await_args.args[1][f"website:reason:{expected}"] == 1
     if behavior == "empty":
         assert not (await search.search(query, "admin", prefs, None)).items
@@ -285,7 +285,7 @@ async def test_map_hint_keeps_reserve_available(monkeypatch, has_exact):
     monkeypatch.setattr(search, "lookup", lookup)
     result = await search.search(SearchQuery(query="Липовая 45", city="Махачкала"), "admin", SearchPreferences(), None)
     assert result.items == ([exact] if has_exact else [hint])
-    assert lookup.await_count == (2 if has_exact else 3)
+    assert lookup.await_count == 3
 
 
 @pytest.mark.asyncio

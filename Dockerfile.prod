@@ -27,6 +27,8 @@ WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
 COPY . .
 
+RUN python -m scripts.check_addresses
+
 RUN groupadd -g 1001 appgroup && \
     useradd -u 1001 -g appgroup -s /bin/sh -m appuser && \
     mkdir -p /app/media && \
