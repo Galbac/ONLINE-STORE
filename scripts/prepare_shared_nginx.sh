@@ -11,4 +11,5 @@ sed -e 's@/etc/nginx/snippets/@/etc/nginx/pobeda/@g' \
     -e 's/admin_export_authorization/pobeda_export_authorization/g' \
     -e 's/zone=api_limit/zone=pobeda_api_limit/g' \
     -e 's/zone=auth_limit/zone=pobeda_auth_limit/g' \
+    -e 's/shared:SSL:/shared:POBEDA_SSL:/g' \
     nginx/snippets/api.conf > "$target/docker/nginx/pobeda/api.conf"

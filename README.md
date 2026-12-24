@@ -9,6 +9,18 @@
 
 ## Docker
 
+### Размещение на общем сервере test911
+
+Скрипт `scripts/compose-shared.sh prod` использует отдельные контейнеры, базу и тома «Победы». Укажите `PUBLIC_PROXY_NETWORK=911_public_network` и путь к дорожным данным в `.env.prod`. Общие nginx и Certbot проекта 911 обслуживают домены и продлевают сертификаты через существующее ежедневное задание.
+
+```sh
+./scripts/compose-shared.sh prod build api frontend
+./scripts/compose-shared.sh prod up -d --no-build
+./scripts/compose-shared.sh prod ps
+```
+
+Команда `scripts/prepare_shared_nginx.sh /path/to/911` подготавливает конфигурацию доменов и отдельные nginx snippets в checkout проекта 911. В `docker/nginx/Dockerfile.nginx.preprod` того проекта должны быть инструкции `COPY ./docker/nginx/pobeda.conf /etc/nginx/conf.d/pobeda.conf` и `COPY ./docker/nginx/pobeda/ /etc/nginx/pobeda/`. До перезапуска общего nginx получите сертификат для обоих доменов в его существующей папке Certbot. После обновления API nginx автоматически обновляет адрес upstream через Docker DNS.
+
 Запускайте команды из корня backend через `scripts/compose.sh`. Скрипт передаёт Compose нужный файл настроек и имя проекта. Исходники Next.js для серверной сборки должны лежать рядом в `../GroceryStore-front`.
 
 | Окружение | Настройки | Проект Compose | Домены |
