@@ -1,0 +1,32 @@
+# Use after docker-compose.server.yml via scripts/compose-shared.sh.
+# The host's existing nginx and Certbot handle public ports and certificates.
+services:
+  nginx:
+    profiles: [standalone]
+  certbot:
+    profiles: [standalone]
+  api:
+    mem_limit: 384m
+    networks:
+      public_proxy:
+        aliases: [pobeda-api]
+  frontend:
+    mem_limit: 192m
+    build:
+      args:
+        NODE_BUILD_MAX_OLD_SPACE_SIZE: "768"
+    networks:
+      public_proxy:
+        aliases: [pobeda-frontend]
+  postgres:
+    mem_limit: 192m
+  redis:
+    mem_limit: 96m
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 64mb, --maxmemory-policy, noeviction]
+  db_backup:
+    mem_limit: 96m
+
+networks:
+  public_proxy:
+    external: true
+    name: ${PUBLIC_PROXY_NETWORK:?Set PUBLIC_PROXY_NETWORK}
