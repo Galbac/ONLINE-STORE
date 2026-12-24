@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 mkdir -p "$BACKUP_DIR"

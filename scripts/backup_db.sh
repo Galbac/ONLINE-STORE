@@ -1,7 +1,14 @@
 #!/bin/sh
 set -e
+umask 077
 
-BACKUP_DIR="${BACKUP_DIR:-./backups/postgres}"
+cd "$(dirname "$0")/.."
+stage=${1:-prod}
+case "$stage" in
+    prod|test) ;;
+    *) echo "Usage: $0 prod|test" >&2; exit 2 ;;
+esac
+BACKUP_DIR="${BACKUP_DIR:-./backups/$stage/postgres}"
 mkdir -p "$BACKUP_DIR"
 
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
@@ -13,7 +20,7 @@ trap 'exit 1' HUP INT TERM
 
 echo "### Starting PostgreSQL backup to ${BACKUP_DIR}/${FILENAME}..."
 
-docker compose -f "${BACKUP_COMPOSE_FILE:-docker-compose.prod.yml}" exec -T postgres \
+./scripts/compose.sh "$stage" exec -T postgres \
     sh -c 'exec pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$DUMP_PATH"
 gzip -c "$DUMP_PATH" > "$COMPRESSED_PATH"
 mv "$COMPRESSED_PATH" "${BACKUP_DIR}/${FILENAME}"

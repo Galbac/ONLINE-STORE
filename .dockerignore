@@ -64,3 +64,6 @@ docs/
 # Local browser sessions, audit payloads and generated evidence
 artifacts/
 AUDIT_*.md
+output/
+Configuration.xml
+OtchetPoKonfiguratsii.txt

@@ -1,0 +1,4 @@
+# Keep the original dev project and its existing PostgreSQL / Redis volumes.
+name: grocerystore
+include:
+  - docker-compose.dev.yml

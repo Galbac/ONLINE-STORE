@@ -1,0 +1,178 @@
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    <<: *service
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      DOMAIN_NAME: ${SITE_DOMAIN:?Set SITE_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN}
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/templates:/etc/pobeda:ro
+      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot:ro
+      - media_data:/app/media:ro
+      - ./nginx/scripts/40-certificate-reload.sh:/docker-entrypoint.d/40-certificate-reload.sh:ro
+    depends_on:
+      - api
+      - frontend
+    networks:
+      - grocery_store
+
+  certbot:
+    image: certbot/certbot:v5.12.0
+    <<: *service
+    volumes:
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+      - ./scripts/certbot.sh:/certbot.sh:ro
+    environment:
+      DOMAIN_NAME: ${SITE_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+      CERTBOT_EMAIL: ${CERTBOT_EMAIL:-}
+    entrypoint: ["/bin/sh", "/certbot.sh"]
+    depends_on:
+      - nginx
+    networks:
+      - grocery_store
+
+  frontend:
+    image: ${COMPOSE_PROJECT_NAME}-front
+    build:
+      context: ../GroceryStore-front
+      dockerfile: Dockerfile
+      target: runner
+      args:
+        DOMAIN_NAME: ${SITE_DOMAIN}
+        NEXT_PUBLIC_API_URL: https://${SITE_DOMAIN}
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:8000
+      NEXT_PUBLIC_API_URL: https://${SITE_DOMAIN}
+      DOMAIN_NAME: ${SITE_DOMAIN}
+    expose:
+      - "3000"
+    <<: *service
+    depends_on:
+      - api
+    networks:
+      - grocery_store
+
+  api:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+    env_file:
+      - .env.${SERVER_STAGE:?Use scripts/compose.sh prod or test}
+    environment:
+      FASTAPI_CFG__RUN__PRODUCTION: "true"
+      APP_ENV: ${APP_ENV:-production}
+      PHONE_OTP_TEST_MODE: "false"
+      HEALTH_PROTECT_INTERNAL_ENDPOINTS: "true"
+      HEALTH_INTERNAL_TOKEN: ${HEALTH_INTERNAL_TOKEN:?Set HEALTH_INTERNAL_TOKEN}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
+      PASSWORD_RESET_TOKEN_SECRET: ${PASSWORD_RESET_TOKEN_SECRET:?Set PASSWORD_RESET_TOKEN_SECRET}
+      FASTAPI_CFG__MIDDLEWARE__CORS_ORIGINS: '["https://${SITE_DOMAIN}","https://${API_DOMAIN}"]'
+      FASTAPI_CFG__MIDDLEWARE__ALLOW_HEADERS: '["Authorization","Content-Type","X-Telegram-Init-Data","X-Store-ID"]'
+      PASSWORD_RESET_FRONTEND_URL: https://${SITE_DOMAIN}/reset-password
+      FASTAPI_CFG__WEB__CABINET_BASE_URL: https://${SITE_DOMAIN}
+      PAYMENT_RETURN_URL: https://${SITE_DOMAIN}/payment/success
+      PAYMENT_FAIL_URL: https://${SITE_DOMAIN}/payment/fail
+      PAYMENT_WEBHOOK_URL: https://${API_DOMAIN}/api/payments/webhook
+      PUSH_MEDIA_ORIGIN: https://${SITE_DOMAIN}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      REDIS_URL: redis://redis:6379/0
+      MEDIA_ROOT: /app/media
+      MEDIA_URL: /media
+    expose:
+      - "8000"
+    volumes:
+      - media_data:/app/media
+    <<: *service
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - grocery_store
+
+  redis:
+    image: redis:7.4-alpine
+    <<: *service
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - grocery_store
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    <<: *service
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - grocery_store
+
+  db_backup:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    <<: *service
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-6}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./scripts/backup_runner.sh:/backup_runner.sh:ro
+      - ./backups/${SERVER_STAGE}/postgres:/backups
+    entrypoint: ["/bin/sh", "/backup_runner.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - grocery_store
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_data:
+  certbot_conf:
+  certbot_www:
+
+networks:
+  grocery_store:
+    driver: bridge

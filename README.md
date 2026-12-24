@@ -9,47 +9,75 @@
 
 ## Docker
 
-Dev:
+Запускайте команды из корня backend через `scripts/compose.sh`. Скрипт передаёт Compose нужный файл настроек и имя проекта. Исходники Next.js для серверной сборки должны лежать рядом в `../GroceryStore-front`.
+
+| Окружение | Настройки | Проект Compose | Домены |
+| --- | --- | --- | --- |
+| local | `.env` | `grocerystore` | localhost |
+| test | `.env.test` | `grocerystore-test` | Задайте тестовые домены перед первым запуском |
+| prod | `.env.prod` | `grocerystore-prod` | pobedakiz.ru и api.pobedakiz.ru |
+
+Локальный стек использует существующий `docker-compose.dev.yml` и его тома.
 
 ```bash
-docker compose -f docker-compose.dev.yml up --build
+./scripts/compose.sh local up --build
 ```
 
-Prod:
+### Выкладка через Git
+
+Исходники сайта и API выкладываем через Git. Сначала проверьте и отправьте коммиты в ветку `dev` соответствующих репозиториев. На сервере используйте рабочие копии `GroceryStore` и `GroceryStore-front` рядом друг с другом. Файлы окружения и бэкапы остаются на сервере.
+
+Для обновления из корня backend на сервере выполните
 
 ```bash
-docker compose -f docker-compose.prod.yml up --build -d
+set -e
+git pull --ff-only origin dev
+git -C ../GroceryStore-front pull --ff-only origin dev
+git rev-parse HEAD
+git -C ../GroceryStore-front rev-parse HEAD
 ```
 
-### Настройка домена и SSL (Nginx + Let's Encrypt / Certbot)
+Сверьте обе ревизии с отправленными коммитами, затем выполните команды ниже начиная с `config -q`. На работающем сервере повторно создавать файл настроек не нужно.
 
-1. В файле `.env` укажите ваш домен и почту:
-```env
-DOMAIN_NAME=yourdomain.com
-CERTBOT_EMAIL=admin@yourdomain.com
-```
+### Первый запуск на сервере
 
-2. Для первичного получения SSL-сертификата выполните скрипт:
+Установите Docker Engine, Compose с поддержкой `include`, Buildx и OpenSSL. Для каждого серверного окружения используйте отдельный хост с доступными извне портами 80 и 443. На одном IP потребуется общий внешний прокси с маршрутизацией HTTP-01 и отдельные `HTTP_PORT` и `HTTPS_PORT` для каждого стека.
+
 ```bash
-DOMAIN_NAME=yourdomain.com CERTBOT_EMAIL=admin@yourdomain.com ./scripts/init_ssl.sh
+./scripts/create_server_env.sh prod
+# Проверьте SITE_DOMAIN и API_DOMAIN в .env.prod, при необходимости укажите CERTBOT_EMAIL.
+./scripts/compose.sh prod config -q
+./scripts/compose.sh prod build api
+./scripts/compose.sh prod build frontend
+./scripts/compose.sh prod up -d --no-build
+./scripts/compose.sh prod ps
 ```
-Скрипт создаст временный самоподписанный сертификат для первого старта Nginx, запросит боевой сертификат Let's Encrypt через ACME-challenge и перезагрузит Nginx с валидным SSL.
 
-3. **Автообновление**: сервис `certbot` каждые 12 часов проверяет сертификаты. После успешного обновления он оставляет маркер в общем томе; Nginx проверяет конфигурацию и перечитывает сертификаты в течение минуты. Docker socket для этого не требуется. Временный сертификат первоначального запуска записывается в тот же том, который используют Nginx и Certbot; при ошибке выдачи он восстанавливается, скрипт завершается с ошибкой.
+Генератор создаёт отдельные секреты и не перезаписывает существующий файл. Храните резервную копию настроек вне репозитория. При обновлении повторите сборку и `up` без генерации секретов. Для тестового сервера замените `prod` на `test` и отредактируйте `.env.test`. Обычный запуск прода не создаёт тестовый стек. Учётные данные внешних интеграций задаются отдельно. База создаётся через Alembic без переноса локальных данных.
 
-### Автоматические бэкапы базы данных
+### Nginx и Certbot
 
-В `docker-compose.prod.yml` встроен автономный сервис `db_backup`:
-* Создает сжатый дамп (`.sql.gz`) каждые **6 часов** (настраивается через `BACKUP_INTERVAL_HOURS`).
-* Сохраняет файлы в директорию `./backups/postgres` на сервере.
-* Автоматически удаляет бэкапы старше **14 дней** (настраивается через `BACKUP_KEEP_DAYS`).
+Для обоих доменов укажите A-записи на сервер. Публикуйте AAAA только при работающем IPv6. Сайт использует свой домен для запросов к `/api/` и сессионных cookie. Домен API обслуживает FastAPI, WebSocket и медиа.
 
-Ручное создание бэкапа в любой момент:
+До выпуска сертификата Nginx принимает проверку HTTP-01 и отвечает 503 на остальные запросы к доменам. Certbot каждые 5 минут проверяет доступность контрольного файла на обоих доменах. После успешной проверки запрашивает один сертификат на два имени. Если `CERTBOT_EMAIL` пуст, аккаунт регистрируется без почты. При ошибке выпуска или продления повтор через час.
+
+После выпуска `certbot renew` запускается каждые 12 часов. При обновлении Nginx проверяет конфигурацию и перечитывает сертификат в течение минуты. Для этого используется маркер в общем томе без доступа к Docker socket. Тома сертификатов разделены по проектам.
+
 ```bash
-./scripts/backup_db.sh
+./scripts/compose.sh prod logs --tail=30 certbot nginx
+# После выпуска сертификата
+curl -fsS https://api.pobedakiz.ru/health
+curl -I https://pobedakiz.ru/
+./scripts/compose.sh prod exec -T certbot certbot renew --dry-run
 ```
 
-Скрипты публикуют `.sql.gz` только после успешных `pg_dump` и сжатия. Ошибки не заменяют предыдущие бэкапы пустым архивом.
+### Резервные копии PostgreSQL
+
+Сервис `db_backup` создаёт сжатый дамп каждые 6 часов и хранит его 14 дней. Интервалы меняются через `BACKUP_INTERVAL_HOURS` и `BACKUP_KEEP_DAYS`. Дампы хранятся на этом же сервере в `backups/prod/postgres` или `backups/test/postgres`. Скрипты публикуют файл только после успешных `pg_dump` и сжатия.
+
+```bash
+./scripts/backup_db.sh prod
+```
 
 ### Уведомления о поступлении
 
@@ -59,19 +87,10 @@ DOMAIN_NAME=yourdomain.com CERTBOT_EMAIL=admin@yourdomain.com ./scripts/init_ssl
 
 При SMTP STARTTLS проверяются сертификат сервера и его имя. Для собственного центра сертификации можно задать стандартный `SSL_CERT_FILE` с доверенными CA.
 
-API и сайт будут доступны по адресу: `https://yourdomain.com`.
-
-Проверка:
+Остановка выбранного окружения с сохранением томов
 
 ```bash
-curl https://yourdomain.com/health
-```
-
-Остановка dev/prod:
-
-```bash
-docker compose -f docker-compose.dev.yml down
-docker compose -f docker-compose.prod.yml down
+./scripts/compose.sh prod down
 ```
 
 ## Admin Products

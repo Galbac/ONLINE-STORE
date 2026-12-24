@@ -1,0 +1,5 @@
+name: grocerystore-test
+include:
+  - path: docker-compose.server.yml
+    # Only use the explicit --env-file from compose.sh, never the local .env.
+    env_file: /dev/null

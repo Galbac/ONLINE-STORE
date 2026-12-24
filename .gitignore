@@ -131,6 +131,8 @@ celerybeat.pid
 .env
 .env.*
 !.env.example
+!.env.test.example
+!.env.prod.example
 .venv
 env/
 venv/

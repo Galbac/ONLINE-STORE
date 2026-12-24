@@ -1,0 +1,47 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+@pytest.mark.skipif(not shutil.which("docker"), reason="Docker Compose CLI required")
+def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in ("compose.sh", "create_server_env.sh"):
+        shutil.copy(ROOT / "scripts" / name, scripts)
+    for path in ROOT.glob("docker-compose.*.yml"):
+        shutil.copy(path, tmp_path)
+
+    (tmp_path / ".env").write_text(
+        "POSTGRES_PASSWORD=local-only\nPOSTGRES_IMAGE=local-image\nSITE_DOMAIN=local.invalid\n"
+    )
+    configs = {}
+    for stage in ("test", "prod"):
+        shutil.copy(ROOT / f".env.{stage}.example", tmp_path)
+        create = [scripts / "create_server_env.sh", stage]
+        subprocess.run(create, check=True)
+        env_file = tmp_path / f".env.{stage}"
+        original = env_file.read_bytes()
+        assert env_file.stat().st_mode & 0o077 == 0
+        assert subprocess.run(create, capture_output=True).returncode != 0
+        assert original == env_file.read_bytes()
+        config = json.loads(subprocess.check_output([scripts / "compose.sh", stage, "config", "--format", "json"]))
+        configs[stage] = config
+        services = config["services"]
+        api = services["api"]["environment"]
+        assert api["SERVER_STAGE"] == stage
+        assert api["APP_ENV"] == ("production" if stage == "prod" else "test")
+        assert api["POSTGRES_PASSWORD"] == services["postgres"]["environment"]["POSTGRES_PASSWORD"]
+        assert "local-only" not in str(config) and "local-image" not in str(config)
+        assert {name for name, service in services.items() if service.get("ports")} == {"nginx"}
+        assert services["certbot"]["environment"]["API_DOMAIN"] == services["nginx"]["environment"]["API_DOMAIN"]
+        for key in ("networks", "volumes"):
+            assert all(item["name"].startswith(f"grocerystore-{stage}_") for item in config[key].values())
+        assert any(f"/backups/{stage}/" in v["source"] for v in services["db_backup"]["volumes"])
+    for key in ("JWT_SECRET_KEY", "POSTGRES_PASSWORD"):
+        assert configs["prod"]["services"]["api"]["environment"][key] != configs["test"]["services"]["api"]["environment"][key]
