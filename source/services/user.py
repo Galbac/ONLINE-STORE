@@ -32,6 +32,7 @@ from source.schemas.pydantic.user import UserMeDeleteRequest, UserMeResponse, Us
 from source.repositories.order import ACTIVE_ORDER_STATUSES
 from source.repositories.user import UserRepository
 from source.services.auth import AuthService
+from source.services.customer_access import CustomerAccessService
 from source.services.auth_cache import AuthCacheService
 from source.services.profile_cache import ProfileCacheService
 from source.services.redis import RedisService
@@ -173,7 +174,9 @@ class UserService:
         await session.refresh(user, with_for_update=True)
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
-        if settings.user_delete.require_password and not auth_service.verify_password(data.password, user.password_hash):
+        if data.confirmation_ticket:
+            await CustomerAccessService.consume_deletion(redis_service, user, data.confirmation_ticket)
+        elif settings.user_delete.require_password and not auth_service.verify_password(data.password or "", user.password_hash):
             raise InvalidCurrentPasswordError
         if await self._has_active_orders(session=session, user_id=user.id):
             raise ActiveOrdersExistError

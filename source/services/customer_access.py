@@ -14,7 +14,7 @@ from source.errors.notification import NotificationSendError
 from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.auth import AuthResponse, MessageResponse
 from source.schemas.pydantic.customer_access import (
-    AccessChallenge, AccessComplete, AccessConfirm, AccessNext, AccessStart,
+    AccessChallenge, AccessComplete, AccessConfirm, AccessNext, AccessStart, DeleteConfirmationChallenge,
 )
 from source.schemas.pydantic.settings import ChannelAuthSettings, customer_auth_settings
 from source.services.admin_dashboard_cache import AdminDashboardCacheService
@@ -39,7 +39,7 @@ class CustomerAccessService:
         store = await SettingsRepository().get(session=self.session)
         return getattr(customer_auth_settings(store), channel)
 
-    async def start(self, data: AccessStart, email: EmailService, ip: str, *, profile_id=None) -> AccessChallenge:
+    async def start(self, data: AccessStart, email: EmailService, ip: str, *, profile_id=None, deletion=False) -> AccessChallenge:
         policy = await self.policy(data.channel)
         methods = policy.recovery if data.purpose == "recovery" else policy.login + policy.registration
         if profile_id is None and data.method not in methods:
@@ -65,6 +65,8 @@ class CustomerAccessService:
         key = "access:challenge:" + challenge_id
         meta = data.model_dump()
         meta["profile_id"] = profile_id
+        if deletion:
+            meta["purpose"] = "delete"
         values = {}
         call_phone = None
         try:
@@ -86,6 +88,71 @@ class CustomerAccessService:
             challenge_id=challenge_id, call_phone=call_phone, expires_in=limits.otp_ttl_seconds,
             resend_after_seconds=RESEND_AFTER_SECONDS,
         )
+
+    @staticmethod
+    def _deletion_contact(user: User, method: str) -> str:
+        if user.role != UserRole.CUSTOMER or not user.is_active or user.is_deleted or user.is_blocked:
+            raise HTTPException(403, UNAVAILABLE)
+        if method == "email":
+            contact = user.email if user.is_email_verified else None
+        elif method in ("sms", "call"):
+            contact = user.phone if user.is_phone_verified else None
+        else:
+            contact = None
+        if not contact:
+            raise HTTPException(403, "Для удаления нужен подтверждённый контакт профиля")
+        return contact
+
+    async def deletion_method(self, user: User, channel: str) -> str:
+        store = await SettingsRepository().get(session=self.session)
+        if user.phone and user.is_phone_verified:
+            return getattr(store, "phone_verification_method", None) or "sms"
+        policy = getattr(customer_auth_settings(store), channel)
+        if user.email and user.is_email_verified and "email" in policy.login + policy.recovery:
+            return "email"
+        raise HTTPException(403, "Для удаления подтвердите контакт профиля или используйте пароль")
+
+    async def start_deletion(self, user: User, channel: str, email: EmailService, ip: str) -> DeleteConfirmationChallenge:
+        method = await self.deletion_method(user, channel)
+        target = self._deletion_contact(user, method)
+        challenge = await self.start(
+            AccessStart(channel=channel, purpose="access", method=method, login=target),
+            email, ip, profile_id=user.id, deletion=True,
+        )
+        return DeleteConfirmationChallenge(**challenge.model_dump(), verification_method=method)
+
+    async def confirm_deletion(self, user: User, data: AccessConfirm) -> AccessNext:
+        raw = await self.redis.get("access:challenge:" + data.challenge_id)
+        if not raw:
+            raise HTTPException(410, EXPIRED)
+        meta = json.loads(raw)
+        if meta.get("purpose") != "delete" or meta.get("profile_id") != user.id:
+            raise HTTPException(403, "Подтверждение не относится к этому аккаунту")
+        if self._deletion_contact(user, meta["method"]) != meta["login"]:
+            raise HTTPException(410, "Контакт изменился. Запросите подтверждение заново.")
+        if meta["method"] != await self.deletion_method(user, meta["channel"]):
+            raise HTTPException(403, "Способ подтверждения изменился. Запросите подтверждение заново.")
+        if not await self._proof(data):
+            return AccessNext(step="pending")
+        ticket = token_urlsafe(32)
+        await self.redis.set(
+            "account_delete:proof:" + ticket,
+            json.dumps({"user_id": user.id, "method": meta["method"], "login": meta["login"]}),
+            ttl_seconds=180,
+        )
+        return AccessNext(step="verified", ticket=ticket)
+
+    @staticmethod
+    async def consume_deletion(redis: RedisService, user: User, ticket: str) -> None:
+        key = "account_delete:proof:" + ticket
+        raw = await redis.get(key)
+        if not raw:
+            raise HTTPException(410, "Подтверждение удаления истекло. Подтвердите контакт заново.")
+        meta = json.loads(raw)
+        if meta.get("user_id") != user.id or CustomerAccessService._deletion_contact(user, meta["method"]) != meta.get("login"):
+            raise HTTPException(403, "Подтверждение не относится к этому аккаунту")
+        if not await redis.consume_if_equal(key, raw):
+            raise HTTPException(410, "Подтверждение удаления уже использовано")
 
     async def _proof(self, data: AccessConfirm) -> dict:
         key = "access:challenge:" + data.challenge_id
@@ -139,6 +206,8 @@ class CustomerAccessService:
         meta = await self._proof(data)
         if not meta:
             return AccessNext(step="pending")
+        if meta.get("purpose") == "delete":
+            raise HTTPException(403, "Используйте подтверждение удаления аккаунта")
         user = await self._lookup(meta)
         method = meta["method"]
         policy = await self.policy(meta["channel"])

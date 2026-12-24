@@ -43,6 +43,15 @@ class AccessConfirm(BaseModel):
     code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
 
 
+class DeleteConfirmationStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    channel: AuthChannel = "app"
+
+
+class DeleteConfirmationChallenge(AccessChallenge):
+    verification_method: RegistrationMethod
+
+
 class AccessNext(BaseModel):
     step: Literal["pending", "register", "bind", "recovery", "verified"]
     ticket: Handle | None = None

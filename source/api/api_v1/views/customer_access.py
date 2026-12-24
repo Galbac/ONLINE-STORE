@@ -9,11 +9,33 @@ from source.db.models.user import User
 from source.schemas.pydantic.auth import AuthResponse, MessageResponse
 from source.schemas.pydantic.customer_access import (
     AccessChallenge, AccessComplete, AccessConfirm, AccessNext, AccessStart,
+    DeleteConfirmationStart, DeleteConfirmationChallenge,
 )
 from source.services.customer_access import CustomerAccessService
 from source.services.notifications import EmailService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/delete-start")
+@inject
+async def start_deletion(
+    body: DeleteConfirmationStart, request: Request,
+    service: FromDishka[CustomerAccessService], email: FromDishka[EmailService],
+    user: User = Depends(get_current_user),
+) -> DeleteConfirmationChallenge:
+    return await service.start_deletion(
+        user, body.channel, email, request.client.host if request.client else "unknown",
+    )
+
+
+@router.post("/delete-confirm")
+@inject
+async def confirm_deletion(
+    body: AccessConfirm, service: FromDishka[CustomerAccessService],
+    user: User = Depends(get_current_user),
+) -> AccessNext:
+    return await service.confirm_deletion(user, body)
 
 
 @router.post("/access-start")

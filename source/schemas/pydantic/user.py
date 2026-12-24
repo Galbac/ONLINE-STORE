@@ -76,7 +76,8 @@ class MarketingConsentUpdateRequest(BaseModel):
 class UserMeDeleteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    password: str = Field(min_length=1)
+    password: str | None = Field(default=None, min_length=1)
+    confirmation_ticket: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{32,64}$")
     confirm: bool
 
 
