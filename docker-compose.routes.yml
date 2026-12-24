@@ -1,18 +1,7 @@
 services:
   store-routes:
-    image: eclipse-temurin:21-jre-alpine
-    user: "65534:65534"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 480m
-    # RouteServer prints URLs with customer coordinates.
-    logging:
-      driver: none
-    volumes:
-      - ${STORE_ROUTE_DATA:-${HOME}/.local/share/pobeda-routing}:/roads:ro
-    working_dir: /roads
+    extends:
+      file: docker-compose.brouter.yml
+      service: store-routes
     ports:
       - "127.0.0.1:17777:17777"
-    entrypoint: ["java", "-Xmx288m", "-XX:ActiveProcessorCount=1", "-XX:-UsePerfData",
-                 "-cp", "server.jar", "btools.server.RouteServer", "segments", "profiles2", "custom", "17777", "2"]

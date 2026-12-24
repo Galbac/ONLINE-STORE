@@ -39,6 +39,18 @@ def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path):
         assert api["POSTGRES_PASSWORD"] == services["postgres"]["environment"]["POSTGRES_PASSWORD"]
         assert "local-only" not in str(config) and "local-image" not in str(config)
         assert {name for name, service in services.items() if service.get("ports")} == {"nginx"}
+        if stage == "prod":
+            router = services["store-routes"]
+            assert api["STORE_BROUTER_URL"] == "http://store-routes:17777"
+            assert router["volumes"][0]["source"] == "/opt/pobeda/routing-prod"
+            assert router["volumes"][0]["read_only"]
+            assert router["logging"]["driver"] == "none"
+            assert set(router["networks"]) == {"routing"}
+            assert config["networks"]["routing"]["internal"]
+            assert "routing" in services["api"]["networks"]
+        else:
+            assert "store-routes" not in services
+            assert not api["STORE_BROUTER_URL"]
         assert services["certbot"]["environment"]["API_DOMAIN"] == services["nginx"]["environment"]["API_DOMAIN"]
         for key in ("networks", "volumes"):
             assert all(item["name"].startswith(f"grocerystore-{stage}_") for item in config[key].values())

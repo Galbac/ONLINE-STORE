@@ -46,6 +46,7 @@ git -C ../GroceryStore-front rev-parse HEAD
 ```bash
 ./scripts/create_server_env.sh prod
 # Проверьте SITE_DOMAIN и API_DOMAIN в .env.prod, при необходимости укажите CERTBOT_EMAIL.
+python3 scripts/prepare_store_routes.py --root /opt/pobeda/routing-prod
 ./scripts/compose.sh prod config -q
 ./scripts/compose.sh prod build api
 ./scripts/compose.sh prod build frontend
@@ -126,7 +127,7 @@ curl -I https://pobedakiz.ru/
 
 ## Поиск адресов
 
-Примените миграции через `alembic upgrade head`. В серверном `.env` укажите подключения и перезапустите API с обновлённым окружением.
+Для сервера укажите подключения в `.env.prod` или `.env.test`. Ключи и пароли храните только в соответствующем окружении. После обновления файла пересоздайте API через `./scripts/compose.sh prod up -d --no-build --no-deps api`.
 
 | Переменная | Значение |
 | --- | --- |
@@ -144,6 +145,8 @@ curl -I https://pobedakiz.ru/
 Порядок сервисов хранится в PostgreSQL. Счётчики в Redis агрегируются по московским дням и хранятся 32 дня без текста запросов. Расход учитывает отправленные запросы, включая ручные проверки и параллельные обращения к резервам. Он может отличаться от данных в кабинете провайдера.
 
 ## Маршруты к магазинам
+
+На проде профиль Compose `routes` подключает частный BRouter к API по изолированной сети без публикации порта. Для существующей установки добавьте в `.env.prod` переменные `COMPOSE_PROFILES=routes`, `STORE_ROUTE_DATA=/opt/pobeda/routing-prod` и `STORE_BROUTER_URL=http://store-routes:17777`. Подготовьте данные командой из раздела первого запуска и выполните `./scripts/compose.sh prod up -d --no-build store-routes api`. Для тестового окружения профиль по умолчанию выключен. При включении используйте отдельный каталог `/opt/pobeda/routing-test`.
 
 Для API, запущенного на хосте, подготовьте дорожные данные и поднимите частный BRouter.
 

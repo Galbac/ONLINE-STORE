@@ -114,6 +114,16 @@ services:
         condition: service_healthy
     networks:
       - grocery_store
+      - routing
+
+  store-routes:
+    extends:
+      file: docker-compose.brouter.yml
+      service: store-routes
+    profiles: [routes]
+    restart: unless-stopped
+    networks:
+      - routing
 
   redis:
     image: redis:7.4-alpine
@@ -174,5 +184,7 @@ volumes:
   certbot_www:
 
 networks:
+  routing:
+    internal: true
   grocery_store:
     driver: bridge
