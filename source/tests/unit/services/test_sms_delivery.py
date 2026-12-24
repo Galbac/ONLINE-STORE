@@ -1,9 +1,7 @@
-import json
-from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from urllib.parse import parse_qs
 
+import aiohttp
 import pytest
 
 from source.config.settings import SmsSettings, settings
@@ -33,11 +31,11 @@ def configured(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,recipient_status", [(100,100),(100,207),(201,100)])
 async def test_sms_checks_both_provider_and_recipient_status(monkeypatch, configured, status, recipient_status):
-    def send(request, timeout):
-        assert b"api_id=test-only" in request.data
-        assert b"to=79990000003" in request.data
-        return BytesIO(json.dumps({"status_code":status,"sms":{"79990000003":{"status_code":recipient_status,"sms_id":"test-1"}}}).encode())
-    monkeypatch.setattr("source.services.sms.urlopen", send)
+    async def send(url, data, *, timeout):
+        assert data["api_id"] == "test-only"
+        assert data["to"] == "79990000003"
+        return {"status_code":status,"sms":{"79990000003":{"status_code":recipient_status,"sms_id":"test-1"}}}
+    monkeypatch.setattr("source.services.sms._post", send)
     if (status,recipient_status)==(100,100):
         await SmsService().send_code(phone="+79990000003",code="8542")
     else:
@@ -111,15 +109,15 @@ async def test_sms_sender_and_anonymous_rejection_log(monkeypatch, configured, c
     monkeypatch.setattr(settings.sms, "sender", sender)
     requests = []
 
-    def send(request, timeout):
-        requests.append(parse_qs(request.data.decode()))
+    async def send(url, data, *, timeout):
+        requests.append(data)
         result = {"status_code": 100, "sms": {"79990000003": {"status_code": 221, "sms_id": "test"}}}
-        return BytesIO(json.dumps(result).encode())
+        return result
 
-    monkeypatch.setattr("source.services.sms.urlopen", send)
+    monkeypatch.setattr("source.services.sms._post", send)
     with pytest.raises(PhoneVerificationUnavailableError):
         await SmsService().send_code(phone="+79990000003", code="8542")
-    assert requests[0].get("from") == ([sender] if sender else None)
+    assert requests[0].get("from") == (sender or None)
     assert "status_code=221" in caplog.text
     for secret in ("79990000003", "8542", "test-only"):
         assert secret not in caplog.text
@@ -128,10 +126,10 @@ async def test_sms_sender_and_anonymous_rejection_log(monkeypatch, configured, c
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code", [202, "202"])
 async def test_invalid_call_number_is_not_a_provider_outage(monkeypatch, configured, code):
-    def send(request, timeout):
-        return BytesIO(json.dumps({"status": "ERROR", "status_code": code}).encode())
+    async def send(url, data, *, timeout):
+        return {"status": "ERROR", "status_code": code}
 
-    monkeypatch.setattr("source.services.sms.urlopen", send)
+    monkeypatch.setattr("source.services.sms._post", send)
     with pytest.raises(PhoneNumberRejectedError, match="Неверный номер телефона"):
         await SmsService().start_call("+79990000003")
     with pytest.raises(PhoneVerificationUnavailableError):
@@ -144,9 +142,23 @@ async def test_invalid_call_number_is_not_a_provider_outage(monkeypatch, configu
     {"status_code": 100, "sms": {"79990000003": {"status_code": "202"}}},
 ])
 async def test_invalid_sms_recipient_is_reported(monkeypatch, configured, response):
-    def send(request, timeout):
-        return BytesIO(json.dumps(response).encode())
+    async def send(url, data, *, timeout):
+        return response
 
-    monkeypatch.setattr("source.services.sms.urlopen", send)
+    monkeypatch.setattr("source.services.sms._post", send)
     with pytest.raises(PhoneNumberRejectedError, match="нельзя отправить СМС"):
         await SmsService().send_code(phone="+79990000003", code="8542")
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, expected_calls", [
+    (aiohttp.ConnectionTimeoutError, 4),
+    (aiohttp.SocketTimeoutError, 1),
+    (aiohttp.ServerDisconnectedError, 1),
+])
+async def test_sms_only_retries_connect_timeouts(monkeypatch, configured, error, expected_calls):
+    post = AsyncMock(side_effect=error)
+    monkeypatch.setattr(aiohttp.ClientSession, "_request", post)
+    with pytest.raises(PhoneVerificationUnavailableError):
+        await SmsService().send_code(phone="+79990000003", code="8542")
+    assert post.await_count == expected_calls
+    assert all(call.kwargs["allow_redirects"] is False for call in post.await_args_list)

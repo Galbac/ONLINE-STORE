@@ -35,7 +35,6 @@ Thumbs.db
 # Secrets & Environment
 .env
 .env.*
-!.env.example
 secrets/
 *.pem
 *.key

@@ -1,9 +1,9 @@
 import asyncio
-import json
 import logging
 import re
-from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+
+import aiohttp
 
 from source.config.settings import settings
 from source.errors.auth import PhoneNumberRejectedError, PhoneVerificationUnavailableError
@@ -17,6 +17,22 @@ def _provider_code(result: object) -> str:
     return value if re.fullmatch(r"[0-9]{3}", value) else "invalid"
 
 
+async def _post(url: str, data: dict[str, str], *, timeout: int) -> dict:
+    limits = aiohttp.ClientTimeout(sock_connect=1.5)
+    async with asyncio.timeout(timeout), aiohttp.ClientSession(timeout=limits) as client:
+        # Reuse the DNS cache to rotate addresses. Never replay a submitted SMS.
+        retries_left = 3
+        while True:
+            try:
+                async with client.post(url, data=data, allow_redirects=False) as response:
+                    response.raise_for_status()
+                    return await response.json(content_type=None)
+            except aiohttp.ConnectionTimeoutError:
+                if not retries_left:
+                    raise
+                retries_left -= 1
+
+
 class SmsService:
     def require_configured(self) -> None:
         if not settings.sms.enabled or not settings.sms.api_id:
@@ -27,16 +43,10 @@ class SmsService:
     async def _callcheck(self, action: str, **params: str) -> dict:
         self.require_configured()
         base = urlparse(settings.sms.api_url)._replace(path=f"/callcheck/{action}", query="", fragment="")
-        request = Request(base.geturl(), data=urlencode({
-            "api_id": settings.sms.api_id, "json": 1, **params,
-        }).encode(), method="POST")
-
-        def send() -> dict:
-            with urlopen(request, timeout=6) as response:
-                return json.load(response)
-
         try:
-            result = await asyncio.to_thread(send)
+            result = await _post(base.geturl(), {
+                "api_id": settings.sms.api_id, "json": "1", **params,
+            }, timeout=6)
         except Exception as error:
             logger.warning("SMS.ru callcheck/%s failed: %s", action, type(error).__name__)
             raise PhoneVerificationUnavailableError from error
@@ -71,14 +81,12 @@ class SmsService:
         self.require_configured()
         recipient = phone.lstrip("+")
 
-        def send() -> None:
-            request = Request(settings.sms.api_url, data=urlencode({
+        try:
+            result = await _post(settings.sms.api_url, {
                 "api_id": settings.sms.api_id, "to": recipient,
                 "msg": message, "json": "1",
                 **({"from": settings.sms.sender.strip()} if settings.sms.sender.strip() else {}),
-            }).encode(), method="POST")
-            with urlopen(request, timeout=10) as response:
-                result = json.load(response)
+            }, timeout=10)
             code = _provider_code(result)
             stage = "sms/send"
             if code == "100":
@@ -92,9 +100,6 @@ class SmsService:
             if code == "202":
                 raise PhoneNumberRejectedError("На этот номер нельзя отправить СМС. Проверьте номер или укажите другой.")
             raise PhoneVerificationUnavailableError
-
-        try:
-            await asyncio.to_thread(send)
         except (PhoneNumberRejectedError, PhoneVerificationUnavailableError):
             raise
         except Exception as error:
