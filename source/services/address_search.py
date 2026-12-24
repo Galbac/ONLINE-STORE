@@ -11,7 +11,7 @@ from source.schemas.pydantic.address_search import (
     PROVIDERS, Channel, ChannelUsage, CheckResult, DailyUsage, Provider, ProviderState,
     SearchCheck, SearchOverview, SearchPreferences, SearchQuery, SearchResult,
 )
-from source.services.address_providers import configured, lookup, requested_house
+from source.services.address_providers import configured, lookup, prepare_request, requested_house
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 HEDGE_SECONDS = 0.5
@@ -64,26 +64,35 @@ async def run_provider(client: aiohttp.ClientSession, provider: Provider, query:
     if not configured(provider):
         return CheckResult(provider=provider, status="unconfigured", elapsed_ms=0)
     await count(redis, {provider: 1})
-    items = []
+    items, candidates = [], []
     try:
-        items = await lookup(client, provider, query)
-        status = "ok" if items else "empty"
+        if isinstance(query, SearchCheck):
+            items = await lookup(client, provider, query, candidates)
+        else:
+            items = await lookup(client, provider, query)
+        if items:
+            status = "hint" if items[0].requires_confirmation else "ok"
+        else:
+            status = "filtered" if candidates else "empty"
     except TimeoutError:
         status = "timeout"
     except aiohttp.ClientResponseError as error:
         status = "limit" if error.status == 429 else "error"
     except (aiohttp.ClientError, KeyError, TypeError, ValueError, AttributeError, IndexError):
         status = "error"
-    return CheckResult(provider=provider, items=items, status=status, elapsed_ms=round((monotonic() - start) * 1000))
+    return CheckResult(provider=provider, items=items, status=status, candidates=candidates,
+                       elapsed_ms=round((monotonic() - start) * 1000))
 
 
 async def search(query: SearchQuery, channel: Channel, preferences: SearchPreferences, redis: Redis) -> SearchResult:
     start = monotonic()
+    query = prepare_request(query)
     route = getattr(preferences, channel)
     remaining = [(i, p) for i, p in enumerate(route.chain()) if configured(p)]
     counts = {f"{channel}:searches": 1}
     pending = {}
     result = SearchResult()
+    fallback = None
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as client:
         try:
             while remaining or pending:
@@ -98,6 +107,11 @@ async def search(query: SearchQuery, channel: Channel, preferences: SearchPrefer
                 for task in sorted(done, key=pending.get):
                     position = pending.pop(task)
                     response = task.result()
+                    if response.status == "hint":
+                        if fallback is None or position < fallback[0]:
+                            fallback = (position, response)
+                        reason = "house"
+                        continue
                     if response.items:
                         counts[f"{channel}:hit:{position}"] = 1
                         result = SearchResult(provider=response.provider, items=response.items)
@@ -114,6 +128,10 @@ async def search(query: SearchQuery, channel: Channel, preferences: SearchPrefer
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+    if not result.items and fallback:
+        position, response = fallback
+        counts[f"{channel}:hit:{position}"] = 1
+        result = SearchResult(provider=response.provider, items=response.items)
     counts[f"{channel}:misses"] = int(not result.items)
     counts[f"{channel}:ms"] = round((monotonic() - start) * 1000)
     await count(redis, counts)

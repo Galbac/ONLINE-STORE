@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import aiohttp
 
 from source.config.settings import settings
-from source.schemas.pydantic.address_search import Provider, SearchQuery, Suggestion
+from source.schemas.pydantic.address_search import Candidate, Provider, SearchQuery, Suggestion
 
 
 def configured(provider: Provider) -> bool:
@@ -51,116 +51,214 @@ def address_query(query: str) -> str:
     return f"{street} {house}{'к' + building if building else ''}".strip()
 
 
-def matches_street(query: str, row: Suggestion) -> bool:
+def prepare_request(request: SearchQuery) -> SearchQuery:
+    if request.kind != "address":
+        return request
+    city = clean_city(request.city)
+    text = DELIVERY_DETAILS.sub("", request.query).rstrip(" ,.;")
+    # A pasted address may end with the city, after the house and building.
+    suffix = re.search(r"[,\s]+(?:город\s+|г\.\s*|г\s+)?([а-яё]{3,}(?:[ -][а-яё]{2,})*)$", text, re.I)
+    if suffix and suffix[1].casefold() not in ("марта", "мая", "лет", "года", "октября", "февраля") and (
+        not city or normalized(suffix[1]) == normalized(city)
+    ):
+        prefix = address_query(text[:suffix.start()])
+        if requested_house(prefix)[0] and HOUSE_SUFFIX.sub("", prefix).strip():
+            city = city or suffix[1]
+            text = prefix
+    if city:
+        text = re.sub(rf"^{re.escape(city)}[,\s]+", "", clean_city(text), flags=re.I)
+    return request.model_copy(update={"city": city, "query": address_query(text)})
+
+
+STREET_TYPES = {
+    "ул": "улица", "пл": "площадь", "пер": "переулок", "пр-кт": "проспект", "пр-т": "проспект",
+    "пр-д": "проезд", "б-р": "бульвар", "ш": "шоссе", "наб": "набережная", "туп": "тупик",
+}
+
+
+def street_type(text: str) -> str:
+    for word in STREET_TYPE.findall(text.casefold()):
+        if word not in ("им", "имени"):
+            return STREET_TYPES.get(word, word)
+    return ""
+
+
+def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
     street = clean_city(HOUSE_SUFFIX.sub("", query).strip(" ,"))
-    street = re.sub(rf"^{re.escape(clean_city(row.city))}(?:[,\s]+|$)", "", street, flags=re.I)
+    for name in (row.parent_city, row.city):
+        if not name:
+            continue
+        street, removed = re.subn(rf"^{re.escape(clean_city(name))}(?:[,\s]+|$)", "", street, flags=re.I)
+        if removed:
+            city = name
+            break
+    wanted_type, actual_type = street_type(street), street_type(row.street)
+    if wanted_type and actual_type and wanted_type != actual_type:
+        return False
     words = re.findall(r"[^\W_]+", STREET_TYPE.sub(" ", street).casefold().replace("ё", "е"))
     candidate = re.findall(r"[^\W_]+", STREET_TYPE.sub(" ", row.street).casefold().replace("ё", "е"))
     if not words:
-        return True
+        return False
     if not candidate:
         return False
-    if len(words) == 1 and all(len(w) == 1 and w.isalpha() for w in candidate[:-1]):
-        candidate = candidate[-1:]
-    return words == candidate or (
-        words[:-1] == candidate[:-1] and len(words[-1]) >= 4
-        and words[-1].isalpha() and candidate[-1].startswith(words[-1])
-    )
+    if words == candidate or (words[:-1] == candidate[:-1] and len(words[-1]) >= 4
+                              and words[-1].isalpha() and candidate[-1].startswith(words[-1])):
+        return True
+    if len(words) != 1 or len(words[0]) < 4 or candidate[-1] != words[0]:
+        return False
+    if len(candidate) not in (2, 3) or not all(re.fullmatch("[а-я]+", part) for part in candidate):
+        return False
+    if all(len(part) == 1 for part in candidate[:-1]):
+        return True
+    if not city or candidate[0].endswith(("ая", "яя", "ый", "ий", "ой", "ое", "ее")):
+        return False
+    if len(candidate) == 3 and not candidate[1].endswith(("овича", "евича", "овны", "евны")):
+        return False
+    return words[0].endswith(("ова", "ева", "ина", "ына", "ского", "цкого", "енко", "вича", "идзе", "швили"))
 
 
-def suggestion(city, street="", house="", building="", lon=None, lat=None) -> Suggestion:
+def suggestion(city, street="", house="", building="", lon=None, lat=None, *,
+               exact=True, parent="", title="", error="") -> Suggestion:
+    center = None
     try:
         x, y = float(lon), float(lat)
-        if not (-180 <= x <= 180 and -90 <= y <= 90 and house):
+        if not (-180 <= x <= 180 and -90 <= y <= 90 and house) or (x == y == 0):
+            x = y = None
+        elif not exact:
+            center = (y, x)
             x = y = None
     except (ValueError, TypeError):
         x = y = None
     if house and not building:
-        number, block = requested_house(house)
+        number, block = requested_house(str(house))
         if block:
             house, building = number, block
-    return Suggestion(city=city or "", street=street or "", house=house or "", building=building or "",
-                      longitude=x, latitude=y)
+    return Suggestion(city=city or "", street=street or "", house=str(house or ""), building=str(building or ""),
+                      parent_city=parent or "", longitude=x, latitude=y, map_center=center,
+                      source_title=(title or "")[:500], source_error=error)
 
 
 def photon_rows(data: dict, cities: bool) -> Iterator[Suggestion]:
     for feature in data["features"]:
-        props = feature["properties"]
-        if props.get("countrycode", "").upper() != "RU":
-            continue
+        props = feature.get("properties") or {}
+        error = "" if (props.get("countrycode") or "").upper() == "RU" else "Нет подтверждения адреса в России"
         if cities:
-            if props.get("type") in ("city", "town", "village", "locality"):
-                yield suggestion(props.get("name"))
+            if props.get("type") not in ("city", "town", "village", "locality"):
+                error = error or "Не населённый пункт"
+            yield suggestion(props.get("name"), error=error)
             continue
         street = props.get("street") or (props.get("name") if props.get("type") == "street" else "")
-        yield suggestion(props.get("city"), street, props.get("housenumber"),
-                         "", *feature["geometry"]["coordinates"][:2])
+        geo = feature.get("geometry") or {}
+        coords = geo.get("coordinates") or []
+        lon, lat = coords[:2] if len(coords) >= 2 else (None, None)
+        title = ", ".join(dict.fromkeys(
+            str(props[k]) for k in ("country", "state", "city", "locality", "street", "name", "housenumber")
+            if props.get(k)
+        ))
+        yield suggestion(props.get("city") or props.get("locality"), street, props.get("housenumber"),
+                         "", lon, lat, title=title, error=error)
 
 
 def dadata_rows(data: dict, cities: bool) -> Iterator[Suggestion]:
     for item in data["suggestions"]:
-        row = item["data"]
+        row = item.get("data") or {}
         city = row.get("settlement") or row.get("city")
+        error = "" if row.get("country_iso_code") in (None, "RU") else "Адрес за пределами России"
         if cities:
-            yield suggestion(city)
+            yield suggestion(city, title=item.get("value"), error=error)
         else:
-            exact = str(row.get("qc_geo")) == "0"
+            parent = row.get("city") if row.get("settlement") and row.get("city") != city else ""
             yield suggestion(city, row.get("street_with_type") or row.get("street"), row.get("house"),
-                             row.get("block"), row.get("geo_lon") if exact else None, row.get("geo_lat"))
+                             row.get("block"), row.get("geo_lon"), row.get("geo_lat"),
+                             exact=str(row.get("qc_geo")) == "0", parent=parent, title=item.get("value"), error=error)
 
 
 def yandex_rows(data: dict, cities: bool) -> Iterator[Suggestion]:
     for item in data["response"]["GeoObjectCollection"]["featureMember"]:
-        geo = item["GeoObject"]
-        meta = geo["metaDataProperty"]["GeocoderMetaData"]
-        address = meta["Address"]
-        if address.get("country_code") != "RU":
-            continue
-        parts = {part["kind"]: part["name"] for part in address["Components"]}
+        geo = item.get("GeoObject") or {}
+        meta = geo.get("metaDataProperty", {}).get("GeocoderMetaData", {})
+        address = meta.get("Address") or {}
+        error = "" if address.get("country_code") == "RU" else "Нет подтверждения адреса в России"
+        parts = {part["kind"]: part["name"] for part in address.get("Components", [])}
         if cities:
-            yield suggestion(parts.get("locality"))
+            yield suggestion(parts.get("locality"), title=meta.get("text"), error=error)
         else:
-            coords = geo["Point"]["pos"].split() if meta.get("precision") == "exact" else []
-            yield suggestion(parts.get("locality"), parts.get("street"), parts.get("house"), "", *coords)
+            coords = geo.get("Point", {}).get("pos", "").split()
+            lon, lat = coords if len(coords) == 2 else (None, None)
+            yield suggestion(parts.get("locality"), parts.get("street"), parts.get("house"), "", lon, lat,
+                             exact=meta.get("precision") == "exact", title=meta.get("text"), error=error)
 
 
-def select_rows(rows: Iterator[Suggestion], request: SearchQuery) -> list[Suggestion]:
-    city = normalized(clean_city(request.city))
-    house, building = requested_house(request.query)
-    items = []
+def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
+                candidates: list[Candidate] | None = None) -> list[Suggestion]:
+    request = prepare_request(request)
+    city = normalized(request.city)
+    house, building = requested_house(request.query) if request.kind == "address" else ("", "")
+    accepted, hints = [], []
     seen = set()
     for row in rows:
-        if not row.city or len(row.city) > 100 or len(row.street) > 150 or len(row.house) > 50 or len(row.building) > 50:
-            continue
-        if request.kind == "address":
-            if not row.street or (city and normalized(clean_city(row.city)) != city):
-                continue
-            if house and (normalized(row.house.translate(HOUSE_LETTERS)) != normalized(house)
-                          or not matches_street(request.query, row)):
-                continue
-            if not house and row.house:
-                continue
-            if building and normalized(row.building) != building:
-                continue
+        reason = row.source_error
+        parent = normalized(clean_city(row.parent_city))
+        nested = bool(parent and (city == parent or (not city and re.match(
+            rf"^{re.escape(row.parent_city)}[,\s]", clean_city(request.query), re.I))))
+        if not reason:
+            if not row.city or len(row.city) > 100 or len(row.street) > 150 or len(row.house) > 50 or len(row.building) > 50:
+                reason = "Неполный или слишком длинный адрес"
+            elif request.kind == "address":
+                if city and normalized(clean_city(row.city)) != city and not nested:
+                    reason = "Другой населённый пункт"
+                elif not row.street:
+                    reason = "Нет улицы"
+                elif house and (normalized(row.house.translate(HOUSE_LETTERS)) != normalized(house)
+                                or normalized(row.building) != building):
+                    reason = "Не совпадает номер дома или корпус"
+                elif house and not matches_street(request.query, row, city):
+                    reason = "Не совпадает название или тип улицы либо населённый пункт"
+                elif not house and row.house:
+                    reason = "Дом не запрашивался"
+                elif nested and not house:
+                    reason = "Уточните населённый пункт"
+        hint = bool(house and (nested or row.latitude is None or row.longitude is None))
         key = tuple(map(normalized, (row.city, row.street, row.house, row.building)))
-        if key not in seen:
-            seen.add(key)
-            items.append(row)
-        if len(items) == 5:
-            break
-    return items
+        if not reason and (key, hint) in seen:
+            reason = "Адрес уже есть в списке"
+        if not reason and len(hints if hint else accepted) >= 5:
+            reason = "Достигнут лимит в пять подсказок"
+        decision = "rejected"
+        if not reason:
+            decision = "hint" if hint else "accepted"
+            seen.add((key, hint))
+            if hint:
+                center = row.map_center
+                if row.latitude is not None and row.longitude is not None:
+                    center = (row.latitude, row.longitude)
+                row = row.model_copy(update={"requires_confirmation": True, "map_center": center,
+                                             "latitude": None, "longitude": None})
+                reason = ("Посёлок в составе города" if nested else "Нет точных координат дома") + ". Укажите точку на карте"
+                hints.append(row)
+            else:
+                accepted.append(row)
+        if candidates is not None:
+            title = row.source_title or ", ".join(filter(None, (row.parent_city, row.city, row.street, row.house,
+                                                                 "корп. " + row.building if row.building else "")))
+            candidates.append(Candidate(title=title[:500] or "Без названия", decision=decision, reason=reason))
+    if accepted and candidates:
+        for candidate in candidates:
+            if candidate.decision == "hint":
+                candidate.reason = "В выдачу попал более точный адрес. " + candidate.reason
+    return accepted or hints
 
 
-async def lookup(client: aiohttp.ClientSession, provider: Provider, request: SearchQuery) -> list[Suggestion]:
+async def lookup(client: aiohttp.ClientSession, provider: Provider, request: SearchQuery,
+                 candidates: list[Candidate] | None = None) -> list[Suggestion]:
     config = settings.address_search
+    request = prepare_request(request)
     cities = request.kind == "city"
-    city = "" if cities else clean_city(request.city)
-    query = clean_city(request.query) if cities else address_query(request.query)
+    city = "" if cities else request.city
+    query = clean_city(request.query) if cities else request.query
     if not query:
         return []
-    if query != request.query:
-        request = request.model_copy(update={"query": query})
-    if city and not normalized(clean_city(query)).startswith(normalized(city)):
+    if city and normalized(clean_city(query)) != normalized(city):
         query = f"{city}, {query}"
     if provider == "photon":
         params = {"q": query, "countrycode": "RU", "limit": 12}
@@ -190,4 +288,4 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
         parse = yandex_rows
     async with response as result:
         result.raise_for_status()
-        return select_rows(parse(await result.json(content_type=None), cities), request)
+        return select_rows(parse(await result.json(content_type=None), cities), request, candidates)

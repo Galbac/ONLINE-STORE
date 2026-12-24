@@ -42,7 +42,20 @@ class AddressListQueryParams(BaseModel):
     offset: PaginationOffset = Field(default=0, ge=0)
 
 
-class AddressResponse(BaseModel):
+class AddressPoint(BaseModel):
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def validate_coordinates(self) -> "AddressPoint":
+        if ("latitude" in self.model_fields_set) != ("longitude" in self.model_fields_set) or (
+            (self.latitude is None) != (self.longitude is None)
+        ):
+            raise ValueError("Укажите широту и долготу вместе")
+        return self
+
+
+class AddressResponse(AddressPoint):
     id: int
     title: str | None = None
     city: str
@@ -59,7 +72,7 @@ class AddressResponse(BaseModel):
     updated_at: datetime
 
 
-class AddressCreateRequest(BaseModel):
+class AddressCreateRequest(AddressPoint):
     title: str | None = Field(default=None, max_length=100)
     city: str = Field(min_length=1, max_length=100)
     street: str = Field(min_length=1, max_length=150)
@@ -93,7 +106,7 @@ class AddressCreateRequest(BaseModel):
         return normalized_value or None
 
 
-class AddressUpdateRequest(BaseModel):
+class AddressUpdateRequest(AddressPoint):
     title: str | None = Field(default=None, max_length=100)
     city: str | None = Field(default=None, min_length=1, max_length=100)
     street: str | None = Field(default=None, min_length=1, max_length=150)

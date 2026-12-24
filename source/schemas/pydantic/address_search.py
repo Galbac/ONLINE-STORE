@@ -50,7 +50,18 @@ class SearchCheck(SearchQuery):
     provider: Provider | None = None
 
 
+class Candidate(BaseModel):
+    title: str
+    decision: Literal["accepted", "hint", "rejected"]
+    reason: str = ""
+
+
 class Suggestion(BaseModel):
+    parent_city: str = ""
+    requires_confirmation: bool = False
+    map_center: tuple[float, float] | None = None
+    source_title: str = Field(default="", exclude=True)
+    source_error: str = Field(default="", exclude=True)
     city: str
     street: str = ""
     house: str = ""
@@ -65,7 +76,8 @@ class SearchResult(BaseModel):
 
 
 class CheckResult(SearchResult):
-    status: Literal["ok", "empty", "error", "timeout", "unconfigured", "limit"]
+    candidates: list[Candidate] = Field(default_factory=list)
+    status: Literal["ok", "empty", "filtered", "hint", "error", "timeout", "unconfigured", "limit"]
     elapsed_ms: int
 
 

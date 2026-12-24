@@ -875,6 +875,8 @@ class AdminOrderService:
         if address is None:
             return None
         return AdminOrderAddressResponse(
+            latitude=getattr(address, "latitude", None),
+            longitude=getattr(address, "longitude", None),
             city=address.city,
             street=address.street,
             house=address.house,

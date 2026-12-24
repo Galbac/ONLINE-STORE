@@ -21,7 +21,7 @@ async def test_courier_queue_exposes_only_the_orders_delivery_address(address_ow
     result.scalars.return_value.all.return_value = [order]
     addresses = Mock()
     addresses.scalars.return_value.all.return_value = [SimpleNamespace(
-        id=10, user_id=address_owner, city="Кизляр", street="Тестовая", house="1", building="2", apartment="3",
+        id=10, user_id=address_owner, latitude=42.98, longitude=47.5, city="Кизляр", street="Тестовая", house="1", building="2", apartment="3",
         entrance="4", floor="5", intercom="6", comment="Вход со двора",
     )]
     session = AsyncMock()
@@ -38,6 +38,8 @@ async def test_courier_queue_exposes_only_the_orders_delivery_address(address_ow
         assert response.items[0].address is None
     else:
         assert response.items[0].address.street == expected_street
+        assert response.items[0].address.latitude == 42.98
+        assert response.items[0].address.longitude == 47.5
         assert response.items[0].address.intercom == "6"
     statement = session.execute.call_args_list[0].args[0]
     assert 7 in statement.compile().params.values()

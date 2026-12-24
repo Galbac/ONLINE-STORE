@@ -21,6 +21,8 @@ class Address(IdBigIntPkMixin, CreateUpdateMixin, Base):
     street: Mapped[str] = mapped_column(String(150), nullable=False)
     house: Mapped[str] = mapped_column(String(50), nullable=False)
     building: Mapped[str | None] = mapped_column(String(50))
+    latitude: Mapped[float | None]
+    longitude: Mapped[float | None]
     apartment: Mapped[str | None] = mapped_column(String(50))
     entrance: Mapped[str | None] = mapped_column(String(50))
     floor: Mapped[str | None] = mapped_column(String(50))

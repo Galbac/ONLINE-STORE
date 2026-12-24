@@ -129,6 +129,8 @@ class AddressRepository:
             city=data.city,
             street=data.street,
             house=data.house,
+            latitude=data.latitude,
+            longitude=data.longitude,
             building=data.building,
             apartment=data.apartment,
             entrance=data.entrance,
@@ -151,6 +153,11 @@ class AddressRepository:
         data: AddressUpdateRequest,
     ) -> AddressResponse:
         update_data = data.model_dump(exclude_unset=True)
+        if "latitude" not in update_data and any(
+            field in update_data and update_data[field] != getattr(address, field)
+            for field in ("city", "street", "house", "building")
+        ):
+            address.latitude = address.longitude = None
         for field_name, value in update_data.items():
             setattr(address, field_name, value)
 
@@ -208,6 +215,8 @@ class AddressRepository:
             city=address.city,
             street=address.street,
             house=address.house,
+            latitude=address.latitude,
+            longitude=address.longitude,
             building=address.building,
             apartment=address.apartment,
             entrance=address.entrance,

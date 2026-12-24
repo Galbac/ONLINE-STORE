@@ -1493,7 +1493,8 @@ async def test_order_print_uses_moscow_time_localized_receiving_method_and_ruble
 @pytest.mark.parametrize("legacy_cache", [False, True])
 async def test_admin_order_detail_keeps_complete_address_and_refreshes_legacy_cache(legacy_cache):
     address = SimpleNamespace(city="Москва", street="Тверская", house="10", apartment="15",
-                              building="Б", entrance="3", floor="4", intercom="99", comment="Зелёная дверь")
+                              latitude=55.76, longitude=37.6, building="Б", entrance="3", floor="4",
+                              intercom="99", comment="Зелёная дверь")
     redis = FakeRedisService()
     if legacy_cache:
         cached = await get_order_detail(address=address)

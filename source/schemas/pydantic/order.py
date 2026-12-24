@@ -234,6 +234,8 @@ class AdminOrderCustomerResponse(BaseModel):
 
 
 class AdminOrderAddressResponse(BaseModel):
+    latitude: float | None = None
+    longitude: float | None = None
     city: str
     street: str
     house: str
