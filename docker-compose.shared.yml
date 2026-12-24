@@ -12,6 +12,8 @@ services:
         aliases: [pobeda-api]
   frontend:
     mem_limit: 192m
+    environment:
+      HOSTNAME: 0.0.0.0
     build:
       args:
         NODE_BUILD_MAX_OLD_SPACE_SIZE: "768"
