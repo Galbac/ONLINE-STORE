@@ -1,4 +1,4 @@
-"""Offline release gate. Synthetic combinations test the matcher, not physical house existence."""
+"""Offline regression checks for address parsing and matching."""
 import csv
 from pathlib import Path
 
