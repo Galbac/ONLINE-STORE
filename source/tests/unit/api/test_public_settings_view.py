@@ -23,6 +23,7 @@ async def test_get_public_store_settings_success() -> None:
         inn="054701234567",
         ogrn="326050000123456",
         phone="+7 (928) 519-14-85",
+        whatsapp_phone="+79898787808",
         email="info@pobeda.local",
         address="ул. Победы, 87А",
         working_hours="Круглосуточно",
@@ -53,6 +54,7 @@ async def test_get_public_store_settings_success() -> None:
     assert response.online_payment_enabled is True
     assert response.maintenance_mode is False
     assert response.default_city is None
+    assert response.whatsapp_phone == "+79898787808"
 
 
 @pytest.mark.asyncio

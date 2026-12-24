@@ -414,6 +414,29 @@ async def test_admin_settings_update_phone_success() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("phone", ["+7 (989) 878-78-08", "79898787808"])
+async def test_whatsapp_number_is_saved_separately_from_support_phone(phone):
+    result = await update_settings(data=AdminSettingsUpdateRequest(whatsapp_phone=phone))
+
+    assert result.response.whatsapp_phone == "+79898787808"
+    assert result.settings_repository.updated[0] == {"whatsapp_phone": "+79898787808"}
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_number_can_be_removed():
+    result = await update_settings(data=AdminSettingsUpdateRequest(whatsapp_phone=" "))
+
+    assert result.response.whatsapp_phone is None
+    assert result.settings_repository.updated[0] == {"whatsapp_phone": None}
+
+
+@pytest.mark.parametrize("phone", ["abc", "+7", "https://wa.me/79898787808", "0000000000"])
+def test_whatsapp_rejects_invalid_contact(phone):
+    with pytest.raises(ValidationError):
+        AdminSettingsUpdateRequest(whatsapp_phone=phone)
+
+
+@pytest.mark.asyncio
 async def test_admin_settings_update_email_success() -> None:
     result = await update_settings(data=AdminSettingsUpdateRequest(email=" INFO@EXAMPLE.COM "))
 

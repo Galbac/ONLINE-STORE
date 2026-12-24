@@ -20,6 +20,7 @@ class StoreSettings(IdBigIntPkMixin, CreateUpdateMixin, Base):
     inn: Mapped[str | None] = mapped_column(String(12), nullable=True)
     ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    whatsapp_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)
     working_hours: Mapped[str | None] = mapped_column(String(255), nullable=True)

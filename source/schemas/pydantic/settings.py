@@ -222,6 +222,7 @@ class AdminSettingsResponse(LegalDocumentLinks):
     phone_verification_method: PhoneMethod = "sms"
     shop_name: str
     phone: str | None = None
+    whatsapp_phone: str | None = None
     email: str | None = None
     address: str | None = None
     working_hours: str | None = None
@@ -263,6 +264,7 @@ class AdminSettingsUpdateRequest(BaseModel):
     phone_verification_method: PhoneMethod = "sms"
     shop_name: str | None = Field(default=None, min_length=1, max_length=255)
     phone: str | None = Field(default=None, max_length=32)
+    whatsapp_phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=255)
     address: str | None = Field(default=None, max_length=500)
     working_hours: str | None = Field(default=None, max_length=255)
@@ -295,6 +297,7 @@ class AdminSettingsUpdateRequest(BaseModel):
         for field in (
             "shop_name",
             "phone",
+            "whatsapp_phone",
             "email",
             "address",
             "working_hours",
@@ -332,6 +335,11 @@ class AdminSettingsUpdateRequest(BaseModel):
             self.email = validate_email(self.email)
         if self.phone is not None:
             self.phone = validate_phone(self.phone)
+        if self.whatsapp_phone is not None:
+            number = re.sub(r"[\s()-]", "", self.whatsapp_phone)
+            if re.fullmatch(r"\+?[1-9][0-9]{6,14}", number) is None:
+                raise ValueError("Укажите номер WhatsApp с кодом страны")
+            self.whatsapp_phone = "+" + number.lstrip("+")
         if self.currency is not None:
             self.currency = self.currency.upper()
             if self.currency != "RUB":

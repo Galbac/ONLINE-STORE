@@ -12,6 +12,7 @@ class PublicStoreSettingsResponse(LegalDocumentLinks):
     inn: str | None = None
     ogrn: str | None = None
     phone: str | None = None
+    whatsapp_phone: str | None = None
     email: str | None = None
     address: str | None = None
     working_hours: str | None = None

@@ -62,6 +62,7 @@ async def get_public_store_settings(
         inn=store_settings.inn,
         ogrn=store_settings.ogrn,
         phone=store_settings.phone,
+        whatsapp_phone=getattr(store_settings, "whatsapp_phone", None),
         email=store_settings.email,
         address=store_settings.address,
         working_hours=working_hours,
