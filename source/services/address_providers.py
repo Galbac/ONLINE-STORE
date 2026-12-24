@@ -83,11 +83,18 @@ STREET_TYPES = {
 }
 
 
-def street_type(text: str) -> str:
-    for word in STREET_TYPE.findall(text.casefold()):
-        if word not in ("им", "имени"):
-            return STREET_TYPES.get(word, word)
-    return ""
+def street_parts(text: str) -> tuple[str, str]:
+    # «Набережная улица» and «улица Набережная» have the same name.
+    text = re.sub(r"\b(?:им|имени)\b\.?", " ", text, flags=re.I)
+    types = list(STREET_TYPE.finditer(text))
+    if not types:
+        return "", text
+    kind = next((match for match in types if match[0].lower() not in ("набережная", "наб")), types[0])
+    name = text[:kind.start()] + " " + text[kind.end():]
+    if not re.search(r"\w", name):
+        return "", text
+    word = kind[0].lower()
+    return STREET_TYPES.get(word, word), name
 
 
 def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
@@ -99,11 +106,12 @@ def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
         if removed:
             city = name
             break
-    wanted_type, actual_type = street_type(street), street_type(row.street)
+    wanted_type, wanted_name = street_parts(street)
+    actual_type, actual_name = street_parts(row.street)
     if wanted_type and actual_type and wanted_type != actual_type:
         return False
-    words = re.findall(r"[^\W_]+", STREET_TYPE.sub(" ", street).casefold().replace("ё", "е"))
-    candidate = re.findall(r"[^\W_]+", STREET_TYPE.sub(" ", row.street).casefold().replace("ё", "е"))
+    words = re.findall(r"[^\W_]+", wanted_name.casefold().replace("ё", "е"))
+    candidate = re.findall(r"[^\W_]+", actual_name.casefold().replace("ё", "е"))
     if not words:
         return False
     if not candidate:
@@ -132,10 +140,10 @@ def matches_street(query: str, row: Suggestion, city: str = "") -> bool:
 def possible_typo(query: str, row: Suggestion) -> bool:
     # Never correct a city, a number, an initial or a street type.
     street = HOUSE_SUFFIX.sub("", query).strip(" ,")
-    words = STREET_TYPE.sub(" ", street).strip(" .").split()
+    words = street_parts(street)[1].strip(" .").split()
     if len(words) != 1 or not re.fullmatch("[а-яё]{6,}", words[0], re.I):
         return False
-    names = STREET_TYPE.sub(" ", row.street).split()
+    names = street_parts(row.street)[1].split()
     if not names:
         return False
     a, b = normalized(words[0]), normalized(names[-1])

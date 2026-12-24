@@ -2,7 +2,7 @@ import math
 import re
 
 from source.schemas.pydantic.address_search import CheckResult, SearchResult, Suggestion
-from source.services.address_providers import STREET_TYPE, normalized, street_type
+from source.services.address_providers import normalized, street_parts
 
 MAX_DISTANCE_M = 100
 
@@ -15,8 +15,9 @@ def distance(a: Suggestion, b: Suggestion) -> float:
 
 
 def address_key(row: Suggestion) -> tuple[str, ...]:
-    street = re.sub(r"[.,]", "", STREET_TYPE.sub(" ", row.street))
-    return tuple(normalized(x) for x in (row.city, street_type(row.street) or "улица", street,
+    kind, name = street_parts(row.street)
+    street = re.sub(r"[.,]", "", name)
+    return tuple(normalized(x) for x in (row.city, kind or "улица", street,
                                          row.house, row.building))
 
 

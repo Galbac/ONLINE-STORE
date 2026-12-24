@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from source.db.models.address import Address
 from source.db.models.address_review import AddressReview
 from source.schemas.pydantic.address_search import SearchQuery, SearchResult, Suggestion
-from source.services.address_providers import HOUSE_SUFFIX, clean_city, prepare_request, requested_house
+from source.services.address_providers import HOUSE_SUFFIX, clean_city, prepare_request, requested_house, street_parts
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,8 @@ def identity(city: str, street: str, house: str, building="", entrance="") -> di
             or not re.fullmatch(r"\d{1,4}(?:[-/]\d{1,4})?[а-яёА-ЯЁ]?", house)
             or not re.fullmatch(r"\d{1,4}|", building) or not re.fullmatch(r"\d{1,3}|", entrance)):
         return None
-    name = re.sub(r"^(?:улица\s+|ул\.?\s+)", "улица ", street, flags=re.I)
+    kind, name = street_parts(street)
+    name = (kind + " " + name.strip(" .")).strip()
     key = "|".join(" ".join(s.lower().replace("ё", "е").split()) for s in (city, name, house, building, entrance))
     return dict(key=key, city=city, street=street, house=house, building=building, entrance=entrance)
 

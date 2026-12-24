@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
-from scripts.check_addresses import run
+from scripts.check_addresses import check_reference_addresses, run
 from source.api.api_v1.views.address_search import suggest
 from source.repositories.address_review import identity, search_identity
 from source.schemas.pydantic.address_search import CheckResult, SearchQuery, Suggestion
@@ -18,6 +18,7 @@ from source.services.address_quality import compare
 
 def test_release_checks():
     assert run() == 240
+    assert check_reference_addresses() == 400
 
 
 def result(provider, **changes):
@@ -134,3 +135,11 @@ def test_settlement_is_never_registered_as_a_house_in_the_parent_city():
     assert entry["city"] == "Альбурикент"
     assert entry["key"] in pasted_keys(SearchQuery(query="Альбурикент Липовая 45"))
     assert entry["key"] not in pasted_keys(SearchQuery(query="Махачкала Липовая 45"))
+
+
+@pytest.mark.parametrize("term", ["Набережная", "ул. Набережная", "Набережная улица"])
+def test_waterfront_as_street_name(term):
+    row = Suggestion(city="Кизляр", street="Набережная улица", house="2А", latitude=43.8, longitude=46.7)
+    query = SearchQuery(city="Кизляр", query=term + " 2А")
+    wrong = row.model_copy(update={"street": "набережная Ленина"})
+    assert select_rows(iter([wrong, row]), query) == [row]
