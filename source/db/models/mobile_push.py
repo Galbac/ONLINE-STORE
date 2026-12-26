@@ -8,6 +8,7 @@ from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
 
 
 class PushDevice(IdBigIntPkMixin, Base):
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("pickup_points.id", ondelete="SET NULL"), index=True)
     refresh_id: Mapped[int] = mapped_column(ForeignKey("refresh_tokens.id", ondelete="CASCADE"), unique=True)
     installation: Mapped[str] = mapped_column(String(64), unique=True)
     token: Mapped[str] = mapped_column(String(128), unique=True)

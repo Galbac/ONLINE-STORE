@@ -129,6 +129,9 @@ class FakeOrderRepository:
     def __init__(self, counts_by_slot_id: dict[int, int] | None = None) -> None:
         self.counts_by_slot_id = counts_by_slot_id or {}
 
+    async def counts_by_time_slot(self, *, session, slot_ids, delivery_date, delivery_type, pickup_point_id):
+        return {key: self.counts_by_slot_id[key] for key in slot_ids if key in self.counts_by_slot_id}
+
     async def count_orders_by_time_slot(
         self,
         *,

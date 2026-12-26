@@ -12,8 +12,6 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from source.db.models.product_stock import ProductStock
-from sqlalchemy import select, func
 from source.repositories.product_stock import ProductStockRepository
 from source.repositories.pickup_point import PickupPointRepository
 from source.repositories.order_item import OrderItemRepository
@@ -753,46 +751,24 @@ class SlugService:
         name: str,
         external_1c_id: str,
         taken_slugs: dict[str, str | None] | None = None,
+        checked: set[str] | None = None,
     ) -> str:
         base_slug = generate_slug(name) or f"product-{normalize_slug(external_1c_id)}"
         taken_slugs = taken_slugs if taken_slugs is not None else {}
-        slug = base_slug
+        checked = checked if checked is not None else set()
         suffix = normalize_slug(external_1c_id).replace(" ", "-") or "1c"
-        counter = 2
-        while not await self._is_slug_available(
-            session=session,
-            product_repository=product_repository,
-            slug=slug,
-            external_1c_id=external_1c_id,
-            taken_slugs=taken_slugs,
-        ):
-            slug = f"{base_slug}-{suffix}"
-            if not await self._is_slug_available(
-                session=session,
-                product_repository=product_repository,
-                slug=slug,
-                external_1c_id=external_1c_id,
-                taken_slugs=taken_slugs,
-            ):
-                slug = f"{base_slug}-{suffix}-{counter}"
-                counter += 1
-        taken_slugs[slug] = external_1c_id
-        return slug
-
-    async def _is_slug_available(
-        self,
-        *,
-        session,
-        product_repository,
-        slug: str,
-        external_1c_id: str,
-        taken_slugs: dict[str, str | None],
-    ) -> bool:
-        if slug not in taken_slugs:
-            existing_products = await product_repository.get_by_slugs(session=session, slugs={slug})
-            for product in existing_products:
-                taken_slugs[product.slug] = product.external_1c_id
-        return slug not in taken_slugs or taken_slugs[slug] == external_1c_id
+        slug = base_slug
+        counter = 1
+        while True:
+            if slug not in taken_slugs and slug not in checked:
+                existing = await product_repository.get_by_slugs(session=session, slugs={slug})
+                taken_slugs.update({p.slug: p.external_1c_id for p in existing})
+                checked.add(slug)
+            if slug not in taken_slugs or taken_slugs[slug] == external_1c_id:
+                taken_slugs[slug] = external_1c_id
+                return slug
+            slug = f"{base_slug}-{suffix}" if counter == 1 else f"{base_slug}-{suffix}-{counter}"
+            counter += 1
 
 
 class ProductSyncService:
@@ -833,7 +809,11 @@ class ProductSyncService:
             if category.external_1c_id is not None
         }
 
-        candidate_slugs = {generate_slug(item.name) for item in data.items}
+        candidate_slugs = set()
+        for item in data.items:
+            base = generate_slug(item.name) or f"product-{normalize_slug(item.external_1c_id)}"
+            suffix = normalize_slug(item.external_1c_id).replace(" ", "-") or "1c"
+            candidate_slugs.update((base, f"{base}-{suffix}"))
         slug_products = await product_repository.get_by_slugs(session=session, slugs=candidate_slugs)
         taken_slugs = {
             product.slug: product.external_1c_id
@@ -881,7 +861,7 @@ class ProductSyncService:
                     product_repository=product_repository,
                     name=item.name,
                     external_1c_id=item.external_1c_id,
-                    taken_slugs=taken_slugs,
+                    taken_slugs=taken_slugs, checked=candidate_slugs,
                 )
                 create_payloads.append(
                     {
@@ -911,7 +891,7 @@ class ProductSyncService:
                     product_repository=product_repository,
                     name=item.name,
                     external_1c_id=item.external_1c_id,
-                    taken_slugs=taken_slugs,
+                    taken_slugs=taken_slugs, checked=candidate_slugs,
                 )
             product.name = item.name
             product.article = item.sku
@@ -975,6 +955,9 @@ class ProductPriceSyncService:
         history_payloads: list[dict] = []
         seen_external_ids: set[tuple[str, str | None]] = set()
         updated_store_products: set[int] = set()
+        prices = []
+        point_ids = {item.warehouse_external_1c_id for item in data.items if item.warehouse_external_1c_id}
+        points = await PickupPointRepository().get_by_external_ids(session=session, ids=point_ids)
 
         for item in data.items:
             item_errors = self._validate_item(item=item)
@@ -1008,9 +991,7 @@ class ProductPriceSyncService:
                 continue
 
             if item.warehouse_external_1c_id is not None:
-                point = await PickupPointRepository().get_by_external_1c_id(
-                    session=session, external_1c_id=item.warehouse_external_1c_id,
-                )
+                point = points.get(item.warehouse_external_1c_id)
                 if point is None or not point.is_active or point.is_deleted:
                     skipped += 1
                     errors.append(OneCImportItemErrorResponse(
@@ -1025,10 +1006,10 @@ class ProductPriceSyncService:
                         message="Валюта цены филиала должна совпадать с валютой товара", field="currency",
                     ))
                     continue
-                await ProductStockRepository().upsert_price(
-                    session=session, product_id=product.id, pickup_point_id=point.id,
-                    price=item.price, old_price=item.old_price,
-                )
+                prices.append({
+                    "product_id": product.id, "pickup_point_id": point.id,
+                    "price": item.price, "old_price": item.old_price, "price_updated_at": now,
+                })
                 updated_store_products.add(product.id)
                 continue
 
@@ -1053,6 +1034,8 @@ class ProductPriceSyncService:
 
         if updated_products:
             await product_repository.bulk_update_prices(session=session, products=updated_products)
+        if prices:
+            await ProductStockRepository().import_prices(session=session, rows=prices)
         if history_payloads:
             await product_price_history_repository.bulk_create(session=session, items=history_payloads)
 
@@ -1130,6 +1113,18 @@ class ProductStockSyncService:
         movement_payloads: list[dict] = []
         seen_batch_keys: set[tuple[str, str | None]] = set()
         pending_by_snapshot: dict[tuple[int, datetime], dict] = {}
+        stock_repository = product_stock_repository or ProductStockRepository()
+        point_repository = pickup_point_repository or PickupPointRepository()
+        point_ids = {item.warehouse_external_1c_id for item in data.items if item.warehouse_external_1c_id}
+        points = await point_repository.get_by_external_ids(session=session, ids=point_ids) if point_ids else {}
+        keys = {
+            (product.id, point.id) for item in data.items
+            if (point := points.get(item.warehouse_external_1c_id)) is not None
+            and (product := products_by_external_id.get(item.product_external_1c_id)) is not None
+        }
+        previous = await stock_repository.get_for_import(session=session, keys=keys) if keys else {}
+        stock_rows = []
+        aggregate = {}
 
         for item in data.items:
             item_errors = self._validate_item(item=item)
@@ -1163,11 +1158,7 @@ class ProductStockSyncService:
                 continue
 
             if item.warehouse_external_1c_id:
-                point_repository = pickup_point_repository or PickupPointRepository()
-                stock_repository = product_stock_repository or ProductStockRepository()
-                pickup_point = await point_repository.get_by_external_1c_id(
-                    session=session, external_1c_id=item.warehouse_external_1c_id,
-                )
+                pickup_point = points.get(item.warehouse_external_1c_id)
                 if pickup_point is None or not pickup_point.is_active or pickup_point.is_deleted:
                     skipped += 1
                     errors.append(OneCImportItemErrorResponse(
@@ -1175,9 +1166,7 @@ class ProductStockSyncService:
                         message="Магазин не найден или недоступен", field="warehouse_external_1c_id",
                     ))
                     continue
-                previous_store_stock = await stock_repository.get_by_product_and_point(
-                    session=session, product_id=product.id, pickup_point_id=pickup_point.id,
-                )
+                previous_store_stock = previous.get((product.id, pickup_point.id))
                 if (
                     item.deduct_unmirrored_site_orders and previous_store_stock is not None
                     and previous_store_stock.stock_updated_at is not None
@@ -1207,26 +1196,16 @@ class ProductStockSyncService:
                         "source": "1c", "warehouse_external_1c_id": item.warehouse_external_1c_id,
                         "created_at": now, "reason": "1C warehouse stock import",
                     })
-                await stock_repository.upsert_stock(
-                    session=session, product_id=product.id, pickup_point_id=pickup_point.id,
-                    stock_quantity=stock_quantity,
-                    reserved_quantity=reserved_quantity,
-                    low_stock_threshold=product.low_stock_threshold,
-                )
-                # Global fields remain an aggregate for integrations using the legacy contract.
-                await session.flush()
-                total_stock = await session.scalar(select(func.coalesce(func.sum(ProductStock.stock_quantity), 0)).where(
-                    ProductStock.product_id == product.id,
-                ))
-                product.reserved_quantity = await session.scalar(select(func.coalesce(func.sum(ProductStock.reserved_quantity), 0)).where(
-                    ProductStock.product_id == product.id,
-                ))
-                product.stock_quantity = total_stock
-                product.is_available = total_stock > 0
-                product.stock_updated_at = now
-                updated_products.append(product)
+                stock_rows.append({
+                    "product_id": product.id, "pickup_point_id": pickup_point.id,
+                    "stock_quantity": stock_quantity, "low_stock_threshold": product.low_stock_threshold,
+                    "stock_updated_at": now,
+                    **({"reserved_quantity": reserved_quantity} if reserved_quantity is not None else {}),
+                })
+                aggregate[product.id] = product
                 continue
 
+            aggregate.pop(product.id, None)
             previous_stock_quantity = product.stock_quantity
             if previous_stock_quantity != item.stock_quantity:
                 movement_payloads.append(
@@ -1258,6 +1237,13 @@ class ProductStockSyncService:
                     product.is_available = True
             updated_products.append(product)
 
+        if stock_rows:
+            totals = await stock_repository.import_stocks(session=session, rows=stock_rows)
+            for product_id, product in aggregate.items():
+                product.stock_quantity, product.reserved_quantity = totals[product_id]
+                product.is_available = product.stock_quantity > 0
+                product.stock_updated_at = now
+                updated_products.append(product)
         if updated_products:
             await product_repository.bulk_update_stocks(session=session, products=updated_products)
         if movement_payloads:
@@ -1339,6 +1325,15 @@ class ProductImageSyncService:
         updated = 0
         skipped = 0
 
+        images = await product_image_repository.get_for_import(
+            session=session, product_ids={product.id for product in products},
+            image_ids={item.image_external_1c_id for item in data.items if item.image_external_1c_id},
+        )
+        by_external_id = {image.image_external_1c_id: image for image in images if image.image_external_1c_id}
+        by_product = {}
+        for image in images:
+            by_product.setdefault(image.product_id, []).append(image)
+
         for item in data.items:
             item_errors = self._validate_item(item=item)
             if item_errors:
@@ -1358,22 +1353,15 @@ class ProductImageSyncService:
                 )
                 continue
 
-            existing_image = None
-            if item.image_external_1c_id is not None:
-                existing_image = await product_image_repository.get_by_external_1c_id(
-                    session=session,
-                    image_external_1c_id=item.image_external_1c_id,
-                )
-            product_images = await product_image_repository.get_active_models_by_product_id(
-                session=session,
-                product_id=product.id,
-            )
+            existing_image = by_external_id.get(item.image_external_1c_id)
+            product_images = by_product.setdefault(product.id, [])
             has_main_image = any(image.is_main for image in product_images)
             should_be_main = item.is_main or not has_main_image
 
             if existing_image is not None:
                 if should_be_main:
-                    await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
+                    for image in product_images:
+                        image.is_main = False
                 await product_image_repository.update(
                     session=session,
                     image=existing_image,
@@ -1403,8 +1391,9 @@ class ProductImageSyncService:
                 continue
 
             if should_be_main:
-                await product_image_repository.unset_main_by_product_id(session=session, product_id=product.id)
-            await product_image_repository.create(
+                for image in product_images:
+                    image.is_main = False
+            new_image = await product_image_repository.create(
                 session=session,
                 product_id=product.id,
                 file_id=file_id,
@@ -1414,6 +1403,9 @@ class ProductImageSyncService:
                 image_external_1c_id=item.image_external_1c_id,
                 external_url=external_url,
             )
+            product_images.append(new_image)
+            if item.image_external_1c_id:
+                by_external_id[item.image_external_1c_id] = new_image
             created += 1
             self.changed_products.append(product)
 
@@ -1782,16 +1774,16 @@ class OneCImportService:
             for product in product_image_sync_service.changed_products
             if product.id is not None
         }
-        for product in changed_by_product_id.values():
-            await product_cache_service.invalidate_product(
-                redis_service=redis_service,
-                product_id=product.id,
-                slug=product.slug,
+        if changed_by_product_id:
+            await product_cache_service.invalidate_by_stock_changes(
+                redis_service=redis_service, products=list(changed_by_product_id.values()),
             )
-            await admin_product_cache_service.invalidate_product(
-                redis_service=redis_service,
-                product_id=product.id,
-            )
+            if len(changed_by_product_id) == 1:
+                await admin_product_cache_service.invalidate_product(
+                    redis_service=redis_service, product_id=next(iter(changed_by_product_id)),
+                )
+            else:
+                await admin_product_cache_service.invalidate_all(redis_service=redis_service)
         return result
 
 

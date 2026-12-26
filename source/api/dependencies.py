@@ -66,8 +66,22 @@ async def select_store_context(
         selected_id = await session.scalar(select(PickupPoint.id).where(
             PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False),
         ).order_by(PickupPoint.sort_order, PickupPoint.id).limit(1))
+    await _set_store(session, selected_id)
+
+
+@inject
+async def select_explicit_store(
+    store_id: DatabaseId | None = Query(default=None),
+    x_store_id: DatabaseId | None = Header(default=None),
+    session: FromDishka[AsyncSession] = None,
+) -> None:
+    # Ads must stay global until the customer has a selected store.
+    await _set_store(session, store_id if store_id is not None else x_store_id)
+
+
+async def _set_store(session: AsyncSession, selected_id: int | None) -> None:
     if selected_id is not None:
-        store = await session.scalar(select(PickupPoint).where(
+        store = await session.scalar(select(PickupPoint.id).where(
             PickupPoint.id == selected_id,
             PickupPoint.is_active.is_(True),
             PickupPoint.is_deleted.is_(False),

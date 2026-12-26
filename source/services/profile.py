@@ -108,7 +108,7 @@ class ProfileService:
         )
         products_by_id = {product.id: product for product in products}
         warnings: list[RepeatOrderWarningResponse] = []
-        added_items_count = 0
+        additions: dict[int, Decimal] = {}
         for order_item in order_items:
             product = products_by_id.get(order_item.product_id)
             product_name = order_item.product_name
@@ -166,19 +166,16 @@ class ProfileService:
                 if not allow_partial:
                     continue
 
-            await cart_service.add_product_to_cart(
-                session=session,
-                cart_item_repository=cart_item_repository,
-                cart=cart,
-                product=product,
-                quantity=quantity_to_add,
-            )
-            current_cart_quantities[product.id] = current_cart_quantities.get(product.id, Decimal("0")) + quantity_to_add
-            added_items_count += 1
+            additions[product.id] = additions.get(product.id, Decimal("0")) + quantity_to_add
+            current_cart_quantities[product.id] = current_quantity + quantity_to_add
 
-        if added_items_count == 0:
+        if not additions:
             raise RepeatOrderUnavailableError
 
+        await cart_item_repository.add_many(
+            session=session, cart_id=cart.id, current_items=current_cart_items,
+            additions=[(products_by_id[key], quantity) for key, quantity in additions.items()],
+        )
         cart_response = await cart_service.recalculate_cart(
             session=session,
             cart_item_repository=cart_item_repository,

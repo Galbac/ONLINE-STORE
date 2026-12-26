@@ -82,8 +82,6 @@ class CategoryRepository:
         categories = [Category(**item) for item in items]
         session.add_all(categories)
         await session.flush()
-        for category in categories:
-            await session.refresh(category)
         return categories
 
     async def bulk_update(
@@ -95,8 +93,6 @@ class CategoryRepository:
         for category in categories:
             session.add(category)
         await session.flush()
-        for category in categories:
-            await session.refresh(category)
         return categories
 
     async def create(

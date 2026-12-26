@@ -317,6 +317,12 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_product(self, *, redis_service: RedisService, product_id: int, slug: str | None = None) -> None:
+        await self._invalidate_lists(redis_service)
+        await redis_service.delete_by_pattern(f"products:detail:{product_id}:*")
+        if slug is not None:
+            await redis_service.delete_by_pattern(f"products:slug:{slug}:*")
+
+    async def _invalidate_lists(self, redis_service: RedisService) -> None:
         await redis_service.delete_by_pattern("favorites:*")
         await redis_service.delete_by_pattern("cart:*")
         await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
@@ -324,10 +330,6 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:facets:*")
         await redis_service.delete_by_pattern("categories:*")
         await redis_service.delete_by_pattern("discounts:products:*")
-        await redis_service.delete_by_pattern(f"products:detail:{product_id}:*")
-        await redis_service.delete_by_pattern(f"products:similar:{product_id}:*")
-        if slug is not None:
-            await redis_service.delete_by_pattern(f"products:slug:{slug}:*")
         await redis_service.delete_by_pattern("products:list:*")
         await redis_service.delete_by_pattern("products:search:*")
         await redis_service.delete_by_pattern("products:popular:*")
@@ -336,38 +338,20 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_all(self, *, redis_service: RedisService) -> None:
-        await redis_service.delete_by_pattern("favorites:*")
-        await redis_service.delete_by_pattern("cart:*")
-        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
-        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
-        await redis_service.delete_by_pattern("products:facets:*")
-        await redis_service.delete_by_pattern("categories:*")
-        await redis_service.delete_by_pattern("discounts:products:*")
-        await redis_service.delete_by_pattern("discounts:products:*")
-        await redis_service.delete_by_pattern("products:list:*")
+        await self._invalidate_lists(redis_service)
         await redis_service.delete_by_pattern("products:detail:*")
         await redis_service.delete_by_pattern("products:slug:*")
-        await redis_service.delete_by_pattern("products:search:*")
-        await redis_service.delete_by_pattern("products:popular:*")
-        await redis_service.delete_by_pattern("products:discounted:*")
-        await redis_service.delete_by_pattern("products:new:*")
-        await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_by_stock_changes(self, *, redis_service: RedisService, products: list) -> None:
-        await redis_service.delete_by_pattern("cart:*")
-        await redis_service.delete_by_pattern("favorites:*")
-        await redis_service.delete_by_pattern("discounts:products:*")
         if not products:
             await self.invalidate_all(redis_service=redis_service)
-            await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
-            await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
-            return
-        await self.invalidate_popular(redis_service=redis_service)
-        for product in products:
+        elif len(products) == 1:
             await self.invalidate_product(
-                redis_service=redis_service,
-                product_id=product.id,
-                slug=getattr(product, "slug", None),
+                redis_service=redis_service, product_id=products[0].id, slug=getattr(products[0], "slug", None),
             )
-        await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
-        await AdminDashboardCacheService().invalidate_low_stock(redis_service=redis_service)
+        else:
+            await self._invalidate_lists(redis_service)
+            await redis_service.delete_product_details(
+                ids={product.id for product in products},
+                slugs={product.slug for product in products if getattr(product, "slug", None)},
+            )

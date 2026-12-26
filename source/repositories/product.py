@@ -333,8 +333,6 @@ class ProductRepository:
         products = [Product(**item) for item in items]
         session.add_all(products)
         await session.flush()
-        for product in products:
-            await session.refresh(product)
         return products
 
     async def bulk_update(
@@ -346,8 +344,6 @@ class ProductRepository:
         for product in products:
             session.add(product)
         await session.flush()
-        for product in products:
-            await session.refresh(product)
         return products
 
     async def bulk_update_prices(
@@ -1161,6 +1157,18 @@ class ProductRepository:
         statement = statement.where(self._in_stock(store_id))
         result = await session.execute(statement)
         return int(result.scalar_one())
+
+    async def counts_by_category(self, *, session: AsyncSession, category_ids: list[int]) -> dict[int, int]:
+        if not category_ids:
+            return {}
+        result = await session.execute(
+            select(Product.category_id, func.count(Product.id)).where(
+                Product.category_id.in_(category_ids),
+                Product.is_active.is_(True),
+                Product.is_deleted.is_(False),
+            ).group_by(Product.category_id)
+        )
+        return dict(result.all())
 
     async def count_by_category_id(
         self,

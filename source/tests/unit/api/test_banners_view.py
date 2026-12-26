@@ -200,3 +200,18 @@ async def test_delete_admin_banner_not_found(admin_user):
             commiter=AsyncMock(),
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("payload", [
+    {"push_title": "Скидки"},
+    {"push_body": "Описание"},
+    {"push_title": "  ", "push_body": "Описание"},
+    {"push_title": "А" * 66, "push_body": "Описание"},
+    {"push_title": "Скидки", "push_body": "Б" * 181},
+])
+def test_banner_push_requires_both_texts(payload):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        BannerCreateRequest(title="Баннер", **payload)
+    with pytest.raises(ValidationError):
+        BannerUpdateRequest(**payload)

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.cart_item import CartItem
@@ -9,6 +9,9 @@ from source.utils.money import validate_calculated_amount
 
 
 class CartItemRepository:
+    async def delete_selected(self, *, session: AsyncSession, cart_id: int, item_ids: list[int]) -> None:
+        await session.execute(delete(CartItem).where(CartItem.cart_id == cart_id, CartItem.id.in_(item_ids)))
+
     async def get_by_id(
         self,
         *,
@@ -42,6 +45,24 @@ class CartItemRepository:
             ),
         )
         cart_item = result.scalar_one_or_none()
+        item = self._add_quantity(cart_id, cart_item, product, quantity)
+        session.add(item)
+        await session.flush()
+        return item
+
+    async def add_many(
+        self, *, session: AsyncSession, cart_id: int, current_items: list[CartItem],
+        additions: list[tuple[Product, Decimal]],
+    ) -> None:
+        items = {item.product_id: item for item in current_items}
+        session.add_all([
+            self._add_quantity(cart_id, items.get(product.id), product, quantity)
+            for product, quantity in additions
+        ])
+        await session.flush()
+
+    @staticmethod
+    def _add_quantity(cart_id: int, cart_item: CartItem | None, product: Product, quantity: Decimal) -> CartItem:
         final_quantity = quantity if cart_item is None else cart_item.quantity + quantity
         total_price = validate_calculated_amount(product.price * final_quantity)
         if cart_item is None:
@@ -61,9 +82,6 @@ class CartItemRepository:
             cart_item.price = product.price
             cart_item.total_price = total_price
 
-        session.add(cart_item)
-        await session.flush()
-        await session.refresh(cart_item)
         return cart_item
 
     async def get_by_cart_and_product_id(

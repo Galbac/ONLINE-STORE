@@ -140,6 +140,9 @@ class FakeCartItemRepository:
             item for item in self.items_by_cart_id.get(cart_item.cart_id, []) if item.id != cart_item.id
         ]
 
+    async def delete_selected(self, *, session, cart_id, item_ids):
+        self.items_by_cart_id[cart_id] = [item for item in self.items_by_cart_id[cart_id] if item.id not in item_ids]
+
     async def delete_by_cart_id(self, *, session, cart_id: int) -> None:
         self.items_by_cart_id[cart_id] = []
 
@@ -378,6 +381,7 @@ async def execute_delete_item(
 
 async def execute_clear_current_cart(
     *,
+    item_ids: list[int] | None = None,
     redis_service: FakeRedisService | None = None,
     cart_repository: FakeCartRepository | None = None,
     cart_item_repository: FakeCartItemRepository | None = None,
@@ -385,6 +389,7 @@ async def execute_clear_current_cart(
     user=None,
 ) -> CartResponse:
     return await CartService().clear_current_cart(
+        item_ids=item_ids,
         session=SimpleNamespace(info={}),
         redis_service=redis_service or FakeRedisService(),
         cart_cache_service=CartCacheService(),
@@ -938,6 +943,18 @@ async def test_delete_item_invalidates_cart_cache() -> None:
     await execute_delete_item(redis_service=redis_service)
 
     assert redis_service.deleted == ["cart:1", "cart:summary:1"]
+
+
+@pytest.mark.asyncio
+async def test_remove_selected_only_in_current_cart() -> None:
+    repo = FakeCartItemRepository({
+        10: [build_cart_item(), build_cart_item(item_id=2, product_id=56)],
+        20: [build_cart_item(item_id=3, cart_id=20)],
+    })
+    response = await execute_clear_current_cart(cart_item_repository=repo, item_ids=[2, 3])
+    assert [item.id for item in response.items] == [1]
+    assert response.final_price == response.items[0].final_price
+    assert [item.id for item in repo.items_by_cart_id[20]] == [3]
 
 
 @pytest.mark.asyncio

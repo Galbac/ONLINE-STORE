@@ -91,6 +91,9 @@ class AdminCategoryService:
             return cached_categories
 
         categories = await category_repository.admin_get_list(session=session, query=normalized_query)
+        counts = await product_repository.counts_by_category(
+            session=session, category_ids=[category.id for category in categories],
+        )
         items = [
             AdminCategoryListItemResponse(
                 id=category.id,
@@ -101,10 +104,7 @@ class AdminCategoryService:
                 sort_order=category.sort_order,
                 is_active=category.is_active,
                 is_deleted=category.is_deleted,
-                products_count=await product_repository.count_by_category_id(
-                    session=session,
-                    category_id=category.id,
-                ),
+                products_count=counts.get(category.id, 0),
                 created_at=category.created_date,
             )
             for category in categories

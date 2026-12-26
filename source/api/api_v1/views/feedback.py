@@ -11,12 +11,14 @@ from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, Pag
 from source.api.dependencies import get_current_user, require_admin_or_manager
 from source.common.commiter import Commiter
 from source.db.models.user import User
+from source.db.sa_commiter import SACommiter
 from source.errors.auth import OrderNotFoundError
 from source.errors.notification import NotificationEmailDisabledError, NotificationSendError
 from source.errors.upload import UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError
 from source.repositories.feedback import FeedbackRepository
 from source.schemas.pydantic.feedback import (
     FeedbackCreateRequest,
+    FeedbackFrame, FeedbackPageRequest, StaffFeedbackPageRequest,
     FeedbackListResponse,
     FeedbackMessageRequest,
     FeedbackReplyRequest,
@@ -63,6 +65,12 @@ async def get_profile_feedback(
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
 ) -> FeedbackListResponse:
+    return await _get_profile_feedback(current_user, page, limit, session, feedback_repository)
+
+
+async def _get_profile_feedback(
+    current_user: User, page: int, limit: int, session: AsyncSession, feedback_repository: FeedbackRepository,
+) -> FeedbackListResponse:
     items, total = await feedback_repository.get_for_user(
         session=session, user_id=current_user.id, page=page, limit=limit,
     )
@@ -79,6 +87,12 @@ async def get_feedback_thread(
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
+) -> FeedbackResponse:
+    return await _get_feedback_thread(feedback_id, current_user, session, feedback_repository)
+
+
+async def _get_feedback_thread(
+    feedback_id: int, current_user: User, session: AsyncSession, feedback_repository: FeedbackRepository,
 ) -> FeedbackResponse:
     feedback = await feedback_repository.get_by_id(
         session=session, feedback_id=feedback_id, owner_id=current_user.id,
@@ -98,6 +112,13 @@ async def follow_up_feedback(
     feedback_repository: FromDishka[FeedbackRepository] = None,
     feedback_service: FromDishka[FeedbackService] = None,
     commiter: FromDishka[Commiter] = None,
+) -> FeedbackResponse:
+    return await _follow_up_feedback(feedback_id, body, current_user, session, feedback_repository, feedback_service, commiter)
+
+
+async def _follow_up_feedback(
+    feedback_id: int, body: FeedbackMessageRequest, current_user: User, session: AsyncSession,
+    feedback_repository: FeedbackRepository, feedback_service: FeedbackService, commiter: Commiter,
 ) -> FeedbackResponse:
     updated = await feedback_service.update_status(
         session=session, feedback_repository=feedback_repository, commiter=commiter,
@@ -234,6 +255,13 @@ async def reply_to_feedback(
     email_service: FromDishka[EmailService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> FeedbackResponse:
+    return await _reply_to_feedback(feedback_id, body, session, feedback_repository, feedback_service, email_service, commiter)
+
+
+async def _reply_to_feedback(
+    feedback_id: int, body: FeedbackReplyRequest, session: AsyncSession, feedback_repository: FeedbackRepository,
+    feedback_service: FeedbackService, email_service: EmailService, commiter: Commiter,
+) -> FeedbackResponse:
     feedback = await feedback_repository.get_by_id(session=session, feedback_id=feedback_id, for_update=True)
     if feedback is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Обращение не найдено")
@@ -263,3 +291,43 @@ async def reply_to_feedback(
     if updated is None:
         raise HTTPException(status_code=404, detail="Обращение не найдено")
     return updated
+
+
+async def handle_support(frame: FeedbackFrame, user: User | None, session: AsyncSession):
+    repository, service, commiter = FeedbackRepository(), FeedbackService(), SACommiter(session)
+    action, ticket, data = frame.support, frame.feedback_id, frame.data
+    if action == "create":
+        return await _submit(
+            FeedbackCreateRequest.model_validate(data), session, repository, service, commiter,
+            user.id if user else None,
+        )
+    if user is None:
+        raise HTTPException(401, "Войдите, чтобы открыть переписку")
+    if action.startswith("staff_"):
+        await require_admin_or_manager(user)
+    if action == "staff_list":
+        filters = StaffFeedbackPageRequest.model_validate(data)
+        return await service.get_all_feedbacks(session=session, feedback_repository=repository, **filters.model_dump())
+    if action == "list":
+        page = FeedbackPageRequest.model_validate(data)
+        return await _get_profile_feedback(user, page.page, page.limit, session, repository)
+    if ticket is None:
+        raise HTTPException(422, "Укажите номер обращения")
+    if action == "thread":
+        return await _get_feedback_thread(ticket, user, session, repository)
+    if action == "reply":
+        return await _follow_up_feedback(
+            ticket, FeedbackMessageRequest.model_validate(data), user, session, repository, service, commiter,
+        )
+    if action == "staff_reply":
+        return await _reply_to_feedback(
+            ticket, FeedbackReplyRequest.model_validate(data), session, repository, service, EmailService(), commiter,
+        )
+    if action == "staff_status":
+        updated = await service.update_status(
+            session=session, feedback_repository=repository, commiter=commiter,
+            feedback_id=ticket, status=FeedbackStatusUpdateRequest.model_validate(data).status,
+        )
+        if updated is not None:
+            return updated
+    raise HTTPException(404, "Обращение не найдено")

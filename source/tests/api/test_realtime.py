@@ -125,3 +125,57 @@ async def test_cross_origin_denied(staff_api):
         async with websockets.connect(api.replace("http:", "ws:") + "/api/ws", origin="https://other.invalid"):
             pytest.fail("unexpected cross-origin connection")
     assert error.value.response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_support_commands_stay_private(address_database, staff_api):
+    factory, uid = address_database
+    api, admin = staff_api
+    url = api.replace("http:", "ws:") + "/api/ws"
+    async with factory.begin() as s:
+        pair = await AuthService().issue_session(session=s, user=await s.get(User, uid))
+
+    async def command(ws, action, ticket=None, **data):
+        await ws.send(json.dumps({"request_id": 25, "support": action, "feedback_id": ticket, "data": data}))
+        while True:
+            response = await receive(ws)
+            if "topics" in response:
+                assert set(response) == {"topics"}
+                continue
+            assert response["request_id"] == 25
+            return response
+
+    ticket = None
+    try:
+        async with (
+            websockets.connect(url) as customer,
+            websockets.connect(url) as staff,
+            websockets.connect(url) as guest,
+        ):
+            await join(customer, pair.access_token)
+            await join(staff, admin)
+            await join(guest, "")
+            created = await command(customer, "create", name="Тест", subject="Доставка", message="Время доставки?")
+            ticket = created["data"]["id"]
+            assert (await command(guest, "thread", ticket))["status"] == 401
+            assert (await command(staff, "thread", ticket))["status"] == 404
+            assert (await command(staff, "reply", ticket, message="Чужое"))["status"] == 404
+            assert (await command(customer, "staff_list"))["status"] == 403
+            assert (await command(customer, "staff_reply", ticket, message="Ответ"))["status"] == 403
+            assert (await command(customer, "list", limit=1))["data"]["items"][0]["id"] == ticket
+            assert (await command(staff, "staff_list", q="Доставка"))["data"]["items"][0]["id"] == ticket
+            assert (await command(staff, "staff_status", ticket, status="in_progress"))["data"]["status"] == "in_progress"
+            answer = await command(staff, "staff_reply", ticket, message="После 15", send_email=False)
+            assert answer["data"]["status"] == "resolved"
+            assert (await command(customer, "thread", ticket))["data"]["replies"][0]["message"] == "После 15"
+            assert (await command(customer, "reply", ticket, message=" "))["status"] == 422
+            reply = await command(customer, "reply", ticket, message="Спасибо")
+            assert [r["from_support"] for r in reply["data"]["replies"]] == [True, False]
+            assert (await command(staff, "staff_list"))["data"]["items"][0]["replies"][1]["message"] == "Спасибо"
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(guest.recv(), 0.4)
+    finally:
+        if ticket:
+            async with factory.begin() as s:
+                await s.execute(delete(FeedbackReply).where(FeedbackReply.feedback_id == ticket))
+                await s.execute(delete(Feedback).where(Feedback.id == ticket))

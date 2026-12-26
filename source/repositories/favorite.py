@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,11 @@ def favorite_prices(store_id, product_id):
 
 
 class FavoriteRepository:
+    async def clear(self, *, session: AsyncSession, user_id: int) -> None:
+        await session.execute(delete(Favorite).where(
+            Favorite.user_id == user_id, Favorite.store_id == session.info.get("store_id"),
+        ))
+
     async def get_by_user_and_product(
         self,
         *,

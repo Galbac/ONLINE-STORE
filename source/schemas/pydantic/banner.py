@@ -1,10 +1,11 @@
 from datetime import datetime
+from uuid import UUID
 from typing import Annotated, Literal
 from urllib.parse import unquote, urlsplit
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-
+from source.schemas.pydantic.constraints import DatabaseId
 from source.utils.public_link import validate_public_link
 
 
@@ -72,7 +73,13 @@ class BannerPublication(BaseModel):
         return self
 
 
+class BannerClickRequest(BaseModel):
+    visitor_id: UUID
+    placement: Literal["hero", "story", "feed", "push"]
+
+
 class BannerResponse(BannerPublication, BannerStory):
+    clicks: dict[str, int] | None = None
     id: int
     title: str
     subtitle: str | None = None
@@ -90,7 +97,26 @@ class BannerResponse(BannerPublication, BannerStory):
     model_config = ConfigDict(from_attributes=True)
 
 
-class BannerCreateRequest(BannerPublication, BannerStory):
+class BannerPush(BaseModel):
+    push_title: str | None = Field(default=None, min_length=1, max_length=65)
+    push_body: str | None = Field(default=None, min_length=1, max_length=180)
+
+    @model_validator(mode="after")
+    def validate_push(self) -> "BannerPush":
+        if ("push_title" in self.model_fields_set) != ("push_body" in self.model_fields_set) or bool(self.push_title) != bool(self.push_body):
+            raise ValueError("Укажите заголовок и текст уведомления вместе")
+        return self
+
+
+class AdminBannerResponse(BannerResponse):
+    store_id: DatabaseId | None = None
+    push_title: str | None = None
+    push_body: str | None = None
+    push_sent: bool = False
+
+
+class BannerCreateRequest(BannerPublication, BannerStory, BannerPush):
+    store_id: DatabaseId | None = None
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
@@ -107,7 +133,8 @@ class BannerCreateRequest(BannerPublication, BannerStory):
     is_active: bool = True
 
 
-class BannerUpdateRequest(BannerStory):
+class BannerUpdateRequest(BannerStory, BannerPush):
+    store_id: DatabaseId | None = None
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)
 
@@ -148,3 +175,7 @@ class BannerListResponse(BaseModel):
     page: int = 1
     limit: int = 20
     pages: int = 0
+
+
+class AdminBannerListResponse(BannerListResponse):
+    items: list[AdminBannerResponse]

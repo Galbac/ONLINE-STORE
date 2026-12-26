@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.api.dependencies import get_current_user, require_permission
+from source.api.dependencies import get_current_user, require_permission, select_explicit_store
 from source.common.commiter import Commiter
 from source.config.settings import settings
 from source.db.models.admin_audit_log import AdminAuditLog
@@ -38,7 +38,7 @@ class DeviceRegistration(Installation):
     allowed: bool = Field(strict=True)
 
 
-@router.put("/notifications/devices", status_code=204)
+@router.put("/notifications/devices", status_code=204, dependencies=[Depends(select_explicit_store)])
 @inject
 async def register_device(
     body: DeviceRegistration,
@@ -72,6 +72,7 @@ async def register_device(
         session.add(device)
     elif not body.allowed:
         await session.execute(delete(PushJob).where(PushJob.device_id == device.id, PushJob.status == "pending"))
+    device.store_id = session.info.get("store_id")
     device.installation, device.token = digest, body.token
     device.platform, device.allowed = body.platform, body.allowed
     await commiter.commit()

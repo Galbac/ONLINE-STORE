@@ -456,15 +456,18 @@ class DeliveryTimeSlotService:
             delivery_type=query.delivery_type,
             pickup_point_id=query.pickup_point_id,
         )
+        counts = await order_repository.counts_by_time_slot(
+            session=session, delivery_date=query.date, slot_ids=[slot.id for slot in slots],
+            delivery_type=query.delivery_type, pickup_point_id=query.pickup_point_id,
+        )
         response = DeliveryTimeSlotsResponse(
             date=query.date,
             delivery_type=query.delivery_type,
             items=[
                 slot_response
                 for slot in slots
-                if (slot_response := await self._build_slot_response(
-                    session=session,
-                    order_repository=order_repository,
+                if (slot_response := self._build_slot_response(
+                    orders_count=counts.get(slot.id, 0),
                     slot=slot,
                     query=query,
                     lead_minutes=lead,
@@ -499,24 +502,16 @@ class DeliveryTimeSlotService:
         )
         return orders_count < orders_limit
 
-    async def _build_slot_response(
+    def _build_slot_response(
         self,
         *,
-        session: AsyncSession,
-        order_repository: OrderRepository,
+        orders_count: int,
         slot,
         query: DeliveryTimeSlotsQueryParams,
         lead_minutes: int,
     ) -> DeliveryTimeSlotResponse | None:
         if not self.is_slot_available_on_date(slot=slot, date_=query.date, lead_minutes=lead_minutes):
             return None
-        orders_count = await order_repository.count_orders_by_time_slot(
-            session=session,
-            delivery_date=query.date,
-            delivery_time_slot_id=slot.id,
-            delivery_type=query.delivery_type,
-            pickup_point_id=query.pickup_point_id,
-        )
         available = orders_count < slot.orders_limit
         return DeliveryTimeSlotResponse(
             id=slot.id,

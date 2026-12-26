@@ -39,6 +39,17 @@ class ProductImageRepository:
             for image in result.scalars().all()
         ]
 
+    async def get_for_import(
+        self, *, session: AsyncSession, product_ids: set[int], image_ids: set[str],
+    ) -> list[ProductImage]:
+        if not product_ids:
+            return []
+        result = await session.scalars(select(ProductImage).where(
+            ProductImage.is_deleted.is_(False),
+            ProductImage.product_id.in_(product_ids) | ProductImage.image_external_1c_id.in_(image_ids),
+        ))
+        return list(result)
+
     async def get_active_models_by_product_id(
         self,
         *,
@@ -123,7 +134,6 @@ class ProductImageRepository:
         )
         session.add(image)
         await session.flush()
-        await session.refresh(image)
         return image
 
     async def update(
@@ -138,7 +148,6 @@ class ProductImageRepository:
         image.is_main = is_main
         session.add(image)
         await session.flush()
-        await session.refresh(image)
         return image
 
     async def get_by_id(

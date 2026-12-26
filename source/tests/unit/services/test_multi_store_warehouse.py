@@ -171,11 +171,12 @@ async def test_one_c_import_multi_warehouse_same_product():
             pass
 
     pickup_repository = AsyncMock()
-    pickup_repository.get_by_external_1c_id.side_effect = lambda **kw: SimpleNamespace(
-        id=1 if kw["external_1c_id"] == "WH-1" else 2, is_active=True, is_deleted=False,
-    )
+    pickup_repository.get_by_external_ids.return_value = {
+        f"WH-{i}": SimpleNamespace(id=i, is_active=True, is_deleted=False) for i in (1, 2)
+    }
     stock_repository = AsyncMock()
-    stock_repository.get_by_product_and_point.return_value = None
+    stock_repository.get_for_import.return_value = {}
+    stock_repository.import_stocks.return_value = {10: (Decimal("55"), Decimal("0"))}
     sync_service = ProductStockSyncService()
     req = OneCStockImportRequest(
         items=[
@@ -194,7 +195,6 @@ async def test_one_c_import_multi_warehouse_same_product():
 
     session = AsyncMock(spec=AsyncSession)
     session.info = {}
-    session.scalar.side_effect = [Decimal("20"), Decimal("0"), Decimal("55"), Decimal("0")]
     res = await sync_service.update_stocks_from_1c(
         session=session,
         data=req,
@@ -208,5 +208,8 @@ async def test_one_c_import_multi_warehouse_same_product():
     assert res.skipped == 0
     assert len(res.errors) == 0
     assert res.updated == 1
-    assert stock_repository.upsert_stock.call_count == 2
-    assert [call.kwargs["stock_quantity"] for call in stock_repository.upsert_stock.call_args_list] == [Decimal("20"), Decimal("35")]
+    pickup_repository.get_by_external_ids.assert_awaited_once()
+    stock_repository.get_for_import.assert_awaited_once()
+    stock_repository.import_stocks.assert_awaited_once()
+    assert [row["stock_quantity"] for row in stock_repository.import_stocks.call_args.kwargs["rows"]] == [Decimal("20"), Decimal("35")]
+    assert product.stock_quantity == Decimal("55")

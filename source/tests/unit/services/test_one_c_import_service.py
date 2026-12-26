@@ -243,6 +243,10 @@ class FakeProductImageRepository:
         self.images = images or []
         self.next_id = max([image.id for image in self.images], default=0) + 1
 
+    async def get_for_import(self, *, session, product_ids, image_ids):
+        return [image for image in self.images if not image.is_deleted and
+                (image.product_id in product_ids or image.image_external_1c_id in image_ids)]
+
     async def get_active_models_by_product_id(self, *, session, product_id: int):
         return [
             image
@@ -697,9 +701,10 @@ async def import_stocks(
 ):
     product_repository = product_repository or FakeProductRepository([build_product(stock_quantity="10.0")])
     pickup_repository = AsyncMock()
-    pickup_repository.get_by_external_1c_id.return_value = SimpleNamespace(id=1, is_active=True, is_deleted=False)
+    pickup_repository.get_by_external_ids.return_value = {"wh-001": SimpleNamespace(id=1, is_active=True, is_deleted=False)}
     stock_repository = AsyncMock()
-    stock_repository.get_by_product_and_point.return_value = SimpleNamespace(stock_quantity=Decimal("10.0"))
+    stock_repository.get_for_import.return_value = {(10, 1): SimpleNamespace(stock_quantity=Decimal("10.0"))}
+    stock_repository.import_stocks.return_value = {10: (Decimal("30.5"), Decimal("2.0"))}
     return await OneCImportService().import_stocks(
         session=SimpleNamespace(flush=AsyncMock(), scalar=AsyncMock(side_effect=[Decimal("30.5"), Decimal("2.0")])),
         redis_service=redis_service or FakeRedisService(),

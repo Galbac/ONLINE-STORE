@@ -4,6 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from source.common.commiter import Commiter
 from source.repositories.banner import BannerRepository
 from source.schemas.pydantic.banner import (
+    AdminBannerListResponse,
+    AdminBannerResponse,
     BannerChannel,
     BannerCreateRequest,
     BannerListResponse,
@@ -41,13 +43,13 @@ class BannerService:
         q: str | None = None,
         is_active: bool | None = None,
         has_image: bool | None = None,
-    ) -> BannerListResponse:
+    ) -> AdminBannerListResponse:
         banners, total = await banner_repository.get_all(
             session=session, page=page, limit=limit,
             q=q, is_active=is_active, has_image=has_image,
         )
-        return BannerListResponse(
-            items=[BannerResponse.model_validate(b) for b in banners],
+        return AdminBannerListResponse(
+            items=[AdminBannerResponse.model_validate(b) for b in banners],
             total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
         )
 
@@ -58,13 +60,15 @@ class BannerService:
         banner_repository: BannerRepository,
         commiter: Commiter,
         data: BannerCreateRequest,
-    ) -> BannerResponse:
+    ) -> AdminBannerResponse:
+        if data.store_id is not None and not await banner_repository.store_available(session, data.store_id):
+            raise BannerPublicationError("Магазин недоступен")
         banner = await banner_repository.create(
             session=session,
             **data.model_dump(),
         )
         await commiter.commit()
-        return BannerResponse.model_validate(banner)
+        return AdminBannerResponse.model_validate(banner)
 
     async def update_banner(
         self,
@@ -74,11 +78,16 @@ class BannerService:
         commiter: Commiter,
         banner_id: int,
         data: BannerUpdateRequest,
-    ) -> BannerResponse | None:
+    ) -> AdminBannerResponse | None:
         banner = await banner_repository.get_by_id(session=session, banner_id=banner_id)
         if banner is None:
             return None
         changes = data.model_dump(exclude_unset=True)
+        if data.store_id is not None and data.store_id != banner.store_id:
+            if not await banner_repository.store_available(session, data.store_id):
+                raise BannerPublicationError("Магазин недоступен")
+        if "push_title" in changes and banner.push_sent:
+            raise BannerPublicationError("Рассылка по этому баннеру уже сформирована")
         try:
             BannerPublication.model_validate({
                 key: changes.get(key, getattr(banner, key)) for key in BannerPublication.model_fields
@@ -91,7 +100,7 @@ class BannerService:
             **changes,
         )
         await commiter.commit()
-        return BannerResponse.model_validate(updated)
+        return AdminBannerResponse.model_validate(updated)
 
     async def delete_banner(
         self,

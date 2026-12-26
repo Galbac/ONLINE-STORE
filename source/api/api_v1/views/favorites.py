@@ -20,6 +20,24 @@ from source.services.redis import RedisService
 router = APIRouter(tags=["favorites"], dependencies=[Depends(select_store_context)])
 
 
+@router.delete("/favorites")
+@inject
+async def clear_favorites(
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    commiter: FromDishka[Commiter] = None,
+    redis_service: FromDishka[RedisService] = None,
+    favorite_cache_service: FromDishka[FavoriteCacheService] = None,
+    favorite_repository: FromDishka[FavoriteRepository] = None,
+) -> dict[str, str]:
+    if not current_user.is_active or current_user.is_deleted:
+        raise HTTPException(status_code=403, detail="Пользователь заблокирован или удалён")
+    await favorite_repository.clear(session=session, user_id=current_user.id)
+    await commiter.commit()
+    await favorite_cache_service.invalidate(redis_service=redis_service, user_id=current_user.id)
+    return {"message": "Избранное очищено"}
+
+
 @router.delete(
     "/favorites/{product_id}",
     response_model=FavoriteActionResponse,

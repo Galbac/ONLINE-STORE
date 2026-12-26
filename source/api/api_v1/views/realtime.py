@@ -7,6 +7,9 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
 
 from source.api.api_v1.views.delivery import calculate_route, route_destination
+from source.api.api_v1.views.feedback import handle_support
+from source.schemas.pydantic.feedback import FeedbackFrame
+from source.utils.validation import validate_no_null_characters
 from source.api.dependencies import resolve_access_token, resolve_current_user_by_payload
 from source.config.settings import settings
 from source.db.db_helper import db_helper
@@ -110,6 +113,46 @@ async def store_route_socket(ws: WebSocket, point_id: DatabaseId):
         pass
 
 
+async def receive_support(ws: WebSocket, token: str, redis: RedisService):
+    host = ws.client.host if ws.client else "unknown"
+    limits = await ws.app.state.dishka_container.get(Redis)
+    while True:
+        incoming = await ws.receive()
+        if incoming["type"] == "websocket.disconnect":
+            return
+        raw = incoming.get("text")
+        if not raw or len(raw) > 22 * 1024 * 1024:
+            await ws.close(4400)
+            return
+        try:
+            frame = FeedbackFrame.model_validate_json(raw)
+        except ValueError:
+            await ws.close(4400)
+            return
+        try:
+            validate_no_null_characters(frame.data)
+            payload = await resolve_access_token(authorization=f"Bearer {token}", redis_service=redis) if token else None
+            group = "create" if frame.support == "create" else "chat"
+            key = f"support:{group}:" + (f"user:{payload['user_id']}" if payload else f"guest:{host}")
+            async with limits.pipeline() as pipe:
+                pipe.incr(key)
+                pipe.expire(key, 60, nx=True)
+                count, _ = await pipe.execute()
+            if count > (10 if group == "create" else 120):
+                raise HTTPException(429, "Слишком много запросов. Повторите через минуту")
+            async with db_helper.session_factory() as session:
+                user = await resolve_current_user_by_payload(token_payload=payload, session=session) if payload else None
+                response = await handle_support(frame, user, session)
+                result = {"data": response.model_dump(mode="json")}
+        except HTTPException as exc:
+            if exc.status_code == 401 and token:
+                raise
+            result = {"status": exc.status_code, "error": exc.detail}
+        except ValueError:
+            result = {"status": 422, "error": "Проверьте данные обращения"}
+        await asyncio.wait_for(ws.send_json({"request_id": frame.request_id, **result}), timeout=10)
+
+
 @router.websocket("/ws")
 async def realtime(ws: WebSocket):
     if not allowed_origin(ws):
@@ -139,14 +182,14 @@ async def realtime(ws: WebSocket):
         client = Subscriber(audience)
         hub.clients.add(client)
         await ws.send_json({"ready": True})
-        reader = asyncio.create_task(ws.receive())
+        reader = asyncio.create_task(receive_support(ws, token, redis))
         writer = asyncio.create_task(publish(ws, client, token, redis, expiry))
         tasks = {reader, writer}
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if writer in done:
             await writer
-        elif reader.result()["type"] != "websocket.disconnect":
-            await ws.close(1008)
+        else:
+            await reader
     except HTTPException:
         await ws.close(4401)
     except (ValueError, KeyError):

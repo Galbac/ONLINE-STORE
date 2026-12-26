@@ -28,6 +28,14 @@ class PickupPointRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_external_ids(self, *, session: AsyncSession, ids: set[str]) -> dict[str, PickupPoint]:
+        if not ids:
+            return {}
+        points = await session.scalars(select(PickupPoint).where(
+            PickupPoint.external_1c_id.in_(ids), PickupPoint.is_deleted.is_(False),
+        ))
+        return {point.external_1c_id: point for point in points}
+
     async def get_by_external_1c_id(
         self,
         *,

@@ -21,4 +21,4 @@ RUN poetry install
 
 COPY . .
 
-CMD ["sh", "-c", "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000 --reload"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn main:app --ws-max-size 23068672 --host 0.0.0.0 --port 8000 --reload"]

@@ -352,3 +352,87 @@ async def test_favorite_follows_store_price_and_temporary_discounts(address_data
         assert await mobile_push.deliver_next(s)
         await s.refresh(job)
         assert job.status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_banner_dispatch_once_to_eligible_devices(address_database, monkeypatch):
+    from source.db.models.banner import Banner
+    from source.repositories.banner import BannerRepository
+
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    sent = []
+    monkeypatch.setattr(mobile_push, "send_fcm", lambda job: sent.append(mobile_push.fcm_payload(job)["message"]) or "sent")
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        owner.marketing_consent = True
+        for allowed in (True, True, False):
+            pair = await AuthService().issue_session(session=s, user=owner)
+            refresh = await AuthService()._get_refresh_token(session=s, refresh_token=pair.refresh_token)
+            s.add(PushDevice(refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16),
+                             platform="android", allowed=allowed))
+        banner = Banner(title="Обложка", push_title="Сегодня", push_body="Скидки", link="/discounts", is_active=False)
+        s.add(banner)
+        await s.flush()
+        await mobile_push.plan_banner_pushes(s)
+        await s.refresh(banner)
+        assert not banner.push_sent
+        banner.is_active = True
+        await s.flush()
+        await mobile_push.plan_banner_pushes(s)
+        await mobile_push.plan_banner_pushes(s)
+        event = f"banner:{banner.id}"
+        jobs = (await s.scalars(select(PushJob).where(PushJob.event == event, PushJob.user_id == uid))).all()
+        assert len(jobs) == 2
+        await mobile_push.deliver_next(s)
+        owner.marketing_consent = False
+        await s.flush()
+        await mobile_push.deliver_next(s)
+        assert len(sent) == 1
+        assert sent[0]["notification"] == {"title": "Сегодня", "body": "Скидки"}
+        assert sent[0]["data"]["banner_id"] == str(banner.id)
+        assert sent[0]["data"]["url"] == "/discounts"
+        repository = BannerRepository()
+        for _ in range(2):
+            assert await repository.track_click(session=s, banner_id=banner.id, placement="push", visitor_key=f"u:{uid}")
+        stats = (await repository.click_stats(s, [banner.id]))[banner.id]
+        assert (stats["push"], stats["push_unique"]) == (2, 1)
+
+
+@pytest.mark.asyncio
+async def test_banner_push_rechecks_selected_store(address_database, monkeypatch):
+    from source.db.models.banner import Banner
+    from source.db.models.pickup_point import PickupPoint
+
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    sent = []
+    monkeypatch.setattr(mobile_push, "send_fcm", lambda job: sent.append(mobile_push.fcm_payload(job)["message"]) or "sent")
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        owner = await s.get(User, uid)
+        owner.marketing_consent = True
+        first, second = PickupPoint(name="First"), PickupPoint(name="Second")
+        s.add_all([first, second])
+        await s.flush()
+        devices = []
+        for store_id in (first.id, first.id, second.id, None):
+            pair = await AuthService().issue_session(session=s, user=owner)
+            refresh = await AuthService()._get_refresh_token(session=s, refresh_token=pair.refresh_token)
+            devices.append(PushDevice(refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16),
+                                      platform="android", allowed=True, store_id=store_id))
+        banner = Banner(title="Local", push_title="Today", push_body="Sale", store_id=first.id)
+        s.add_all([banner, *devices])
+        await s.flush()
+        await mobile_push.plan_banner_pushes(s)
+        jobs = await s.scalars(select(PushJob.device_id).where(PushJob.event == f"banner:{banner.id}"))
+        assert set(jobs) == {devices[0].id, devices[1].id}
+        devices[0].store_id = second.id
+        await s.flush()
+        await mobile_push.deliver_next(s)
+        await mobile_push.deliver_next(s)
+        assert [message["fid"] for message in sent] == [devices[1].token]
+        assert sent[0]["data"]["store_id"] == str(first.id)

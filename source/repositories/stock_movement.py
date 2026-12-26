@@ -20,6 +20,4 @@ class StockMovementRepository:
         movements = [StockMovement(**item) for item in items]
         session.add_all(movements)
         await session.flush()
-        for movement in movements:
-            await session.refresh(movement)
         return movements

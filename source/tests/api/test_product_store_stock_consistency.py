@@ -117,3 +117,33 @@ async def test_first_store_assignment_and_legacy_stock_write_are_serialized(addr
                 await session.execute(delete(ProductStock).where(ProductStock.product_id == product_id))
                 await session.execute(delete(Product).where(Product.id == product_id))
                 await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_bulk_store_upserts_preserve_reservations(address_database):
+    from datetime import UTC, datetime
+    from source.repositories.product_stock import ProductStockRepository
+
+    factory, _ = address_database
+    async with factory() as session:
+        repo = ProductStockRepository()
+        point = PickupPoint(name="Импорт", external_1c_id=uuid4().hex)
+        products = [Product(name="Импорт", slug=uuid4().hex, price=100, unit="шт") for _ in range(3)]
+        session.add_all([point, *products])
+        await session.flush()
+        now = datetime.now(UTC)
+        keys = [{"product_id": p.id, "pickup_point_id": point.id} for p in products]
+        await repo.import_prices(session=session, rows=[
+            dict(key, price=99, old_price=100, price_updated_at=now) for key in keys
+        ])
+        await repo.import_prices(session=session, rows=[
+            dict(key, price=98, old_price=None, price_updated_at=now) for key in keys
+        ])
+        for fields, expected in [({"reserved_quantity": 2}, 2), ({}, 2), ({"reserved_quantity": 0}, 0)]:
+            totals = await repo.import_stocks(session=session, rows=[
+                dict(key, stock_quantity=5, stock_updated_at=now, **fields) for key in keys
+            ])
+            assert totals == {p.id: (5, expected) for p in products}
+        stocks = await repo.get_for_import(session=session, keys={(p.id, point.id) for p in products})
+        assert len(stocks) == 3
+        assert all(s.price == 98 and s.old_price is None for s in stocks.values())

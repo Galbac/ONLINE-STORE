@@ -50,7 +50,11 @@ def fcm_payload(job):
         "message": {
             "fid": job.token,
             "notification": notification,
-            "data": {"user_id": str(job.user_id), "url": job.url, "kind": job.kind, "id": str(job.id)},
+            "data": {
+                "user_id": str(job.user_id), "url": job.url, "kind": job.kind, "id": str(job.id),
+                **({"store_id": str(job.banner_store_id)} if getattr(job, "banner_store_id", None) else {}),
+                **({"banner_id": job.event.split(":", 1)[1]} if job.kind == "banner" else {}),
+            },
             "android": {"priority": "high", "ttl": "600s", "notification": android},
             "apns": apns,
         }
@@ -155,6 +159,26 @@ async def plan_price_drops(session):
         )
 
 
+async def plan_banner_pushes(session):
+    await session.execute(text("""
+        WITH published AS (
+            UPDATE banners SET push_sent=true
+            WHERE NOT push_sent AND is_active AND push_title IS NOT NULL AND push_body IS NOT NULL
+              AND (starts_at IS NULL OR starts_at<=now()) AND (ends_at IS NULL OR ends_at>now())
+              AND (store_id IS NULL OR EXISTS (
+                  SELECT 1 FROM pickup_points p WHERE p.id=banners.store_id AND p.is_active AND NOT p.is_deleted))
+            RETURNING id, store_id, push_title, push_body, link, mobile_image_url, image_url
+        )
+        INSERT INTO push_jobs(user_id,device_id,event,kind,title,body,url,image)
+        SELECT t.user_id,t.device_id,'banner:'||b.id,'banner',b.push_title,b.push_body,
+               coalesce(nullif(b.link,''),'/catalog'),coalesce(b.mobile_image_url,b.image_url)
+        FROM published b CROSS JOIN push_targets t
+        JOIN push_devices d ON d.id=t.device_id
+        WHERE (b.store_id IS NULL OR b.store_id=d.store_id) AND t.marketing_consent AND t.role='customer'
+        ON CONFLICT DO NOTHING
+    """))
+
+
 async def plan_pushes(session):
     if not await session.scalar(text("SELECT pg_try_advisory_xact_lock(2051219107)")):
         return
@@ -194,6 +218,8 @@ async def plan_pushes(session):
           a.name,'/product/'||a.slug,a.preview_image_url
         FROM available a JOIN push_targets t ON t.user_id=a.user_id ON CONFLICT DO NOTHING""")
     )
+    if settings.fcm.project_id:
+        await plan_banner_pushes(session)
     await session.execute(
         text("""WITH offers AS (
         UPDATE promo_codes SET push_sent=true WHERE (SELECT coupons FROM push_policy) AND NOT push_sent
@@ -212,7 +238,7 @@ async def deliver_next(session):
     job = (
         await session.execute(
             text("""
-        SELECT j.*,d.token,t.user_id AS active,t.marketing_consent,
+        SELECT j.*,d.token,b.store_id AS banner_store_id,t.user_id AS active,t.marketing_consent,
         CASE j.kind WHEN 'cart' THEN p.cart_minutes>0 AND EXISTS (
           SELECT 1 FROM carts c JOIN cart_items i ON i.cart_id=c.id WHERE i.quantity>0
           AND c.user_id=j.user_id AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
@@ -223,6 +249,11 @@ async def deliver_next(session):
           SELECT 1 FROM stock_alerts a JOIN products pr ON pr.id=a.product_id
           WHERE 'stock:'||a.id=j.event AND a.user_id=j.user_id AND pr.is_active AND NOT pr.is_deleted
             AND pr.is_available AND pr.stock_quantity-pr.reserved_quantity>=pr.min_quantity)
+        WHEN 'banner' THEN t.role='customer' AND b.is_active AND b.push_sent
+          AND (b.store_id IS NULL OR (b.store_id=d.store_id AND EXISTS (
+              SELECT 1 FROM pickup_points point WHERE point.id=b.store_id AND point.is_active AND NOT point.is_deleted)))
+          AND coalesce(nullif(b.link,''),'/catalog')=j.url
+          AND (b.ends_at IS NULL OR b.ends_at>now()) AND (b.starts_at IS NULL OR b.starts_at<=now())
         WHEN 'coupons' THEN p.coupons AND EXISTS (
           SELECT 1 FROM promo_codes pc WHERE 'coupon:'||pc.id=j.event AND pc.is_active AND NOT pc.is_deleted
           AND pc.show_in_app AND (pc.ends_at IS NULL OR pc.ends_at>now()) AND (pc.starts_at IS NULL OR pc.starts_at<=now()))
@@ -231,9 +262,10 @@ async def deliver_next(session):
         LEFT JOIN push_targets t ON j.user_id=t.user_id AND
           (t.device_id=j.device_id OR t.subscription_id=j.subscription_id)
         LEFT JOIN push_devices d ON d.id=j.device_id
+        LEFT JOIN banners b ON b.id=CASE WHEN j.kind='banner' THEN split_part(j.event,':',2)::bigint END
         WHERE j.status='pending' AND j.due<=now() AND j.created_at>now()-interval '1 hour'
         AND ((:web AND j.subscription_id IS NOT NULL) OR (:fcm AND j.device_id IS NOT NULL))
-        ORDER BY (j.kind IN ('coupons','campaign','cart')),j.due,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
+        ORDER BY (j.kind IN ('coupons','campaign','cart','banner')),j.due,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
     """),
             dict(web=WebPushService.is_configured(), fcm=bool(settings.fcm.project_id)),
         )
@@ -254,7 +286,7 @@ async def deliver_next(session):
             await session.execute(text("UPDATE push_jobs SET status='skipped' WHERE id=:id"), {"id": job.id})
             return True
     state = "skipped"
-    if job.active and job.enabled and (job.kind not in ("campaign", "cart", "coupons") or job.marketing_consent):
+    if job.active and job.enabled and (job.kind not in ("campaign", "cart", "coupons", "banner") or job.marketing_consent):
         if job.device_id:
             try:
                 state = await asyncio.to_thread(send_fcm, job)

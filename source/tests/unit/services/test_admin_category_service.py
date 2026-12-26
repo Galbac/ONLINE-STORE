@@ -189,6 +189,9 @@ class FakeProductRepository:
     def __init__(self, *, counts_by_category_id: dict[int, int] | None = None) -> None:
         self.counts_by_category_id = counts_by_category_id or {}
 
+    async def counts_by_category(self, *, session, category_ids):
+        return {key: self.counts_by_category_id[key] for key in category_ids if key in self.counts_by_category_id}
+
     async def count_by_category_id(self, *, session, category_id: int) -> int:
         return self.counts_by_category_id.get(category_id, 0)
 

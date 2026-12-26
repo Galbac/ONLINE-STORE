@@ -290,6 +290,7 @@ class CartService:
         promo_code_repository: PromoCodeRepository,
         cart_calculator_service: CartCalculatorService,
         user,
+        item_ids: list[int] | None = None,
     ) -> DetailedCartResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -299,12 +300,12 @@ class CartService:
             cart_repository=cart_repository,
             user_id=user.id,
         )
-        await self.clear_cart(
-            session=session,
-            cart_item_repository=cart_item_repository,
-            cart=cart,
-        )
-        await cart_repository.set_promo_code(session=session, cart=cart, promo_code_id=None)
+        if item_ids is None:
+            await self.clear_cart(session=session, cart_item_repository=cart_item_repository, cart=cart)
+        else:
+            await cart_item_repository.delete_selected(session=session, cart_id=cart.id, item_ids=item_ids)
+        if item_ids is None or not await cart_item_repository.get_by_cart_id(session=session, cart_id=cart.id):
+            await cart_repository.set_promo_code(session=session, cart=cart, promo_code_id=None)
         response = await self.recalculate_current_cart(
             session=session,
             cart_item_repository=cart_item_repository,

@@ -95,10 +95,10 @@ async def test_stock_snapshot_cannot_restore_unmirrored_site_reservation(monkeyp
     product = SimpleNamespace(id=1, external_1c_id=PRODUCT, low_stock_threshold=0)
     products = SimpleNamespace(get_by_external_1c_ids=AsyncMock(return_value=[product]), bulk_update_stocks=AsyncMock())
     stock_repository = SimpleNamespace(
-        get_by_product_and_point=AsyncMock(return_value=SimpleNamespace(stock_quantity=4, stock_updated_at=now - timedelta(seconds=60))),
-        upsert_stock=AsyncMock(),
+        get_for_import=AsyncMock(return_value={(1, 2): SimpleNamespace(stock_quantity=4, stock_updated_at=now - timedelta(seconds=60))}),
+        import_stocks=AsyncMock(return_value={1: (expected, pending)}),
     )
-    point_repository = SimpleNamespace(get_by_external_1c_id=AsyncMock(return_value=SimpleNamespace(id=2, is_active=True, is_deleted=False)))
+    point_repository = SimpleNamespace(get_by_external_ids=AsyncMock(return_value={WAREHOUSE: SimpleNamespace(id=2, is_active=True, is_deleted=False)}))
     query = AsyncMock(return_value={1: pending})
     monkeypatch.setattr(OrderItemRepository, "get_unmirrored_reservations", query)
     result = await ProductStockSyncService().update_stocks_from_1c(
@@ -112,8 +112,8 @@ async def test_stock_snapshot_cannot_restore_unmirrored_site_reservation(monkeyp
         stock_movement_service=SimpleNamespace(create_bulk=AsyncMock()), stock_movement_repository=object(),
     )
     assert result.updated == 1
-    assert stock_repository.upsert_stock.call_args.kwargs["stock_quantity"] == expected
-    assert stock_repository.upsert_stock.call_args.kwargs["reserved_quantity"] == pending
+    assert stock_repository.import_stocks.call_args.kwargs["rows"][0]["stock_quantity"] == expected
+    assert stock_repository.import_stocks.call_args.kwargs["rows"][0]["reserved_quantity"] == pending
 
 
 @pytest.mark.asyncio
@@ -121,8 +121,8 @@ async def test_stale_stock_snapshot_is_ignored(monkeypatch):
     now = datetime.now(timezone.utc)
     product = SimpleNamespace(id=1, external_1c_id=PRODUCT)
     stock_repository = SimpleNamespace(
-        get_by_product_and_point=AsyncMock(return_value=SimpleNamespace(stock_updated_at=now)),
-        upsert_stock=AsyncMock(),
+        get_for_import=AsyncMock(return_value={(1, 2): SimpleNamespace(stock_updated_at=now)}),
+        import_stocks=AsyncMock(),
     )
     result = await ProductStockSyncService().update_stocks_from_1c(
         session=object(), data=OneCStockImportRequest(items=[OneCStockImportItem(
@@ -130,8 +130,8 @@ async def test_stale_stock_snapshot_is_ignored(monkeypatch):
             deduct_unmirrored_site_orders=True, source_snapshot_at=now - timedelta(seconds=1),
         )]), product_repository=SimpleNamespace(get_by_external_1c_ids=AsyncMock(return_value=[product])),
         product_stock_repository=stock_repository,
-        pickup_point_repository=SimpleNamespace(get_by_external_1c_id=AsyncMock(return_value=SimpleNamespace(id=2, is_active=True, is_deleted=False))),
+        pickup_point_repository=SimpleNamespace(get_by_external_ids=AsyncMock(return_value={WAREHOUSE: SimpleNamespace(id=2, is_active=True, is_deleted=False)})),
         stock_movement_service=object(), stock_movement_repository=object(),
     )
     assert result.skipped == 1
-    stock_repository.upsert_stock.assert_not_called()
+    stock_repository.import_stocks.assert_not_called()

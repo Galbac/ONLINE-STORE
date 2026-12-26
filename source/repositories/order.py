@@ -489,6 +489,23 @@ class OrderRepository:
         )
         return result.scalar_one_or_none() is not None
 
+    async def counts_by_time_slot(
+        self, *, session: AsyncSession, delivery_date: date, slot_ids: list[int],
+        delivery_type: str, pickup_point_id: int | None = None,
+    ) -> dict[int, int]:
+        if not slot_ids:
+            return {}
+        statement = select(Order.delivery_time_slot_id, func.count(Order.id)).where(
+            Order.delivery_date == delivery_date,
+            Order.delivery_time_slot_id.in_(slot_ids),
+            Order.delivery_type == delivery_type,
+            Order.status.in_(ACTIVE_ORDER_STATUSES),
+        ).group_by(Order.delivery_time_slot_id)
+        if pickup_point_id is not None:
+            statement = statement.where(Order.pickup_point_id == pickup_point_id)
+        result = await session.execute(statement)
+        return dict(result.all())
+
     async def count_orders_by_time_slot(
         self,
         *,

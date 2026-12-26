@@ -1,6 +1,6 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from source.schemas.pydantic.constraints import DatabaseId
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 
 
 class FeedbackAttachmentRequest(BaseModel):
@@ -82,3 +82,26 @@ class FeedbackMessageRequest(BaseModel):
 
 class FeedbackReplyRequest(FeedbackMessageRequest):
     send_email: bool = True
+
+
+class FeedbackFrame(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: int = Field(strict=True, ge=1, le=2**53 - 1)
+    support: str = Field(pattern="^(create|list|thread|reply|staff_list|staff_reply|staff_status)$")
+    feedback_id: DatabaseId | None = None
+    data: dict = Field(default_factory=dict)
+
+
+class FeedbackPageRequest(BaseModel):
+    page: PaginationPage = 1
+    limit: PaginationLimit = 20
+
+
+class StaffFeedbackPageRequest(FeedbackPageRequest):
+    status: str | None = Field(default=None, pattern="^(new|in_progress|resolved)$")
+    q: str | None = Field(default=None, max_length=300)
+    subject: str | None = Field(default=None, max_length=255)
+    date_from: AwareDatetime | None = None
+    date_to: AwareDatetime | None = None
+    with_photos: bool = False

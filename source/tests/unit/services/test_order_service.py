@@ -104,6 +104,10 @@ class FakeCartItemRepository:
         self.items = []
         self.cleared = True
 
+    async def add_many(self, *, session, cart_id, current_items, additions):
+        for product, quantity in additions:
+            await self.create_or_update(session=session, cart_id=cart_id, product=product, quantity=quantity)
+
     async def create_or_update(self, *, session, cart_id: int, product, quantity: Decimal):
         item = next((item for item in self.items if item.product_id == product.id), None)
         if item is None:

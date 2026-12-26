@@ -121,6 +121,7 @@ class ProductCategoryShortResponse(BaseModel):
 
 
 class ProductShortResponse(BaseModel):
+    gallery_urls: list[str] = Field(default_factory=list)
     id: int
     name: str
     slug: str

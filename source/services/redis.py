@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -58,6 +60,20 @@ class RedisService:
 
     async def delete_by_pattern(self, pattern: str) -> None:
         keys = [key async for key in self._redis.scan_iter(match=pattern)]
+        if keys:
+            await self._redis.delete(*keys)
+
+    async def delete_product_details(self, *, ids: set[int], slugs: set[str]) -> None:
+        targets = {str(product_id) for product_id in ids}
+        keys = []
+        async for key in self._redis.scan_iter(match="products:*", count=500):
+            name = key.decode() if isinstance(key, bytes) else key
+            parts = name.split(":", 3)
+            if len(parts) == 4 and (
+                (parts[1] == "detail" and parts[2] in targets)
+                or (parts[1] == "slug" and parts[2] in slugs)
+            ):
+                keys.append(key)
         if keys:
             await self._redis.delete(*keys)
 

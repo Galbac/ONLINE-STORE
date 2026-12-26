@@ -65,3 +65,21 @@ async def test_product_changes_remove_warmed_inventory_dashboard_caches(scope: s
         "admin:dashboard:sales:month": "unaffected sales",
         "profile:addresses:42": "unaffected customer addresses",
     }
+
+
+@pytest.mark.asyncio
+async def test_batch_product_invalidation_scans_once_for_details_and_retains_other_products():
+    from unittest.mock import AsyncMock
+    from source.services.redis import RedisService
+
+    class Client:
+        delete = AsyncMock()
+
+        async def scan_iter(self, **kwargs):
+            assert kwargs["match"] == "products:*"
+            for key in (b"products:detail:1:abc", "products:detail:10:def", "products:slug:tea:x", "products:slug:teapot:x"):
+                yield key
+
+    client = Client()
+    await RedisService(client).delete_product_details(ids={1, 2}, slugs={"tea"})
+    client.delete.assert_awaited_once_with(b"products:detail:1:abc", "products:slug:tea:x")

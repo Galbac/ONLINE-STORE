@@ -253,3 +253,43 @@ async def test_parallel_category_imports_keep_one_external_identity_in_real_post
     async with factory() as session:
         ids = (await session.scalars(select(Category.id).where(Category.external_1c_id == external_id))).all()
         assert len(ids) == 1
+
+
+@pytest.mark.asyncio
+async def test_category_page_query_count_is_constant(category_tree_database):
+    from sqlalchemy import event
+    from source.schemas.pydantic.admin_category import AdminCategoryListQueryParams
+
+    factory, _, prefix = category_tree_database
+    async with factory() as session:
+        connection = await session.connection()
+        statements = []
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(connection.sync_connection, "before_cursor_execute", record)
+        try:
+            categories = await CategoryRepository().bulk_create(session=session, items=[
+                {"name": f"{prefix} {i}", "slug": f"{prefix}-extra-{i}"} for i in range(50)
+            ])
+            assert len(statements) == 1
+            statements.clear()
+            await ProductRepository().bulk_create(session=session, items=[
+                {"name": f"{prefix} {i}", "slug": f"{prefix}-prod-{i}", "price": 50, "unit": "шт", "category_id": cat.id}
+                for i, cat in enumerate(categories)
+            ])
+            assert len(statements) == 1
+            for size in (1, 50):
+                statements.clear()
+                result = await AdminCategoryService().get_categories(
+                    session=session, redis_service=FakeRedisService(), user=build_user(),
+                    query=AdminCategoryListQueryParams(limit=size, q=f"{prefix}-extra"),
+                    permission_service=PermissionService(), category_repository=CategoryRepository(),
+                    product_repository=ProductRepository(), admin_category_cache_service=AdminCategoryCacheService(),
+                )
+                assert len(result.items) == size
+                assert all(item.products_count == 1 for item in result.items)
+                assert len(statements) == 3
+        finally:
+            event.remove(connection.sync_connection, "before_cursor_execute", record)

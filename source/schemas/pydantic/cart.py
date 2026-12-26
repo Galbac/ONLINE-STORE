@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field, field_validator
 from source.schemas.pydantic.constraints import DatabaseId, ProductQuantity
 
 
+class CartSelection(BaseModel):
+    item_ids: list[DatabaseId] = Field(min_length=1, max_length=1000)
+
+
 class CartWarningResponse(BaseModel):
     product_id: int
     message: str

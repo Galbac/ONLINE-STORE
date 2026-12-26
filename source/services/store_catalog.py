@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.product import Product
+from source.db.models.product_image import ProductImage
 from source.repositories.product import ProductRepository
 from source.schemas.pydantic.product import ProductShortResponse, ProductDetailResponse
 
@@ -54,10 +55,19 @@ class StoreCatalogService:
             session=session, product_ids=product_ids, store_id=store_id,
         )
         prices = await ProductRepository().get_public_prices(session=session, product_ids=product_ids, store_id=store_id)
+        galleries: dict[int, list[str]] = {}
+        images = await session.execute(
+            select(ProductImage.product_id, ProductImage.url)
+            .where(ProductImage.product_id.in_(product_ids), ProductImage.is_deleted.is_(False))
+            .order_by(ProductImage.product_id, ProductImage.is_main.desc(), ProductImage.sort_order, ProductImage.id)
+        )
+        for product_id, url in images:
+            galleries.setdefault(product_id, []).append(url)
         scoped = []
         for item in items:
             price, old_price, active = prices.get(item.id, (item.price, item.old_price, False))
             pricing = {
+                "gallery_urls": galleries.get(item.id, []),
                 "price": price,
                 "old_price": old_price,
                 "discount_percent": calculate_discount_percent(price=price, old_price=old_price),

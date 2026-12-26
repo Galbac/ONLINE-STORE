@@ -98,17 +98,16 @@ class StockService:
     async def complete_order_reservation(self, *, session, order) -> None:
         if order.fulfilling_store_id is None:
             return
-        result = await session.execute(
-            select(OrderItem.product_id, func.sum(OrderItem.quantity))
+        quantities = (
+            select(OrderItem.product_id, func.sum(OrderItem.quantity).label("quantity"))
             .where(OrderItem.order_id == order.id).group_by(OrderItem.product_id)
+        ).subquery()
+        await session.execute(
+            update(ProductStock).where(
+                ProductStock.product_id == quantities.c.product_id,
+                ProductStock.pickup_point_id == order.fulfilling_store_id,
+            ).values(reserved_quantity=func.greatest(0, ProductStock.reserved_quantity - quantities.c.quantity))
         )
-        for product_id, quantity in result.all():
-            await session.execute(
-                update(ProductStock).where(
-                    ProductStock.product_id == product_id,
-                    ProductStock.pickup_point_id == order.fulfilling_store_id,
-                ).values(reserved_quantity=func.greatest(0, ProductStock.reserved_quantity - quantity))
-            )
 
     async def reserve_items(self, *, products_by_id: dict[int, Product], cart_items: list, session=None, store_id=None) -> None:
         if store_id is not None:
