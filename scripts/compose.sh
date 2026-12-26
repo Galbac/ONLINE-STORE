@@ -11,6 +11,8 @@ case "$stage" in
             echo "Expected SERVER_STAGE=$stage in $envfile" >&2
             exit 2
         fi
+        # Shell variables take precedence over Compose's --env-file.
+        unset APP_ENV POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
         export SERVER_STAGE="$stage"
         ;;
     *) echo "Usage: $0 local|test|prod <compose command>" >&2; exit 2 ;;

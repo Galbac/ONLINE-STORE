@@ -12,6 +12,8 @@ if ! grep -qx "SERVER_STAGE=$stage" "$envfile"; then
     echo "Expected SERVER_STAGE=$stage in $envfile" >&2
     exit 2
 fi
+# Shell variables take precedence over Compose's --env-file.
+unset APP_ENV POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD
 export SERVER_STAGE="$stage"
 exec docker compose --env-file "$envfile" -p "grocerystore-$stage" \
     -f docker-compose.server.yml -f docker-compose.shared.yml "$@"

@@ -9,10 +9,15 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.skipif(not shutil.which("docker"), reason="Docker Compose CLI required")
-def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path):
+def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("POSTGRES_DB", "local-only")
+    monkeypatch.setenv("POSTGRES_USER", "local-only")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "local-only")
+    monkeypatch.setenv("PUBLIC_PROXY_NETWORK", "test-proxy")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("compose.sh", "create_server_env.sh"):
+    for name in ("compose.sh", "compose-shared.sh", "create_server_env.sh"):
         shutil.copy(ROOT / "scripts" / name, scripts)
     for path in ROOT.glob("docker-compose.*.yml"):
         shutil.copy(path, tmp_path)
@@ -36,6 +41,12 @@ def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path):
         api = services["api"]["environment"]
         assert api["SERVER_STAGE"] == stage
         assert api["APP_ENV"] == ("production" if stage == "prod" else "test")
+        shared = json.loads(subprocess.check_output(
+            [scripts / "compose-shared.sh", stage, "config", "--format", "json"]
+        ))
+        shared_api = shared["services"]["api"]["environment"]
+        for key in ("APP_ENV", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"):
+            assert shared_api[key] == api[key]
         assert api["POSTGRES_PASSWORD"] == services["postgres"]["environment"]["POSTGRES_PASSWORD"]
         assert "local-only" not in str(config) and "local-image" not in str(config)
         assert {name for name, service in services.items() if service.get("ports")} == {"nginx"}
