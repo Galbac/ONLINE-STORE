@@ -83,6 +83,11 @@ class AdminStaffCreateRequest(BaseModel):
             return value
         return " ".join(value.strip().split())
 
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str) -> str:
+        return validate_phone(value)
+
     @field_validator("email")
     @classmethod
     def normalize_email(cls, value: EmailStr | None) -> str | None:

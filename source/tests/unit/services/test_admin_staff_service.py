@@ -639,6 +639,18 @@ async def test_admin_create_staff_phone_already_exists_error() -> None:
         await create_staff(users=[build_user(user_id=1, phone="+79991112233")])
 
 
+@pytest.mark.parametrize("phone", ["+7994", "номер", "1234567890123456", "7-999-123"])
+def test_admin_create_staff_rejects_phone_unusable_at_login(phone: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        AdminStaffCreateRequest(
+            name="Сборщик Иван",
+            phone=phone,
+            password="StrongPassword123",
+            role=UserRole.PICKER,
+        )
+    assert exc.value.errors()[0]["loc"] == ("phone",)
+
+
 @pytest.mark.parametrize("password", ["  Staff43  ", "Ab2" + "я" * 252])
 def test_admin_create_staff_password_matches_login(password: str) -> None:
     staff = AdminStaffCreateRequest(
