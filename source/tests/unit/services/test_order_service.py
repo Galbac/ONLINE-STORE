@@ -1550,7 +1550,8 @@ async def test_create_order_loyalty_points_cannot_cover_delivery() -> None:
             self.account.balance += amount
 
     class FakeLoyaltyService:
-        async def write_off_points(self, *, session, loyalty_repository, commiter, user_id, points_to_spend, order_id=None):
+        async def write_off_points(self, *, session, loyalty_repository, commiter, user_id, points_to_spend, order_id, order_number):
+            self.order_number = order_number
             account = await loyalty_repository.get_or_create_account(session=session, user_id=user_id, for_update=True)
             deduct = min(account.balance, points_to_spend)
             await loyalty_repository.add_transaction(session=session, user_id=user_id, amount=-deduct, transaction_type="write_off", description="Списание")
@@ -1578,6 +1579,7 @@ async def test_create_order_loyalty_points_cannot_cover_delivery() -> None:
     assert result.response.final_price == Decimal("251.00")
     created = result.order_repository.order
     assert created.delivery_price == Decimal("250.00")
+    assert loyalty_svc.order_number == created.order_number
     assert created.user_ip == "192.168.1.1"
     assert created.user_agent == "Mozilla/5.0"
     assert created.accepted_terms_version == "1.0"

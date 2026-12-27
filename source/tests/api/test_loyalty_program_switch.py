@@ -88,11 +88,29 @@ async def test_checkout_reconfirms_changed_points_and_keeps_order_breakdown(addr
             item, = history["transactions"]
             assert item["transaction_type"] == kind and item["amount"] == amount
             assert item["order_id"] == (None if kind == "accrual" else order_id)
+            if kind in {"write_off", "refund"}:
+                assert item["description"].endswith(f"#{created['order_number']}")
         async with factory() as session:
             amounts = await session.scalars(select(LoyaltyTransaction.amount).where(LoyaltyTransaction.order_id == order_id))
             assert sorted(amounts.all()) == [-23, 23]
             assert await session.scalar(select(LoyaltyAccount.balance).where(LoyaltyAccount.user_id == owner_id)) == 23
             assert await session.scalar(select(ProductStock.stock_quantity).where(ProductStock.product_id == product.id)) == 10
+        for stored, shown in [
+            (f"Списание бонусов на заказ #{order_id}", f"Списание бонусов на заказ #{created['order_number']}"),
+            ("Корректировка по обращению", "Корректировка по обращению"),
+        ]:
+            async with factory() as session:
+                debit = await session.scalar(select(LoyaltyTransaction).where(
+                    LoyaltyTransaction.order_id == order_id, LoyaltyTransaction.transaction_type == "write_off",
+                ))
+                debit.description = stored
+                await session.commit()
+            status, history = await call(api, "/api/profile/loyalty?direction=debit", token=token)
+            assert status == 200 and history["transactions"][0]["description"] == shown
+            async with factory() as session:
+                assert await session.scalar(select(LoyaltyTransaction.description).where(
+                    LoyaltyTransaction.order_id == order_id, LoyaltyTransaction.transaction_type == "write_off",
+                )) == stored
     finally:
         async with factory() as session:
             await session.execute(delete(Order).where(Order.user_id == owner_id))

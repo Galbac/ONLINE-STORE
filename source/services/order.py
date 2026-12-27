@@ -949,6 +949,7 @@ class OrderService:
                         commiter=commiter,
                         user_id=user.id,
                         order_id=order.id,
+                        order_number=order.order_number,
                         points_to_spend=points_to_spend,
                     )
                     if deducted != points_to_spend:

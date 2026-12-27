@@ -63,12 +63,24 @@ class LoyaltyService:
             if not store_settings.loyalty_program_enabled:
                 cashback_percent = 0
 
+        history = []
+        for transaction in transactions:
+            item = LoyaltyTransactionResponse.model_validate(transaction)
+            if (
+                item.transaction_type == "write_off"
+                and item.order_id is not None
+                and item.description == f"Списание бонусов на заказ #{item.order_id}"
+                and transaction.order is not None
+            ):
+                item.description = f"Списание бонусов на заказ #{transaction.order.order_number}"
+            history.append(item)
+
         return LoyaltyResponse(
             total=total, page=page, limit=limit, pages=(total + limit - 1) // limit,
             balance=account.balance,
             level=level,
             cashback_percent=cashback_percent,
-            transactions=[LoyaltyTransactionResponse.model_validate(t) for t in transactions],
+            transactions=history,
         )
 
     async def accrue_points(
@@ -105,6 +117,7 @@ class LoyaltyService:
         user_id: int,
         points_to_spend: int,
         order_id: int | None = None,
+        order_number: str | None = None,
     ) -> int:
         if points_to_spend <= 0:
             return 0
@@ -118,7 +131,7 @@ class LoyaltyService:
             user_id=user_id,
             amount=-actual_deduct,
             transaction_type="write_off",
-            description=f"Списание бонусов на заказ #{order_id}" if order_id else "Списание бонусов",
+            description=f"Списание бонусов на заказ #{order_number or order_id}" if order_id else "Списание бонусов",
             order_id=order_id,
         )
         await session.flush()

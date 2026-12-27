@@ -37,12 +37,14 @@ async def test_bonus_write_off_does_not_commit_and_links_order():
         user_id=1,
         points_to_spend=200,
         order_id=42,
+        order_number="SHOP-000042",
     )
     assert spent == 120
     commiter.commit.assert_not_awaited()
     session.flush.assert_awaited_once()
     assert repository.add_transaction.call_args.kwargs["order_id"] == 42
     assert repository.add_transaction.call_args.kwargs["amount"] == -120
+    assert repository.add_transaction.call_args.kwargs["description"] == "Списание бонусов на заказ #SHOP-000042"
 
 
 @pytest.mark.asyncio

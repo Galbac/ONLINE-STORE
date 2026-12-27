@@ -1,7 +1,9 @@
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
+from source.db.models.order import Order
 from source.schemas.pydantic.loyalty import LoyaltyDirection
 
 
@@ -64,6 +66,7 @@ class LoyaltyRepository:
         ) or 0
         stmt = (
             select(LoyaltyTransaction)
+            .options(joinedload(LoyaltyTransaction.order.and_(Order.user_id == user_id)).load_only(Order.order_number))
             .where(*conditions)
             .order_by(desc(LoyaltyTransaction.created_date), desc(LoyaltyTransaction.id))
             .offset((page - 1) * limit)
