@@ -6,6 +6,7 @@ from dishka.integrations import fastapi as fastapi_integration
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -58,6 +59,20 @@ async def lifespan(app: FastAPI):
         await app.state.dishka_container.close()
 
 
+class StorefrontCompression(GZipMiddleware):
+    paths = frozenset(
+        f"{settings.api.prefix}/{path}" for path in (
+            "mobile/home", "settings", "delivery/pickup-points", "categories", "products", "banners",
+        )
+    )
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("method") == "GET" and scope["path"] in self.paths:
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 class CachedStaticFiles(StaticFiles):
     def is_not_modified(self, response_headers, request_headers) -> bool:
         return super().is_not_modified(response_headers, request_headers)
@@ -90,6 +105,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+    app.add_middleware(StorefrontCompression, minimum_size=1024, compresslevel=4)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.middleware.cors_origins,
