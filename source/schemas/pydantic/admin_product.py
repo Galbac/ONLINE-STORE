@@ -319,6 +319,7 @@ class AdminProductDetailResponse(BaseModel):
     product_type: str
     quantity_step: Decimal
     min_quantity: Decimal
+    has_store_stock: bool | None = None
     stock_quantity: Decimal
     low_stock_threshold: Decimal
     is_halal: bool = False

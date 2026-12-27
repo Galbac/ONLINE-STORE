@@ -963,6 +963,7 @@ async def test_admin_product_detail_success() -> None:
     assert response.id == 1
     assert response.name == "Яблоки красные"
     assert response.category_id == 10
+    assert response.has_store_stock is False
     assert response.sku == "APL-001"
     assert response.barcode == "4600000000001"
     assert response.external_1c_id == "1c-abc-123"
@@ -974,6 +975,23 @@ async def test_admin_product_detail_success() -> None:
     assert response.images[0].created_at == datetime(2026, 5, 12, 10)
     assert image_repository.called is True
     assert discount_repository.called is True
+
+
+@pytest.mark.asyncio
+async def test_admin_product_detail_rechecks_store_stock_for_legacy_cache(monkeypatch) -> None:
+    async def has_stock(*, session, product_id):
+        return product_id == 1
+
+    redis_service = FakeRedisService()
+    response = await get_product_detail(redis_service=redis_service)
+    redis_service.values["admin:products:detail:1"] = response.model_dump_json(exclude={"has_store_stock"})
+    repository = build_repository()
+    monkeypatch.setattr(repository, "has_store_stock", has_stock)
+
+    detail = await get_product_detail(redis_service=redis_service, product_repository=repository)
+
+    assert detail.has_store_stock is True
+    assert '"has_store_stock":true' in redis_service.values["admin:products:detail:1"]
 
 
 @pytest.mark.asyncio

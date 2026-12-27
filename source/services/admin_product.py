@@ -318,6 +318,7 @@ class AdminProductService:
             product_type=product.product_type,
             quantity_step=product.quantity_step,
             min_quantity=product.min_quantity,
+            has_store_stock=False,
             stock_quantity=product.stock_quantity,
             low_stock_threshold=product.low_stock_threshold,
             is_halal=getattr(product, "is_halal", False),
@@ -353,7 +354,7 @@ class AdminProductService:
             redis_service=redis_service,
             product_id=product_id,
         )
-        if cached_product is not None and all(
+        if cached_product is not None and cached_product.has_store_stock is not None and all(
             image.product_id is not None and image.is_main is not None
             for image in cached_product.images
         ):
@@ -379,6 +380,7 @@ class AdminProductService:
             product_type=product.product_type,
             quantity_step=product.quantity_step,
             min_quantity=product.min_quantity,
+            has_store_stock=await product_repository.has_store_stock(session=session, product_id=product.id),
             stock_quantity=product.stock_quantity,
             low_stock_threshold=product.low_stock_threshold,
             is_halal=getattr(product, "is_halal", False),
