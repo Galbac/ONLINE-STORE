@@ -62,6 +62,7 @@ async def get_delivery_options(
     delivery_cache_service: FromDishka[DeliveryCacheService] = None,
     delivery_settings_repository: FromDishka[DeliverySettingsRepository] = None,
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
+    delivery_time_slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ) -> DeliveryOptionsResponse:
     try:
         return await delivery_service.get_options(
@@ -70,6 +71,7 @@ async def get_delivery_options(
             delivery_cache_service=delivery_cache_service,
             delivery_settings_repository=delivery_settings_repository,
             pickup_point_repository=pickup_point_repository,
+            delivery_time_slot_repository=delivery_time_slot_repository,
         )
     except Exception as error:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Внутренняя ошибка сервера") from error

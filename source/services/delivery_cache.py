@@ -27,7 +27,7 @@ class DeliveryCacheService:
     async def get_options(self, *, redis_service: RedisService, version: str | None = None) -> DeliveryOptionsResponse | None:
         if version is None:
             version = await self.get_version(redis_service=redis_service)
-        cached_options = await redis_service.get(f"{self._options_key}:v2:{version}")
+        cached_options = await redis_service.get(f"{self._options_key}:v3:{version}")
         if cached_options is None:
             return None
         if isinstance(cached_options, bytes):
@@ -45,7 +45,7 @@ class DeliveryCacheService:
         if version is None:
             version = await self.get_version(redis_service=redis_service)
         await redis_service.set(
-            f"{self._options_key}:v2:{version}",
+            f"{self._options_key}:v3:{version}",
             response.model_dump_json(),
             ttl_seconds=ttl_seconds,
         )

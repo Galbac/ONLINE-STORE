@@ -8,6 +8,11 @@ from source.utils.delivery import get_weekday
 
 
 class DeliveryTimeSlotRepository:
+    async def get_configured_types(self, *, session: AsyncSession) -> set[str]:
+        # Disabled intervals still represent a schedule, not permission to order without one.
+        result = await session.execute(select(DeliveryTimeSlot.delivery_type).distinct())
+        return set(result.scalars())
+
     async def get_by_id(self, *, session: AsyncSession, slot_id: int, for_update: bool = False) -> DeliveryTimeSlot | None:
         statement = select(DeliveryTimeSlot).where(DeliveryTimeSlot.id == slot_id)
         if for_update:

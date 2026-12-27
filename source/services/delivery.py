@@ -157,6 +157,7 @@ class DeliveryService:
         delivery_cache_service: DeliveryCacheService,
         delivery_settings_repository: DeliverySettingsRepository,
         pickup_point_repository: PickupPointRepository,
+        delivery_time_slot_repository: DeliveryTimeSlotRepository,
     ) -> DeliveryOptionsResponse:
         options_version = await delivery_cache_service.get_version(redis_service=redis_service)
         cached_options = await delivery_cache_service.get_options(redis_service=redis_service, version=options_version)
@@ -167,10 +168,15 @@ class DeliveryService:
         if delivery_settings is None:
             delivery_settings = self._default_settings()
         has_pickup_points = await pickup_point_repository.has_active_points(session=session)
+        timed_methods = (
+            await delivery_time_slot_repository.get_configured_types(session=session)
+            if delivery_settings.has_time_slots else set()
+        )
 
         response = self._build_options_response(
             delivery_settings=delivery_settings,
             has_pickup_points=has_pickup_points,
+            timed_methods=timed_methods,
         )
         await delivery_cache_service.set_options(
             redis_service=redis_service,
@@ -252,6 +258,7 @@ class DeliveryService:
         *,
         delivery_settings: DeliverySettings | SimpleNamespace,
         has_pickup_points: bool,
+        timed_methods: set[str],
     ) -> DeliveryOptionsResponse:
         return DeliveryOptionsResponse(
             delivery=DeliveryOptionItemResponse(
@@ -261,7 +268,7 @@ class DeliveryService:
                 min_order_amount=delivery_settings.min_order_amount,
                 base_price=delivery_settings.base_price,
                 free_from_amount=delivery_settings.free_from_amount,
-                has_time_slots=delivery_settings.has_time_slots,
+                has_time_slots="delivery" in timed_methods,
             ),
             pickup=DeliveryOptionItemResponse(
                 enabled=delivery_settings.pickup_enabled,
@@ -269,7 +276,7 @@ class DeliveryService:
                 description=delivery_settings.pickup_description,
                 price=delivery_settings.pickup_price,
                 has_pickup_points=has_pickup_points,
-                has_time_slots=delivery_settings.has_time_slots,
+                has_time_slots="pickup" in timed_methods,
             ),
         )
 

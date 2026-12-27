@@ -116,6 +116,9 @@ class FakeDeliveryTimeSlotRepository:
         ]
         self.get_by_day_calls = 0
 
+    async def get_configured_types(self, *, session) -> set[str]:
+        return {slot.delivery_type for slot in self.slots}
+
     async def get_by_day(self, *, session, date_, delivery_type: str, pickup_point_id: int | None = None):
         self.get_by_day_calls += 1
         return [
@@ -237,6 +240,7 @@ async def execute_get_options(
     redis_service: FakeRedisService | None = None,
     delivery_settings_repository: FakeDeliverySettingsRepository | None = None,
     pickup_point_repository: FakePickupPointRepository | None = None,
+    delivery_time_slot_repository: FakeDeliveryTimeSlotRepository | None = None,
 ) -> DeliveryOptionsResponse:
     return await DeliveryService().get_options(
         session=object(),
@@ -244,6 +248,7 @@ async def execute_get_options(
         delivery_cache_service=DeliveryCacheService(),
         delivery_settings_repository=delivery_settings_repository or FakeDeliverySettingsRepository(),
         pickup_point_repository=pickup_point_repository or FakePickupPointRepository(),
+        delivery_time_slot_repository=delivery_time_slot_repository or FakeDeliveryTimeSlotRepository(),
     )
 
 
@@ -344,6 +349,25 @@ async def test_get_options_both_methods_enabled() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("methods", [(), ("pickup",), ("delivery",), ("pickup", "delivery")])
+async def test_options_require_time_only_for_methods_with_a_schedule(methods) -> None:
+    slots = [
+        build_time_slot(slot_id=i, delivery_type=method, start=time(9), end=time(12))
+        for i, method in enumerate(methods, start=1)
+    ]
+    response = await execute_get_options(delivery_time_slot_repository=FakeDeliveryTimeSlotRepository(slots))
+    assert response.delivery.has_time_slots is ("delivery" in methods)
+    assert response.pickup.has_time_slots is ("pickup" in methods)
+
+
+@pytest.mark.asyncio
+async def test_options_do_not_bypass_a_temporarily_disabled_schedule() -> None:
+    slots = [build_time_slot(slot_id=1, start=time(9), end=time(12), is_active=False)]
+    response = await execute_get_options(delivery_time_slot_repository=FakeDeliveryTimeSlotRepository(slots))
+    assert response.delivery.has_time_slots is True
+
+
+@pytest.mark.asyncio
 async def test_get_options_delivery_disabled() -> None:
     response = await execute_get_options(
         delivery_settings_repository=FakeDeliverySettingsRepository(
@@ -390,7 +414,7 @@ async def test_get_options_returns_cached_response() -> None:
             "has_pickup_points": True,
         },
     )
-    redis_service.values["delivery:options:v2:0"] = cached_response.model_dump_json()
+    redis_service.values["delivery:options:v3:0"] = cached_response.model_dump_json()
 
     response = await execute_get_options(
         redis_service=redis_service,
@@ -409,8 +433,8 @@ async def test_get_options_caches_response() -> None:
 
     await execute_get_options(redis_service=redis_service)
 
-    assert "delivery:options:v2:0" in redis_service.values
-    assert redis_service.ttls["delivery:options:v2:0"] == settings.delivery_options.cache_ttl_seconds
+    assert "delivery:options:v3:0" in redis_service.values
+    assert redis_service.ttls["delivery:options:v3:0"] == settings.delivery_options.cache_ttl_seconds
 
 
 @pytest.mark.asyncio
