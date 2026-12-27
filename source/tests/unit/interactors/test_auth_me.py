@@ -39,6 +39,9 @@ class FakeRedisService:
         self.ttls: dict[str, int] = {}
         self.deleted: list[str] = []
 
+    async def mget(self, *keys):
+        return [self.values.get(key) for key in keys]
+
     async def get(self, key: str):
         return self.values.get(key)
 

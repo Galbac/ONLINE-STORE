@@ -12,6 +12,9 @@ class RedisService:
     async def get(self, key: str) -> Any:
         return await self._redis.get(key)
 
+    async def mget(self, *keys: str) -> list[Any]:
+        return await self._redis.mget(keys)
+
     async def set(self, key: str, value: str, *, ttl_seconds: int | None = None, ex: int | None = None) -> None:
         expire_time = ttl_seconds if ttl_seconds is not None else ex
         if expire_time == 0:

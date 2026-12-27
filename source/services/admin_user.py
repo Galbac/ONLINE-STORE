@@ -353,6 +353,12 @@ class AdminUserService:
         )
         await commiter.commit()
 
+        if data.revoke_sessions:
+            await redis_service.set(
+                f"auth:revoked_before:{blocked_user.id}",
+                str(int(blocked_user.blocked_at.timestamp() * 1_000_000)),
+                ttl_seconds=settings.auth.access_token_expire_minutes * 60,
+            )
         await self._invalidate_user_cache(
             redis_service=redis_service,
             user_id=blocked_user.id,

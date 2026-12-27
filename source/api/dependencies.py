@@ -209,7 +209,20 @@ async def check_access_token_blacklist(
     jti = payload.get("jti")
     if not jti:
         raise_unauthorized()
-    if redis_service is not None and await redis_service.exists(f"auth:blacklist:access:{jti}"):
+    if redis_service is None:
+        return
+    key = f"auth:blacklist:access:{jti}"
+    if payload.get("role") == UserRole.CUSTOMER:
+        revoked, cutoff = await redis_service.mget(key, f"auth:revoked_before:{payload['user_id']}")
+        if revoked is not None:
+            raise_unauthorized()
+        if cutoff is not None:
+            issued = payload.get("iat_us")
+            if issued is None:
+                issued = int(payload.get("iat", 0)) * 1_000_000
+            if issued <= int(cutoff):
+                raise_unauthorized()
+    elif await redis_service.exists(key):
         raise_unauthorized()
 
 

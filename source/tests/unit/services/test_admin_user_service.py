@@ -3,6 +3,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
+
+from source.api.dependencies import resolve_access_token
+from source.services.auth import AuthService
 
 from source.config.settings import settings
 from source.db.models.choises.enum import UserRole
@@ -39,6 +43,12 @@ class FakeRedisService:
         self.ttls = {}
         self.deleted = []
         self.deleted_patterns = []
+
+    async def mget(self, *keys):
+        return [self.values.get(key) for key in keys]
+
+    async def exists(self, key: str):
+        return key in self.values
 
     async def get(self, key: str):
         return self.values.get(key)
@@ -928,6 +938,34 @@ async def test_admin_block_user_does_not_revoke_refresh_tokens_when_disabled() -
     )
 
     assert refresh_token_repository.revoked_user_ids == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revoke", [True, False])
+async def test_unblock_respects_session_revocation(revoke) -> None:
+    user = build_user(user_id=1)
+    redis = FakeRedisService()
+    auth = AuthService()
+
+    def issue(user_id):
+        return "Bearer " + auth.create_access_token(user_id=user_id, role=UserRole.CUSTOMER)
+
+    old = issue(1)
+    other = issue(2)
+    await block_user(
+        users=[user], redis_service=redis,
+        data=AdminUserBlockRequest(reason="Проверка сеансов", revoke_sessions=revoke),
+    )
+    await unblock_user(users=[user], redis_service=redis)
+
+    if revoke:
+        with pytest.raises(HTTPException) as exc:
+            await resolve_access_token(authorization=old, redis_service=redis)
+        assert exc.value.status_code == 401
+    else:
+        assert (await resolve_access_token(authorization=old, redis_service=redis))["user_id"] == 1
+    assert (await resolve_access_token(authorization=other, redis_service=redis))["user_id"] == 2
+    assert (await resolve_access_token(authorization=issue(1), redis_service=redis))["user_id"] == 1
 
 
 @pytest.mark.asyncio

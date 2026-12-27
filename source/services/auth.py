@@ -718,6 +718,9 @@ class AuthService:
             "iat": now,
             "exp": now + expires_delta,
         }
+        if token_type == "access" and role == UserRole.CUSTOMER:
+            # Standard iat loses subsecond precision on a quick unblock and login.
+            payload["iat_us"] = int(now.timestamp() * 1_000_000)
         return jwt.encode(
             claims=payload,
             key=settings.auth.jwt_secret_key,
