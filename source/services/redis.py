@@ -62,7 +62,7 @@ class RedisService:
         await self._redis.delete(key)
 
     async def delete_by_pattern(self, pattern: str) -> None:
-        keys = [key async for key in self._redis.scan_iter(match=pattern)]
+        keys = [key async for key in self._redis.scan_iter(match=pattern, count=500)]
         if keys:
             await self._redis.delete(*keys)
 

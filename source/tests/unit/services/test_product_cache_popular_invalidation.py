@@ -83,3 +83,19 @@ async def test_batch_product_invalidation_scans_once_for_details_and_retains_oth
     client = Client()
     await RedisService(client).delete_product_details(ids={1, 2}, slugs={"tea"})
     client.delete.assert_awaited_once_with(b"products:detail:1:abc", "products:slug:tea:x")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["all", "product"])
+async def test_product_details_expire_before_unrelated_lists_on_stock_updates(scope: str) -> None:
+    redis = RecordingRedis()
+    service = ProductCacheService()
+    if scope == "all":
+        await service.invalidate_all(redis_service=redis)
+        expected = {"products:detail:*", "products:slug:*"}
+    else:
+        await service.invalidate_product(redis_service=redis, product_id=5, slug="milk")
+        expected = {"products:detail:5:*", "products:slug:milk:*"}
+
+    assert set(redis.deleted_patterns[:2]) == expected
+    assert "products:list:*" in redis.deleted_patterns

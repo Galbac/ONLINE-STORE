@@ -317,10 +317,10 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_product(self, *, redis_service: RedisService, product_id: int, slug: str | None = None) -> None:
-        await self._invalidate_lists(redis_service)
         await redis_service.delete_by_pattern(f"products:detail:{product_id}:*")
         if slug is not None:
             await redis_service.delete_by_pattern(f"products:slug:{slug}:*")
+        await self._invalidate_lists(redis_service)
 
     async def _invalidate_lists(self, redis_service: RedisService) -> None:
         await redis_service.delete_by_pattern("favorites:*")
@@ -338,9 +338,9 @@ class ProductCacheService:
         await redis_service.delete_by_pattern("products:similar:*")
 
     async def invalidate_all(self, *, redis_service: RedisService) -> None:
-        await self._invalidate_lists(redis_service)
         await redis_service.delete_by_pattern("products:detail:*")
         await redis_service.delete_by_pattern("products:slug:*")
+        await self._invalidate_lists(redis_service)
 
     async def invalidate_by_stock_changes(self, *, redis_service: RedisService, products: list) -> None:
         if not products:
@@ -350,8 +350,8 @@ class ProductCacheService:
                 redis_service=redis_service, product_id=products[0].id, slug=getattr(products[0], "slug", None),
             )
         else:
-            await self._invalidate_lists(redis_service)
             await redis_service.delete_product_details(
                 ids={product.id for product in products},
                 slugs={product.slug for product in products if getattr(product, "slug", None)},
             )
+            await self._invalidate_lists(redis_service)
