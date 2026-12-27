@@ -345,6 +345,7 @@ async def test_get_options_both_methods_enabled() -> None:
     assert response.pickup.enabled is True
     assert response.pickup.title == "Самовывоз"
     assert response.pickup.price == Decimal("0")
+    assert response.pickup.min_order_amount == response.delivery.min_order_amount
     assert response.pickup.has_pickup_points is True
 
 
@@ -414,7 +415,7 @@ async def test_get_options_returns_cached_response() -> None:
             "has_pickup_points": True,
         },
     )
-    redis_service.values["delivery:options:v3:0"] = cached_response.model_dump_json()
+    redis_service.values["delivery:options:v4:0"] = cached_response.model_dump_json()
 
     response = await execute_get_options(
         redis_service=redis_service,
@@ -430,11 +431,16 @@ async def test_get_options_returns_cached_response() -> None:
 @pytest.mark.asyncio
 async def test_get_options_caches_response() -> None:
     redis_service = FakeRedisService()
+    old_options = await execute_get_options(redis_service=FakeRedisService())
+    redis_service.values["delivery:options:v3:0"] = old_options.model_dump_json(
+        exclude={"pickup": {"min_order_amount"}},
+    )
 
-    await execute_get_options(redis_service=redis_service)
+    response = await execute_get_options(redis_service=redis_service)
 
-    assert "delivery:options:v3:0" in redis_service.values
-    assert redis_service.ttls["delivery:options:v3:0"] == settings.delivery_options.cache_ttl_seconds
+    assert response.pickup.min_order_amount == Decimal("1000.00")
+    assert "delivery:options:v4:0" in redis_service.values
+    assert redis_service.ttls["delivery:options:v4:0"] == settings.delivery_options.cache_ttl_seconds
 
 
 @pytest.mark.asyncio

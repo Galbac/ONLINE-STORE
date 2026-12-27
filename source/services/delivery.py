@@ -274,6 +274,7 @@ class DeliveryService:
                 enabled=delivery_settings.pickup_enabled,
                 title=delivery_settings.pickup_title,
                 description=delivery_settings.pickup_description,
+                min_order_amount=delivery_settings.min_order_amount,
                 price=delivery_settings.pickup_price,
                 has_pickup_points=has_pickup_points,
                 has_time_slots="pickup" in timed_methods,

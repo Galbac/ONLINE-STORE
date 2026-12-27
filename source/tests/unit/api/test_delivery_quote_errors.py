@@ -21,10 +21,13 @@ async def test_quote_error_reports_the_configured_minimum_instead_of_a_fixed_tho
     service = AsyncMock()
     service.calculate.side_effect = DeliveryMinOrderAmountError(min_amount=minimum, current_amount=Decimal('50'))
     route = getattr(calculate_delivery, '__dishka_orig_func__', calculate_delivery)
-    with pytest.raises(HTTPException) as error:
-        await route(body=DeliveryCalculateRequest(city='Москва', street='Контрольная', house='7', order_amount='50'), delivery_service=service)
-    assert error.value.status_code == 400
-    assert str(minimum) in error.value.detail
+    response = await route(body=DeliveryCalculateRequest(city='Москва', street='Контрольная', house='7', order_amount='50'), delivery_service=service)
+    assert response.status_code == 400
+    body = json.loads(response.body)
+    assert str(minimum) in body['detail']
+    assert body['code'] == 'MIN_ORDER_AMOUNT_NOT_MET'
+    assert body['min_amount'] == str(minimum)
+    assert body['current_amount'] == '50'
 
 
 @pytest.mark.asyncio

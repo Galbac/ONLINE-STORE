@@ -2,6 +2,7 @@ from datetime import date
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -268,7 +269,10 @@ async def get_delivery_time_slots(
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
     responses={
-        status.HTTP_400_BAD_REQUEST: {"description": "Неверные входные данные или сумма меньше минимальной."},
+        status.HTTP_400_BAD_REQUEST: {
+            "description": "Неверные входные данные или сумма меньше минимальной. "
+                           "При MIN_ORDER_AMOUNT_NOT_MET поля min_amount и current_amount содержат порог и сумму товаров.",
+        },
         status.HTTP_401_UNAUTHORIZED: {"description": "address_id требует авторизации."},
         status.HTTP_403_FORBIDDEN: {"description": "Адрес принадлежит другому пользователю."},
         status.HTTP_404_NOT_FOUND: {"description": "Адрес не найден."},
@@ -289,7 +293,7 @@ async def calculate_delivery(
     delivery_zone_repository: FromDishka[DeliveryZoneRepository] = None,
     address_repository: FromDishka[AddressRepository] = None,
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
-) -> DeliveryCalculateResponse:
+) -> DeliveryCalculateResponse | JSONResponse:
     try:
         data = DeliveryCalculateRequest.model_validate(body)
         current_user = None
@@ -317,14 +321,20 @@ async def calculate_delivery(
             detail=format_pydantic_validation_error(error),
         ) from error
     except DeliveryMinOrderAmountError as error:
-        raise HTTPException(
+        if error.min_amount is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Сумма заказа меньше минимальной для выбранного способа получения",
+            ) from error
+        return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Минимальная сумма заказа для выбранного способа получения: {error.min_amount}"
-                if error.min_amount is not None
-                else "Сумма заказа меньше минимальной для выбранного способа получения"
-            ),
-        ) from error
+            content={
+                "code": "MIN_ORDER_AMOUNT_NOT_MET",
+                "detail": f"Минимальная сумма заказа для выбранного способа получения: {error.min_amount}",
+                "min_amount": str(error.min_amount),
+                "current_amount": str(error.current_amount) if error.current_amount is not None else None,
+            },
+        )
     except DeliveryAddressAccessDeniedError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Адрес принадлежит другому пользователю") from error
     except DeliveryAddressNotFoundError as error:
