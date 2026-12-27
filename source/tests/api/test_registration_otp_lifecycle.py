@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from source.config.settings import settings
 from source.errors.auth import PasswordResetRateLimitExceededError, RegisterOtpExpiredError, RegisterOtpInvalidError, RegisterOtpMaxAttemptsError
 from source.errors.notification import NotificationSendError
+from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.auth import SendRegisterOtpRequest
 from source.services.auth import AuthService
 from source.services.redis import RedisService
@@ -40,8 +41,14 @@ async def otp_state(monkeypatch):
 
 async def send(factory, store, email, ip, delivery):
     async with factory() as session:
-        return await AuthService().send_register_otp(session=session, redis_service=store,
-            email_service=delivery, data=SendRegisterOtpRequest(email=email), ip_address=ip)
+        config = await SettingsRepository().get(session=session)
+        # Exercise the legacy flow without locking the settings row across parallel sends.
+        with session.no_autoflush:
+            if config is not None:
+                config.customer_auth = None
+                config.registration_verification_methods = ["email"]
+            return await AuthService().send_register_otp(session=session, redis_service=store,
+                email_service=delivery, data=SendRegisterOtpRequest(email=email), ip_address=ip)
 
 
 @pytest.mark.asyncio
@@ -161,7 +168,6 @@ async def test_selected_registration_method_is_enforced_and_single_use(
 ):
     from unittest.mock import AsyncMock
 
-    from source.repositories.settings import SettingsRepository
     from source.schemas.pydantic.auth import UserRegisterRequest
     from source.services.sms import SmsService
 
@@ -179,6 +185,7 @@ async def test_selected_registration_method_is_enforced_and_single_use(
     contact = dict(email=email, phone=phone)
     async with factory() as session:
         config, _ = await SettingsRepository().get_or_create_default(session=session)
+        config.customer_auth = None
         config.registration_verification_methods = [method]
         other = "sms" if method == "email" else "email"
         kwargs = dict(session=session, redis_service=store, email_service=delivery, ip_address=ip)
