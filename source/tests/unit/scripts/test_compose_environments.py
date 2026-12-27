@@ -14,6 +14,9 @@ def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path, monk
     monkeypatch.setenv("POSTGRES_DB", "local-only")
     monkeypatch.setenv("POSTGRES_USER", "local-only")
     monkeypatch.setenv("POSTGRES_PASSWORD", "local-only")
+    secrets = ("JWT_SECRET_KEY", "PASSWORD_RESET_TOKEN_SECRET", "HEALTH_INTERNAL_TOKEN")
+    for key in secrets:
+        monkeypatch.setenv(key, "local-only")
     monkeypatch.setenv("PUBLIC_PROXY_NETWORK", "test-proxy")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
@@ -45,7 +48,7 @@ def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path, monk
             [scripts / "compose-shared.sh", stage, "config", "--format", "json"]
         ))
         shared_api = shared["services"]["api"]["environment"]
-        for key in ("APP_ENV", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"):
+        for key in ("APP_ENV", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", *secrets):
             assert shared_api[key] == api[key]
         assert api["POSTGRES_PASSWORD"] == services["postgres"]["environment"]["POSTGRES_PASSWORD"]
         assert "local-only" not in str(config) and "local-image" not in str(config)
@@ -66,5 +69,5 @@ def test_server_stacks_do_not_use_local_settings_or_share_storage(tmp_path, monk
         for key in ("networks", "volumes"):
             assert all(item["name"].startswith(f"grocerystore-{stage}_") for item in config[key].values())
         assert any(f"/backups/{stage}/" in v["source"] for v in services["db_backup"]["volumes"])
-    for key in ("JWT_SECRET_KEY", "POSTGRES_PASSWORD"):
+    for key in (*secrets, "POSTGRES_PASSWORD"):
         assert configs["prod"]["services"]["api"]["environment"][key] != configs["test"]["services"]["api"]["environment"][key]
