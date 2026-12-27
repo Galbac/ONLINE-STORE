@@ -609,7 +609,7 @@ class AdminOrderService:
             raise OrderNotFoundError
         if order.status == "cancelled":
             raise OrderAlreadyCancelledError
-        if order.status == "completed":
+        if order.status in {"delivered", "completed"}:
             raise OrderCompletedCancellationError
 
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)

@@ -57,6 +57,8 @@ INVALID_TRANSITIONS = [
 ] + [
     ("take-delivery", "assembled", "on_delivery", "unpaid", "pickup"),
     ("mark-delivered", "delivering", "on_delivery", "unpaid", "pickup"),
+    ("cancel", "delivered", "on_delivery", "paid", "delivery"),
+    ("cancel", "completed", "online", "paid", "pickup"),
 ]
 
 
@@ -76,7 +78,7 @@ async def test_rejected_staff_operation_preserves_order_and_side_effects(address
             await session.commit()
             original_updated = order.updated_date
         status, body = await asyncio.to_thread(send, api, f"/api/admin/orders/{order.id}/{operation}", token, {})
-        assert status == 409
+        assert status == (400 if operation == "cancel" else 409)
         assert isinstance(body["detail"], str)
         assert "Traceback" not in json.dumps(body)
         async with factory() as session:

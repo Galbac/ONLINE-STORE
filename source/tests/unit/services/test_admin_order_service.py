@@ -1184,11 +1184,13 @@ async def test_admin_cancel_order_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_admin_cancel_order_completed_not_allowed() -> None:
-    order = build_order(order_id=101, order_number="ORD-000101", status="completed")
+@pytest.mark.parametrize("status", ["delivered", "completed"])
+async def test_admin_cancel_order_completed_not_allowed(status) -> None:
+    order = build_order(order_id=101, order_number="ORD-000101", status=status)
 
     with pytest.raises(OrderCompletedCancellationError):
         await cancel_order(order=order)
+    assert order.status == status
 
 
 @pytest.mark.asyncio
