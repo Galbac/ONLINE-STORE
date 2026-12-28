@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
-from source.api.dependencies import get_current_user, require_admin_or_manager, require_permission, resolve_access_token, resolve_current_user_by_payload
+from source.api.dependencies import get_current_user, require_permission, resolve_access_token, resolve_current_user_by_payload
 from source.common.commiter import Commiter
 from source.config.settings import Settings
 from source.db.models.user import User
@@ -49,7 +49,7 @@ AdminUploadEntityType = Literal["product", "category", "banner", "pickup_point",
 async def upload_image(
     file: UploadFile | None = File(default=None),
     entity_type: AdminUploadEntityType | None = Form(default=None),
-    current_user: User = Depends(require_admin_or_manager),
+    current_user: User = Depends(require_permission("admin:uploads:create")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     config: FromDishka[Settings] = None,
@@ -282,7 +282,7 @@ async def admin_delete_upload(
 @inject
 async def delete_upload(
     file_id: DatabaseId,
-    current_user: User = Depends(require_admin_or_manager),
+    current_user: User = Depends(require_permission("admin:uploads:delete")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     redis_service: FromDishka[RedisService] = None,
