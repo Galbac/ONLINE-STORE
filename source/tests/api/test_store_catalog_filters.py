@@ -10,6 +10,7 @@ from source.db.models.category import Category
 from source.db.models.discount import Discount
 from source.db.models.pickup_point import PickupPoint
 from source.db.models.product import Product
+from source.db.models.product_image import ProductImage
 from source.db.models.product_stock import ProductStock
 from source.tests.api.test_profile_address_concurrency import address_database
 from source.tests.api.test_staff_operation_boundaries import staff_api
@@ -329,3 +330,42 @@ async def test_store_label_filters_and_facets_follow_admin_updates(catalog, staf
                 data = await get(path, category_id=category.id, gluten_free=flag, **query)
                 assert data["total"] == int(confirmed is flag)
     assert (await get("/search", q=brand))["items"][0]["id"] == products[0].id
+
+
+@pytest.mark.asyncio
+async def test_discount_facets_match_store_listing_and_have_separate_cache(catalog, address_database):
+    get, category, products, store = catalog
+    factory, _ = address_database
+    async with factory() as session:
+        session.add(ProductStock(product_id=products[2].id, pickup_point_id=store,
+                                 price=1490, old_price=None, stock_quantity=2))
+        await session.commit()
+
+    general = await get("/facets", category_id=category.id)
+    assert Decimal(general["max_price"]) == 1490
+    sale = await get("/facets", category_id=category.id, has_discount=True)
+    listing = await get(category_id=category.id, has_discount=True, in_stock=True)
+    assert sale["total_count"] == listing["total"] == 1
+    assert Decimal(sale["min_price"]) == Decimal(sale["max_price"]) == Decimal(listing["items"][0]["price"]) == 95
+    assert await get("/facets", category_id=category.id) == general
+
+
+@pytest.mark.asyncio
+async def test_product_cards_include_all_visible_photos_in_display_order(catalog, address_database):
+    get, category, products, _ = catalog
+    factory, _ = address_database
+    product_id = products[0].id
+    async with factory() as session:
+        for name, position in [("side", 2), ("back", 1), ("hidden", 0), ("front", 3)]:
+            session.add(ProductImage(product_id=product_id, url=f"/media/{name}.jpg", sort_order=position,
+                                     is_main=name == "front", is_deleted=name == "hidden"))
+        await session.commit()
+    try:
+        for path in ["", "/discounted", "/new", "/popular"]:
+            data = await get(path, category_id=category.id, in_stock=True)
+            item = next(row for row in data["items"] if row["id"] == product_id)
+            assert item["gallery_urls"] == ["/media/front.jpg", "/media/back.jpg", "/media/side.jpg"], path
+    finally:
+        async with factory() as session:
+            await session.execute(delete(ProductImage).where(ProductImage.product_id == product_id))
+            await session.commit()

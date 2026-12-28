@@ -368,6 +368,7 @@ class ProductRepository:
         session: AsyncSession,
         category_ids: set[int] | None = None,
         store_id: int | None = None,
+        has_discount: bool = False,
     ) -> ProductFacetsResponse:
         price, old_price = self._store_prices(store_id)
         statement = select(
@@ -382,6 +383,8 @@ class ProductRepository:
             Product.is_deleted.is_(False),
         )
         statement = statement.where(self._in_stock(store_id))
+        if has_discount:
+            statement = statement.where(old_price.is_not(None), old_price > price)
         if category_ids is not None:
             statement = statement.where(Product.category_id.in_(category_ids))
 

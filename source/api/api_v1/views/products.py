@@ -71,6 +71,7 @@ router = APIRouter(tags=["products"], dependencies=[Depends(select_store_context
 async def get_product_facets(
     category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
+    has_discount: bool = Query(default=False),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -86,6 +87,7 @@ async def get_product_facets(
             product_repository=product_repository,
             category_repository=category_repository,
             category_id=category_id,
+            has_discount=has_discount,
             store_id=store_id or session.info.get("store_id"),
         )
     except CategoryNotFoundError as error:

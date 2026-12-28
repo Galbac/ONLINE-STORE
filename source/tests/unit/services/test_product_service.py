@@ -280,6 +280,7 @@ class FakeProductRepository:
         session,
         category_ids: set[int] | None = None,
         store_id: int | None = None,
+        has_discount: bool = False,
     ):
         self.category_ids = category_ids
         return ProductFacetsResponse(
