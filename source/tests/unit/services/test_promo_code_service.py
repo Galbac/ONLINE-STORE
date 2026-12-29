@@ -159,6 +159,14 @@ async def test_check_promo_code_min_amount_invalid_response() -> None:
 
     assert response.valid is False
     assert response.amount_left == Decimal("500.00")
+    assert response.message == "Промокод действует от 1 000 ₽. Добавьте товаров ещё на 500 ₽."
+
+
+@pytest.mark.asyncio
+async def test_promo_minimum_message_keeps_kopecks() -> None:
+    response = await execute_check(cart_total=Decimal("999.99"))
+    assert response.amount_left == Decimal("0.01")
+    assert response.message == "Промокод действует от 1 000 ₽. Добавьте товаров ещё на 0,01 ₽."
 
 
 @pytest.mark.asyncio

@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
@@ -145,6 +147,8 @@ async def add_to_favorites(
 async def get_favorites(
     page: int = Query(default=1, ge=1, le=(2**31 - 1) // 1000),
     limit: int = Query(default=24, ge=1, le=100),
+    include_index: bool = False,
+    product_ids: Annotated[str | None, Query(max_length=2000, description="ID избранных товаров через запятую")] = None,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -153,7 +157,10 @@ async def get_favorites(
     favorite_repository: FromDishka[FavoriteRepository] = None,
 ) -> FavoritesResponse:
     try:
-        query = FavoritesQueryParams(page=page, limit=limit)
+        query = FavoritesQueryParams(
+            page=page, limit=limit, include_index=include_index,
+            product_ids=product_ids.split(",") if product_ids is not None else None,
+        )
         return await favorite_service.get_favorites(
             session=session,
             redis_service=redis_service,

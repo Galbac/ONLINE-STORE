@@ -1081,7 +1081,7 @@ async def test_apply_promo_code_expired_error() -> None:
 
 @pytest.mark.asyncio
 async def test_apply_promo_code_min_amount_error() -> None:
-    with pytest.raises(CartPromoCodeMinAmountError):
+    with pytest.raises(CartPromoCodeMinAmountError, match='Промокод действует от 200 ₽'):
         await execute_apply_promo_code(
             promo_code_repository=FakePromoCodeRepository(
                 [build_promo_code(min_order_amount=Decimal("200"))],

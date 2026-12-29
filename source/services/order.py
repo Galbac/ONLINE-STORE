@@ -1006,6 +1006,7 @@ class OrderService:
             if data.payment_method in {"online", "sbp"}:
                 payment_url = await payment_service.create_payment(
                     payment_repository=payment_repository,
+                    settings_repository=settings_repository,
                     session=session,
                     order=order,
                 )

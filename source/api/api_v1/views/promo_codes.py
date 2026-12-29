@@ -22,7 +22,7 @@ from source.repositories.cart_item import CartItemRepository
 from source.repositories.product import ProductRepository
 from source.repositories.promo_code import PromoCodeRepository, PromoCodeUsageRepository
 from source.repositories.settings import SettingsRepository
-from source.schemas.pydantic.constraints import PaginationLimit, PaginationPage
+from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 from source.schemas.pydantic.promo_code import AppCouponPage, PromoCodeApplyRequest, PromoCodeApplyResponse, PromoCodeCheckRequest, PromoCodeCheckResponse
 from source.services.cart import CartCalculatorService, CartService
 from source.services.cart_cache import CartCacheService
@@ -43,11 +43,12 @@ async def list_app_coupons(
     page: PaginationPage = 1,
     limit: PaginationLimit = 20,
     used: bool = False,
+    coupon_id: DatabaseId | None = None,
 ) -> AppCouponPage:
     """Опубликованные купоны. Повторно доступный купон может также быть в истории использования."""
     return await promo_code_service.list_app_coupons(
         session=session, promo_code_repository=promo_code_repository, user_id=current_user.id,
-        page=page, limit=limit, used=used,
+        page=page, limit=limit, used=used, coupon_id=coupon_id,
     )
 
 
@@ -167,7 +168,7 @@ async def apply_promo_code(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Промокод не найден") from error
     except CartPromoCodeMinAmountError as error:
         await commiter.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сумма заказа меньше минимальной суммы для промокода") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     except CartPromoCodeNotApplicableError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Промокод нельзя применить к этим товарам") from error

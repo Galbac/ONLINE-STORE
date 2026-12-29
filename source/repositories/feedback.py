@@ -44,8 +44,11 @@ class FeedbackRepository:
         date_from: datetime | None,
         date_to: datetime | None,
         with_photos: bool,
+        feedback_id: int | None = None,
     ) -> tuple[list[Feedback], dict[str, int], dict[str, int]]:
         conditions = []
+        if feedback_id is not None:
+            conditions.append(Feedback.id == feedback_id)
         if subject:
             conditions.append(Feedback.subject == subject)
         if date_from:

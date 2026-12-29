@@ -11,6 +11,14 @@ from source.services import address_search as search
 from source.services.address_providers import address_query, dadata_rows, photon_rows, select_rows, yandex_rows
 
 
+def test_local_address_search_cannot_be_sent_for_provider_diagnostics():
+    assert SearchQuery(query="Победы", local_only=True).local_only
+    assert not SearchCheck(query="Победы", local_only=False).local_only
+    for provider in (None, "photon"):
+        with pytest.raises(ValidationError, match="локальн"):
+            SearchCheck(query="Победы", local_only=True, provider=provider)
+
+
 def test_routes_and_validation():
     assert ProviderRoute().chain() == ["photon", "dadata", "yandex"]
     assert ProviderRoute(automatic=False).chain() == ["photon"]

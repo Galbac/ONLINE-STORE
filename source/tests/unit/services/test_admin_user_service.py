@@ -58,6 +58,12 @@ class FakeRedisService:
         if ttl_seconds is not None:
             self.ttls[key] = ttl_seconds
 
+    async def set_if_version_matches(self, key, value, *, version_key, version, ttl_seconds):
+        if self.values.get(version_key) != version:
+            return False
+        await self.set(key, value, ttl_seconds=ttl_seconds)
+        return True
+
     async def delete(self, key: str) -> None:
         self.deleted.append(key)
         self.values.pop(key, None)
@@ -665,6 +671,26 @@ async def test_admin_get_user_detail_no_permission_error() -> None:
             users=[build_user(user_id=1)],
             role=UserRole.CONTENT_MANAGER,
         )
+
+
+@pytest.mark.asyncio
+async def test_late_user_detail_cannot_replace_new_address_cache() -> None:
+    redis_service = FakeRedisService()
+    cache_key = "admin:users:detail:net-v3:1"
+
+    class ConcurrentUpdate(FakeAddressRepository):
+        async def get_by_user_id(self, **kwargs):
+            rows = await super().get_by_user_id(**kwargs)
+            await redis_service.set("profile:address-change:1", "new")
+            await redis_service.set(cache_key, "fresh")
+            return rows
+
+    await get_user_detail(
+        redis_service=redis_service,
+        users=[build_user(user_id=1)],
+        address_repository=ConcurrentUpdate([build_address()]),
+    )
+    assert redis_service.values[cache_key] == "fresh"
 
 
 @pytest.mark.asyncio

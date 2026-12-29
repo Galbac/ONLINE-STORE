@@ -295,7 +295,7 @@ def build_payment(*, status: str = "pending"):
     )
 
 
-async def execute_create_payment(*, order=None, active_payment=None, provider_fail=False):
+async def execute_create_payment(*, order=None, active_payment=None, provider_fail=False, settings_repository=None):
     order = build_order() if order is None else order
     payment_repository = FakePaymentRepository(active_payment=active_payment)
     order_repository = FakeOrderRepository(order)
@@ -303,6 +303,7 @@ async def execute_create_payment(*, order=None, active_payment=None, provider_fa
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().create_payment(
+        settings_repository=settings_repository,
         session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
@@ -567,6 +568,17 @@ async def test_create_payment_success():
     assert result.order_repository.updated_payment_status == "pending"
     assert result.payment_repository.updated_provider_data is True
     assert result.commiter.committed is True
+
+
+@pytest.mark.asyncio
+async def test_unpaid_placeholder_follows_selected_provider():
+    payment = build_payment(status="unpaid")
+    payment.payment_url = payment.provider_payment_id = None
+    config = SimpleNamespace(payment_provider="robokassa", robokassa_is_test=True)
+    repository = SimpleNamespace(get_or_create_default=AsyncMock(return_value=(config, False)))
+    result = await execute_create_payment(active_payment=payment, settings_repository=repository)
+    assert result.provider_service.calls[0]["robokassa_is_test"] is True
+    assert result.provider_service.calls[0]["provider"] == payment.provider == "robokassa"
 
 
 @pytest.mark.asyncio
@@ -1072,4 +1084,7 @@ async def test_successful_settlement_survives_external_notification_failure(monk
     assert result.order_repository.order.sync_status == "pending"
     assert commiter.committed is True
     assert commiter.rolled_back is True
-    assert notices.create.await_args.kwargs["type"] == "payment"
+    saved = notices.create.await_args.kwargs
+    assert saved["type"] == "payment"
+    assert result.order_repository.order.order_number in saved["message"]
+    assert "Оплата получена" in saved["title"] and result.order_repository.order.order_number in saved["title"]

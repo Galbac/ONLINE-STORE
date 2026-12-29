@@ -29,6 +29,7 @@ from source.schemas.pydantic.user import (
     AdminUserUpdateResponse,
 )
 from source.services.admin_auth import STAFF_ROLES
+from source.services.profile_cache import ProfileCacheService
 from source.services.redis import RedisService
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
@@ -136,6 +137,8 @@ class AdminUserService:
                 cached_user = cached_user.decode("utf-8")
             return AdminUserDetailResponse.model_validate_json(cached_user)
 
+        version_key = ProfileCacheService.address_version_key(user_id)
+        address_version = await redis_service.get(version_key)
         customer = await user_repository.get_by_id(session=session, user_id=user_id)
         if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
@@ -159,9 +162,11 @@ class AdminUserService:
             stats=stats,
             recent_orders=recent_orders,
         )
-        await redis_service.set(
+        await redis_service.set_if_version_matches(
             cache_key,
             response.model_dump_json(),
+            version_key=version_key,
+            version=address_version,
             ttl_seconds=settings.admin_users.detail_cache_ttl_seconds,
         )
         return response
@@ -184,7 +189,9 @@ class AdminUserService:
         if customer is None or customer.role != UserRole.CUSTOMER:
             raise AdminUserNotFoundError
 
-        query_hash = build_query_hash(query.model_dump())
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        scope = {"store_id": store_id} if store_id is not None else {}
+        query_hash = build_query_hash({**query.model_dump(), **scope})
         cache_key = f"admin:users:{user_id}:orders:{query_hash}"
         cached_orders = await redis_service.get(cache_key)
         if cached_orders is not None:
@@ -192,8 +199,8 @@ class AdminUserService:
                 cached_orders = cached_orders.decode("utf-8")
             return AdminUserOrdersResponse.model_validate_json(cached_orders)
 
-        orders = await order_repository.get_by_user_id(session=session, user_id=user_id, query=query)
-        total = await order_repository.count_by_user_id(session=session, user_id=user_id, query=query)
+        orders = await order_repository.get_by_user_id(session=session, user_id=user_id, query=query, **scope)
+        total = await order_repository.count_by_user_id(session=session, user_id=user_id, query=query, **scope)
         response = AdminUserOrdersResponse.build(
             items=[self._build_order_response(order=order) for order in orders],
             total=total,

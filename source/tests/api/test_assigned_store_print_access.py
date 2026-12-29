@@ -11,13 +11,14 @@ from source.tests.api.test_telegram_notification_channels import call
 
 
 @pytest.mark.asyncio
-async def test_assigned_picker_print_and_operations_do_not_expose_another_store_order(address_database, staff_api):
+@pytest.mark.parametrize("role", ["picker", "manager", "admin"])
+async def test_assigned_staff_orders_are_limited_to_their_store(address_database, staff_api, role):
     factory, owner_id = address_database
     api, admin = staff_api
     marker = uuid4().hex[:12]
     point_ids = []
     order_ids = []
-    picker_id = None
+    staff_id = None
     try:
         async with factory() as session:
             owner = await session.get(User, owner_id)
@@ -32,16 +33,32 @@ async def test_assigned_picker_print_and_operations_do_not_expose_another_store_
                 session.add(order)
                 await session.flush()
                 order_ids.append(order.id)
-            picker = User(name='Assigned print picker', phone='+7994'+str(uuid4().int % 10**7).zfill(7), role='picker',
+            staff = User(name='Assigned staff', phone='+7994'+str(uuid4().int % 10**7).zfill(7), role=role,
                 assigned_pickup_point_id=point_ids[0], password_hash=AuthService().hash_password('AuditPicker123'))
-            session.add(picker)
+            session.add(staff)
             await session.flush()
-            picker_id = picker.id
-            login_phone = picker.phone
+            staff_id = staff.id
+            login_phone = staff.phone
             await session.commit()
         status, login = await call(api, '/api/admin/auth/login', 'POST', {'login': login_phone, 'password': 'AuditPicker123'})
         assert status == 200
         token = login['access_token']
+        if role in {"manager", "admin"}:
+            for path in (f"/api/admin/orders?q={marker}", f"/api/admin/users/{owner_id}/orders"):
+                status, all_orders = await call(api, path, token=admin)
+                assert status == 200 and all_orders["total"] == 2
+                status, scoped = await call(api, path, token=token)
+                assert status == 200 and scoped["total"] == 1
+                assert [item["id"] for item in scoped["items"]] == [order_ids[0]]
+            own_path = f"/api/admin/orders/{order_ids[0]}"
+            other_path = f"/api/admin/orders/{order_ids[1]}"
+            assert (await call(api, own_path, token=token))[0] == 200
+            assert (await call(api, other_path, token=admin))[0] == 200
+            assert (await call(api, other_path, token=token))[0] == 404
+            assert (await call(api, other_path, "PATCH", {"internal_comment": marker}, token))[0] == 404
+            async with factory() as session:
+                assert (await session.get(Order, order_ids[1])).internal_comment != marker
+            return
         status, queue = await call(api, '/api/admin/orders/assembly', token=token)
         assert status == 200 and [item['id'] for item in queue['items']] == [order_ids[0]]
         status, own = await call(api, f'/api/admin/orders/{order_ids[0]}/print?format=json', token=token)
@@ -59,8 +76,8 @@ async def test_assigned_picker_print_and_operations_do_not_expose_another_store_
         async with factory() as session:
             if order_ids:
                 await session.execute(delete(Order).where(Order.id.in_(order_ids)))
-            if picker_id:
-                await session.execute(delete(User).where(User.id == picker_id))
+            if staff_id:
+                await session.execute(delete(User).where(User.id == staff_id))
             if point_ids:
                 await session.execute(delete(PickupPoint).where(PickupPoint.id.in_(point_ids)))
             await session.commit()

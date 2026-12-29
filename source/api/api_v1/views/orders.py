@@ -245,9 +245,10 @@ async def get_order_receipt(
     order = await order_repository.get_by_id(session=session, order_id=order_id)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
-    if (
-        order.user_id != current_user.id
-        and "admin:orders:read" not in PermissionService().get_user_permissions(role=current_user.role)
+    store_id = getattr(current_user, "assigned_pickup_point_id", None)
+    if order.user_id != current_user.id and (
+        "admin:orders:read" not in PermissionService().get_user_permissions(role=current_user.role)
+        or (store_id is not None and order.fulfilling_store_id != store_id)
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заказ не найден")
 

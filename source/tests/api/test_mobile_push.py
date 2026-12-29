@@ -16,13 +16,17 @@ from source.db.models import (
     FeedbackReply,
     LoyaltyTransaction,
     Notification,
+    Order,
+    PickupPoint,
     Product,
     PromoCode,
     PushDevice,
     PushJob,
     StockAlert,
+    StoreSettings,
     User,
 )
+from source.db.models.choises.enum import UserRole
 from source.services import mobile_push
 from source.services.auth import AuthService
 from source.tests.api import test_profile_address_concurrency, test_staff_operation_boundaries
@@ -168,6 +172,9 @@ async def test_event_outbox_with_mock_fcm(address_database, monkeypatch):
         campaign = Campaign(request_id=uuid4(), title="Акция", body="Скидка", product_id=product.id)
         assert (await enqueue_campaign(s, owner, campaign, test=False)).queued >= 1
         assert (await enqueue_campaign(s, owner, campaign, test=False)).queued == 0
+        coupon = await s.scalar(select(PushJob).where(PushJob.kind == "coupons", PushJob.user_id == uid))
+        assert coupon.url == f"/cart?coupon={coupon.event.split(':')[1]}#promo-code"
+        assert "5%" in coupon.body
         kinds = (await s.scalars(select(PushJob.kind).where(PushJob.user_id == uid))).all()
         assert sorted(kinds) == sorted(
             ["cart", "prices", "stock", "support", "loyalty", "inbox", "coupons", "campaign"]
@@ -178,6 +185,9 @@ async def test_event_outbox_with_mock_fcm(address_database, monkeypatch):
             pass
         messages = [m for m in sent if m["fid"] == device.token]
         assert {m["data"]["kind"] for m in messages} == {"prices", "stock", "support", "loyalty", "inbox"}
+        inbox = next(m["data"] for m in messages if m["data"]["kind"] == "inbox")
+        assert inbox["notice_id"].isdigit()
+        assert inbox["url"] == f"/profile/notifications?notice={inbox['notice_id']}"
         assert "Приватный ответ" not in str(messages)
         assert any(m["android"]["notification"].get("image") == product.preview_image_url for m in messages)
         assert not await mobile_push.deliver_next(s)
@@ -308,7 +318,7 @@ async def test_web_campaign_requires_consent_and_carries_image(address_database,
 
 @pytest.mark.asyncio
 async def test_favorite_follows_store_price_and_temporary_discounts(address_database, monkeypatch):
-    from source.db.models import Discount, PickupPoint, ProductStock
+    from source.db.models import Discount, ProductStock
     from source.repositories.favorite import FavoriteRepository
 
     factory, uid = address_database
@@ -346,7 +356,7 @@ async def test_favorite_follows_store_price_and_temporary_discounts(address_data
         await s.flush()
         await mobile_push.plan_price_drops(s)
         job = await s.scalar(select(PushJob).where(PushJob.user_id == uid))
-        assert job and "160.00" in job.body
+        assert job and "200,00 ₽ → 160,00 ₽" in job.body
         offer.is_active = False
         await s.flush()
         assert await mobile_push.deliver_next(s)
@@ -436,3 +446,136 @@ async def test_banner_push_rechecks_selected_store(address_database, monkeypatch
         await mobile_push.deliver_next(s)
         assert [message["fid"] for message in sent] == [devices[1].token]
         assert sent[0]["data"]["store_id"] == str(first.id)
+
+async def add_device(session, owner):
+    pair = await AuthService().issue_session(session=session, user=owner)
+    refresh = await AuthService()._get_refresh_token(session=session, refresh_token=pair.refresh_token)
+    device = PushDevice(
+        refresh_id=refresh.id, installation=token_hex(32), token=token_hex(16), platform="ios", allowed=True,
+    )
+    session.add(device)
+    await session.flush()
+    return device
+
+
+@pytest.mark.asyncio
+async def test_greeting_is_personal_and_once_per_customer_even_on_two_devices(address_database, monkeypatch):
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    async with factory() as s:
+        owner = await s.get(User, uid)
+        owner.marketing_consent = True
+        opt_out = User(name="No", phone="+7994" + str(uuid4().int % 10**7).zfill(7), password_hash="unused")
+        s.add(opt_out)
+        await s.flush()
+        await add_device(s, owner)
+        await add_device(s, owner)
+        await add_device(s, opt_out)
+        body = Campaign(request_id=uuid4(), title="С Новым годом!", body="Спасибо, что вы с нами!", destination="message")
+        users = set()
+        result = await enqueue_campaign(s, owner, body, test=False, inbox_users=users)
+        assert result.queued >= 2 and uid in users and opt_out.id not in users
+        assert (await enqueue_campaign(s, owner, body, test=False)).queued == 0
+        inbox = (await s.scalars(select(Notification).where(Notification.user_id.in_([uid, opt_out.id])))).one()
+        assert (inbox.user_id, inbox.title, inbox.message) == (uid, body.title, body.body)
+        jobs = (await s.scalars(select(PushJob).where(PushJob.user_id.in_([uid, opt_out.id])))).all()
+        assert len(jobs) == 2
+        assert all(job.kind == "campaign" and job.url == f"/profile/notifications?notice={inbox.id}" for job in jobs)
+        assert not await s.scalar(select(PushJob.id).where(PushJob.user_id == opt_out.id))
+        preview = body.model_copy(update={"request_id": uuid4()})
+        assert (await enqueue_campaign(s, owner, preview, test=True)).queued == 2
+        assert len((await s.scalars(select(Notification).where(Notification.user_id == uid))).all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_staff_pushes_match_role_store_and_latest_status(address_database, monkeypatch):
+    factory, uid = address_database
+    monkeypatch.setattr(settings.fcm, "project_id", "mock")
+    monkeypatch.setattr(settings.web_push, "enabled", False)
+    sent = []
+    monkeypatch.setattr(mobile_push, "send_fcm", lambda job: sent.append(job) or "sent")
+    async with factory() as s:
+        await s.execute(text("UPDATE push_jobs SET status='skipped' WHERE status='pending'"))
+        await s.execute(text("UPDATE notification_settings SET notify_admin_new_order=true"))
+        store = await s.scalar(select(PickupPoint.id).limit(1))
+        other = PickupPoint(name="Не тот магазин")
+        s.add(other)
+        await s.flush()
+
+        async def staff(role, branch=store):
+            user = User(role=role, name="Staff", phone="+7994" + str(uuid4().int % 10**7).zfill(7),
+                        password_hash="unused", assigned_pickup_point_id=branch)
+            s.add(user)
+            await s.flush()
+            await add_device(s, user)
+            return user
+
+        admin = await staff(UserRole.ADMIN, None)
+        manager = await staff(UserRole.MANAGER)
+        picker = await staff(UserRole.PICKER)
+        courier = await staff(UserRole.COURIER)
+        elsewhere = await staff(UserRole.MANAGER, other.id)
+        editor = await staff(UserRole.CONTENT_MANAGER)
+        customer = await s.get(User, uid)
+        await add_device(s, customer)
+        order = Order(user_id=uid, order_number="TEMP", status="new", delivery_type="delivery", final_price=219,
+                      customer_name="Скрыто", customer_phone=customer.phone, fulfilling_store_id=store)
+        s.add(order)
+        await s.flush()
+        order.order_number = f"TEST-{order.id}"
+        await s.flush()
+        recipients = {admin.id, manager.id, picker.id, courier.id, elsewhere.id, editor.id, uid}
+        jobs = (await s.scalars(select(PushJob).where(PushJob.user_id.in_(recipients)))).all()
+        assert {j.user_id for j in jobs} == {admin.id, manager.id} and len(jobs) == 2
+        manager.assigned_pickup_point_id = other.id
+        await s.flush()
+
+        async def drain():
+            sent.clear()
+            while await mobile_push.deliver_next(s):
+                pass
+            return [job for job in sent if job.user_id in recipients]
+
+        new = await drain()
+        assert [(j.user_id, j.url) for j in new] == [(admin.id, f"/admin/orders/{order.id}")]
+        assert order.order_number in new[0].title and "219" in new[0].body
+        assert customer.phone not in new[0].body and "Скрыто" not in new[0].body
+        order.status = "confirmed"
+        await s.flush()
+        assert [(j.user_id, j.url) for j in await drain()] == [(picker.id, f"/admin/orders/assembly?order={order.id}")]
+        order.status = "assembled"
+        await s.flush()
+        assert [(j.user_id, j.url) for j in await drain()] == [(courier.id, f"/admin/orders/courier?order={order.id}")]
+        thread = Feedback(user_id=uid, order_id=order.id, name="Тест", subject="Тайна", message="Секрет")
+        s.add(thread)
+        await s.flush()
+        alert = await drain()
+        assert [(j.user_id, j.url) for j in alert] == [(admin.id, f"/admin/feedback?ticket={thread.id}")]
+        assert "Секрет" not in alert[0].body and "Тайна" not in alert[0].title + alert[0].body
+        s.add(FeedbackReply(feedback_id=thread.id, message="Приватная переписка", from_support=True))
+        await s.flush()
+        reply = await drain()
+        assert [(j.user_id, j.url) for j in reply] == [(uid, f"/feedback?ticket={thread.id}")]
+        assert "Приватная переписка" not in reply[0].body and "Тайна" not in reply[0].body
+
+        config = await s.scalar(select(StoreSettings).order_by(StoreSettings.id).limit(1))
+        if config is None:
+            config = StoreSettings()
+            s.add(config)
+        config.mobile_home = dict(config.mobile_home or {}, support_topics=["Вопрос о доставке"])
+        await s.flush()
+        public = Feedback(user_id=uid, order_id=order.id, name="Тест", subject="Вопрос о доставке", message="Секрет")
+        s.add(public)
+        await s.flush()
+        alert = await drain()
+        assert len(alert) == 1 and "Вопрос о доставке" in alert[0].body and "Секрет" not in alert[0].body
+        s.add(FeedbackReply(feedback_id=public.id, message="Секрет", from_support=True))
+        await s.flush()
+        reply = await drain()
+        assert len(reply) == 1 and "Вопрос о доставке" in reply[0].body and "Секрет" not in reply[0].body
+        order.status = "cancelled"
+        await s.flush()
+        admin.role = UserRole.CONTENT_MANAGER
+        await s.flush()
+        assert await drain() == []

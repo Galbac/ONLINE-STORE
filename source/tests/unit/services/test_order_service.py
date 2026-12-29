@@ -287,6 +287,7 @@ class FakePaymentRepository:
 
     async def create(self, **kwargs):
         self.created = True
+        self.provider = kwargs["provider"]
         return SimpleNamespace(**kwargs)
 
 
@@ -885,10 +886,16 @@ async def test_create_order_pickup_success() -> None:
 
 @pytest.mark.asyncio
 async def test_create_order_online_payment_success() -> None:
-    result = await execute_create_order(payment_method="online")
+    result = await execute_create_order(
+        payment_method="online",
+        store_settings=SimpleNamespace(
+            maintenance_mode=False, online_payment_enabled=True, payment_provider="robokassa",
+        ),
+    )
     assert result.response.status == "pending_payment"
     assert result.response.payment_url is None
     assert result.payment_repository.created is True
+    assert result.payment_repository.provider == "robokassa"
 
 
 @pytest.mark.asyncio

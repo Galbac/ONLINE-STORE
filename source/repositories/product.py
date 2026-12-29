@@ -301,6 +301,7 @@ class ProductRepository:
             AdminPopularProductResponse(
                 id=product.id,
                 name=product.name,
+                preview_image_url=product.preview_image_url,
                 price=product.price,
                 popularity=product.popularity,
             )
@@ -369,24 +370,41 @@ class ProductRepository:
         category_ids: set[int] | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        q: str | None = None,
+        include_unavailable: bool = False,
     ) -> ProductFacetsResponse:
         price, old_price = self._store_prices(store_id)
-        statement = select(
+        columns = (
             func.count(case(((old_price.is_not(None)) & (old_price > price), 1))).label("discount_count"),
             func.count(case((Product.is_halal.is_(True), 1))).label("halal_count"),
             func.count(case((Product.food_info["gluten_free"].as_boolean().is_(True), 1))).label("gluten_free_count"),
             func.coalesce(func.min(price), Decimal("0.00")).label("min_price"),
             func.coalesce(func.max(price), Decimal("0.00")).label("max_price"),
             func.count(Product.id).label("total_count"),
-        ).where(
-            Product.is_active.is_(True),
-            Product.is_deleted.is_(False),
         )
-        statement = statement.where(self._in_stock(store_id))
-        if has_discount:
-            statement = statement.where(old_price.is_not(None), old_price > price)
-        if category_ids is not None:
-            statement = statement.where(Product.category_id.in_(category_ids))
+        if q is not None:
+            statement = self._search_statement(
+                query=ProductSearchQueryParams(
+                    q=q,
+                    store_id=store_id,
+                    in_stock=None if include_unavailable else True,
+                    has_discount=True if has_discount else None,
+                ),
+                category_ids=category_ids,
+            ).with_only_columns(*columns)
+        else:
+            statement = select(*columns).where(
+                Product.is_active.is_(True),
+                Product.is_deleted.is_(False),
+            )
+            if include_unavailable:
+                statement = self._store_assortment(statement, store_id)
+            else:
+                statement = statement.where(self._in_stock(store_id))
+            if has_discount:
+                statement = statement.where(old_price.is_not(None), old_price > price)
+            if category_ids is not None:
+                statement = statement.where(Product.category_id.in_(category_ids))
 
         result = (await session.execute(statement)).one()
         discount_count = int(result.discount_count or 0)
@@ -533,6 +551,10 @@ class ProductRepository:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
             statement = statement.where(price <= query.max_price)
+        if query.has_discount is True:
+            statement = statement.where(old_price.is_not(None), old_price > price)
+        elif query.has_discount is False:
+            statement = statement.where(old_price.is_(None) | (old_price <= price))
         if query.brand is not None:
             statement = statement.where(Product.food_info["brand"].as_string() == query.brand)
         if query.gluten_free is not None:

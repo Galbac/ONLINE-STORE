@@ -527,7 +527,7 @@ async def apply_promo_code(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Промокод не найден") from error
     except CartPromoCodeMinAmountError as error:
         await commiter.rollback()
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Сумма заказа меньше минимальной суммы для промокода") from error
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
     except CartPromoCodeNotApplicableError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Промокод нельзя применить к этим товарам") from error

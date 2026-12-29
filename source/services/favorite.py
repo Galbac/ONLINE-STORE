@@ -90,6 +90,13 @@ class FavoriteService:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
 
+        if query.product_ids:
+            items = await favorite_repository.get_by_user_id(session=session, user_id=user.id, query=query)
+            items = await StoreCatalogService().scope_responses(
+                session=session, items=items, store_id=session.info.get("store_id"),
+            )
+            return FavoritesResponse.build(items=items, total=len(items), page=1, limit=query.limit)
+
         query_hash = build_query_hash({**query.model_dump(), "store_id": session.info.get("store_id")})
         cached = await favorite_cache_service.get(redis_service=redis_service, user_id=user.id, query_hash=query_hash)
         if cached is not None:
@@ -99,8 +106,14 @@ class FavoriteService:
             return cached.model_copy(update={"items": items})
 
         items = await favorite_repository.get_by_user_id(session=session, user_id=user.id, query=query)
-        total = await favorite_repository.count_by_user_id(session=session, user_id=user.id)
+        if query.include_index:
+            index = await favorite_repository.get_index(session=session, user_id=user.id)
+            total = len(index)
+        else:
+            index = None
+            total = await favorite_repository.count_by_user_id(session=session, user_id=user.id)
         response = FavoritesResponse.build(items=items, total=total, page=query.page, limit=query.limit)
+        response.index = index
         await favorite_cache_service.set(
             redis_service=redis_service,
             user_id=user.id,

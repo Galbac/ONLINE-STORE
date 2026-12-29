@@ -25,9 +25,10 @@ class OrderTrackingService:
         if order is None:
             return None
 
-        if (
-            order.user_id != user.id
-            and "admin:orders:read" not in PermissionService().get_user_permissions(role=user.role)
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        if order.user_id != user.id and (
+            "admin:orders:read" not in PermissionService().get_user_permissions(role=user.role)
+            or (store_id is not None and order.fulfilling_store_id != store_id)
         ):
             return None
 

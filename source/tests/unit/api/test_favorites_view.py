@@ -60,6 +60,18 @@ async def test_get_favorites_success(active_user):
 
 
 @pytest.mark.asyncio
+async def test_get_favorites_batch_parameters(active_user):
+    service = AsyncMock()
+    service.get_favorites.return_value = FavoritesResponse(items=[], total=0, page=1, pages=0, limit=2)
+    await unwrap(get_favorites)(
+        page=1, limit=2, product_ids="10,15", current_user=active_user,
+        session=AsyncMock(), redis_service=AsyncMock(), favorite_service=service,
+        favorite_cache_service=AsyncMock(), favorite_repository=AsyncMock(),
+    )
+    assert service.get_favorites.await_args.kwargs["query"].product_ids == [10, 15]
+
+
+@pytest.mark.asyncio
 async def test_get_favorites_inactive_user(active_user):
     favorite_service = AsyncMock()
     favorite_service.get_favorites.side_effect = InactiveUserError

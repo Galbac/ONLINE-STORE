@@ -51,6 +51,13 @@ class SearchQuery(BaseModel):
 class SearchCheck(SearchQuery):
     provider: Provider | None = None
 
+    @field_validator("local_only")
+    @classmethod
+    def require_provider_access(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("Для поиска только в локальной базе используйте проверку подсказок")
+        return value
+
 
 class Candidate(BaseModel):
     title: str

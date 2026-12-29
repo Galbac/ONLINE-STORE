@@ -12,14 +12,14 @@ from source.errors.auth import (
     CartPromoCodeNotFoundError,
 )
 from source.schemas.pydantic.promo_code import AppCoupon, AppCouponPage, PromoCodeCheckRequest, PromoCodeCheckResponse
-from source.utils.promo_code import calculate_promo_discount
+from source.utils.promo_code import calculate_promo_discount, promo_minimum_message
 
 
 class PromoCodeService:
     async def list_app_coupons(self, *, session, promo_code_repository, user_id: int,
-                               used: bool, page: int, limit: int) -> AppCouponPage:
+                               used: bool, page: int, limit: int, coupon_id: int | None = None) -> AppCouponPage:
         coupons, total = await promo_code_repository.app_coupons(
-            session=session, user_id=user_id, used=used, page=page, limit=limit,
+            session=session, user_id=user_id, used=used, page=page, limit=limit, coupon_id=coupon_id,
         )
         restrictions = []
         for promo in coupons:
@@ -89,7 +89,7 @@ class PromoCodeService:
                 code=promo_code.code,
                 min_order_amount=promo_code.min_order_amount,
                 amount_left=promo_code.min_order_amount - data.cart_total,
-                message="Сумма заказа меньше минимальной суммы для промокода",
+                message=promo_minimum_message(promo_code.min_order_amount, data.cart_total),
             )
 
         return PromoCodeCheckResponse(
@@ -142,7 +142,7 @@ class PromoCodeService:
         if promo_code.per_user_usage_limit is not None and user_usage_count >= promo_code.per_user_usage_limit:
             raise CartPromoCodeLimitExceededError
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
-            raise CartPromoCodeMinAmountError
+            raise CartPromoCodeMinAmountError(promo_minimum_message(promo_code.min_order_amount, subtotal))
         product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}
         category_ids = {link.category_id for link in getattr(promo_code, "category_links", [])}
         if promo_code.applicable_product_id is not None:
@@ -198,7 +198,7 @@ class PromoCodeService:
         if promo_code.per_user_usage_limit is not None and user_usage_count >= promo_code.per_user_usage_limit:
             raise CartPromoCodeLimitExceededError
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
-            raise CartPromoCodeMinAmountError
+            raise CartPromoCodeMinAmountError(promo_minimum_message(promo_code.min_order_amount, subtotal))
         product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}
         category_ids = {link.category_id for link in getattr(promo_code, "category_links", [])}
         if promo_code.applicable_product_id is not None:

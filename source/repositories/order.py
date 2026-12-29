@@ -319,9 +319,12 @@ class OrderRepository:
         session: AsyncSession,
         user_id: int,
         query: ProfileOrderListQueryParams | OrderMyListQueryParams | AdminUserOrdersQueryParams | None = None,
+        store_id: int | None = None,
     ) -> int:
         statement = select(func.count(Order.id)).where(Order.user_id == user_id)
         statement = self._apply_filters(statement, query=query)
+        if store_id is not None:
+            statement = statement.where(Order.fulfilling_store_id == store_id)
         result = await session.execute(statement)
         return int(result.scalar_one())
 
@@ -330,15 +333,23 @@ class OrderRepository:
         *,
         session: AsyncSession,
         query: AdminOrderListQueryParams,
+        store_id: int | None = None,
     ) -> list[AdminOrderListItemResponse]:
         statement = self._apply_admin_filters(select(Order), query=query)
+        if store_id is not None:
+            statement = statement.where(Order.fulfilling_store_id == store_id)
         result = await session.execute(
             statement.order_by(desc(Order.created_date)).limit(query.limit).offset(query.offset),
         )
         return [self._build_admin_order_response(order) for order in result.scalars().all()]
 
-    async def admin_count(self, *, session: AsyncSession, query: AdminOrderListQueryParams) -> int:
-        statement = self._apply_admin_filters(select(Order.id), query=query).subquery()
+    async def admin_count(
+        self, *, session: AsyncSession, query: AdminOrderListQueryParams, store_id: int | None = None,
+    ) -> int:
+        statement = self._apply_admin_filters(select(Order.id), query=query)
+        if store_id is not None:
+            statement = statement.where(Order.fulfilling_store_id == store_id)
+        statement = statement.subquery()
         result = await session.execute(select(func.count()).select_from(statement))
         return int(result.scalar_one())
 
@@ -406,9 +417,12 @@ class OrderRepository:
         session: AsyncSession,
         user_id: int,
         query: ProfileOrderListQueryParams | OrderMyListQueryParams | AdminUserOrdersQueryParams,
+        store_id: int | None = None,
     ) -> list[ProfileOrderShortResponse | OrderShortResponse]:
         statement = select(Order).where(Order.user_id == user_id)
         statement = self._apply_filters(statement, query=query)
+        if store_id is not None:
+            statement = statement.where(Order.fulfilling_store_id == store_id)
         statement = statement.order_by(desc(Order.created_date), desc(Order.id)).limit(query.limit).offset(query.offset)
         result = await session.execute(statement)
         if isinstance(query, OrderMyListQueryParams):

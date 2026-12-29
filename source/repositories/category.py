@@ -123,7 +123,7 @@ class CategoryRepository:
     def _base_statement(self, *, query: CategoryListQueryParams):
         active_products_count = func.count(Product.id).label("products_count")
         statement = (
-            select(Category, active_products_count)
+            select(Category, active_products_count, func.min(func.nullif(Product.preview_image_url, "")))
             .outerjoin(
                 Product,
                 and_(
@@ -159,8 +159,8 @@ class CategoryRepository:
         )
         result = await session.execute(statement)
         return [
-            self._build_category_response(category=category, products_count=products_count)
-            for category, products_count in result.all()
+            self._build_category_response(category=category, products_count=count, product_image=image)
+            for category, count, image in result.all()
         ]
 
     async def count_active(
@@ -353,27 +353,15 @@ class CategoryRepository:
         *,
         session: AsyncSession,
     ) -> list[CategoryShortResponse]:
-        active_products_count = func.count(Product.id).label("products_count")
+        query = CategoryListQueryParams(store_id=session.info.get("store_id"), include_empty=True)
         statement = (
-            select(Category, active_products_count)
-            .outerjoin(
-                Product,
-                and_(
-                    Product.category_id == Category.id,
-                    *self._available_products(session.info.get("store_id")),
-                ),
-            )
-            .where(
-                Category.is_active.is_(True),
-                Category.is_deleted.is_(False),
-            )
-            .group_by(Category.id)
+            self._base_statement(query=query)
             .order_by(Category.sort_order.asc(), Category.name.asc())
         )
         result = await session.execute(statement)
         return [
-            self._build_category_response(category=category, products_count=products_count)
-            for category, products_count in result.all()
+            self._build_category_response(category=category, products_count=count, product_image=image)
+            for category, count, image in result.all()
         ]
 
     async def get_active_by_id(
@@ -434,28 +422,15 @@ class CategoryRepository:
         session: AsyncSession,
         parent_id: int,
     ) -> list[CategoryShortResponse]:
-        active_products_count = func.count(Product.id).label("products_count")
+        query = CategoryListQueryParams(parent_id=parent_id, store_id=session.info.get("store_id"), include_empty=True)
         statement = (
-            select(Category, active_products_count)
-            .outerjoin(
-                Product,
-                and_(
-                    Product.category_id == Category.id,
-                    *self._available_products(session.info.get("store_id")),
-                ),
-            )
-            .where(
-                Category.parent_id == parent_id,
-                Category.is_active.is_(True),
-                Category.is_deleted.is_(False),
-            )
-            .group_by(Category.id)
+            self._base_statement(query=query)
             .order_by(Category.sort_order.asc(), Category.name.asc())
         )
         result = await session.execute(statement)
         return [
-            self._build_category_response(category=category, products_count=products_count)
-            for category, products_count in result.all()
+            self._build_category_response(category=category, products_count=count, product_image=image)
+            for category, count, image in result.all()
         ]
 
     async def get_parent_chain(
@@ -515,13 +490,15 @@ class CategoryRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    def _build_category_response(self, *, category: Category, products_count: int) -> CategoryShortResponse:
+    def _build_category_response(
+        self, *, category: Category, products_count: int, product_image: str | None,
+    ) -> CategoryShortResponse:
         return CategoryShortResponse(
             id=category.id,
             name=category.name,
             slug=category.slug,
             parent_id=category.parent_id,
-            image_url=category.image_url,
+            image_url=category.image_url or product_image,
             sort_order=category.sort_order,
             products_count=int(products_count),
         )

@@ -53,6 +53,13 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
         })
         committed = True
 
+    versions = []
+
+    async def set_version(key, value, *, ttl_seconds):
+        assert committed and ttl_seconds > 0
+        assert key == "profile:address-change:1" and value
+        versions.append(value)
+
     async def delete(key):
         assert committed
         values.pop(key, None)
@@ -69,7 +76,7 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
     kwargs = dict(
         current_user=active_user, session=AsyncMock(),
         commiter=SimpleNamespace(commit=commit),
-        redis_service=SimpleNamespace(delete=delete, delete_by_pattern=delete_by_pattern),
+        redis_service=SimpleNamespace(set=set_version, delete=delete, delete_by_pattern=delete_by_pattern),
         profile_service=service, profile_cache_service=ProfileCacheService(),
         user_repository=AsyncMock(), address_repository=AsyncMock(),
     )
@@ -87,8 +94,10 @@ async def test_address_changes_refresh_customer_and_admin_caches_after_commit(op
         with pytest.raises(RuntimeError, match="database unavailable"):
             await unwrap(fn)(**kwargs)
         assert values == before
+        assert not versions
     else:
         await unwrap(fn)(**kwargs)
+        assert len(versions) == 1
         removed = {"admin:users:detail:net-v3:1"}
         if operation == "update":
             removed.update({"orders:detail:1:101", "admin:orders:detail:101"})

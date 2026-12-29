@@ -351,6 +351,69 @@ async def test_discount_facets_match_store_listing_and_have_separate_cache(catal
 
 
 @pytest.mark.asyncio
+async def test_search_facets_match_results_without_leaking_catalog_prices(catalog, address_database):
+    get, category, products, store = catalog
+    factory, _ = address_database
+    async with factory() as session:
+        session.add(ProductStock(product_id=products[2].id, pickup_point_id=store,
+                                 price=549, old_price=None, stock_quantity=2))
+        await session.commit()
+
+    general = await get("/facets", category_id=category.id)
+    assert Decimal(general["min_price"]) == 95
+    query = {"q": products[2].name, "category_id": category.id}
+    listing = await get("/search", **query, in_stock=True)
+    bounds = await get("/facets", **query)
+    assert bounds["total_count"] == listing["total"] == 1
+    assert Decimal(bounds["min_price"]) == Decimal(bounds["max_price"]) == Decimal(listing["items"][0]["price"]) == 549
+    assert await get("/facets", category_id=category.id, q="  " + products[2].name.upper() + " ") == bounds
+    assert (await get("/facets", **query, has_discount=True))["total_count"] == 0
+    assert (await get("/facets", category_id=category.id, q=products[0].article))["total_count"] == 1
+    assert await get("/facets", category_id=category.id) == general
+
+
+@pytest.mark.asyncio
+async def test_price_range_only_excludes_unavailable_products_when_requested(catalog, address_database):
+    get, category, products, store = catalog
+    factory, _ = address_database
+    async with factory() as session:
+        unavailable = await session.scalar(select(ProductStock).where(
+            ProductStock.product_id == products[1].id, ProductStock.pickup_point_id == store,
+        ))
+        unavailable.price = Decimal("290")
+        unavailable.old_price = None
+        await session.commit()
+
+    for params in ({"q": category.name}, {}):
+        params["category_id"] = category.id
+        full = await get("/facets", **params, include_unavailable=True)
+        in_stock = await get("/facets", **params)
+        assert full["total_count"] == 2
+        assert Decimal(full["max_price"]) == 290
+        assert in_stock["total_count"] == 1
+        assert Decimal(in_stock["max_price"]) == 95
+        assert await get("/facets", **params, include_unavailable=True) == full
+
+
+@pytest.mark.asyncio
+async def test_search_discount_filter_scopes_rows_counts_and_price_bound(catalog, address_database):
+    get, category, products, store = catalog
+    factory, _ = address_database
+    async with factory() as session:
+        session.add(ProductStock(product_id=products[2].id, pickup_point_id=store,
+                                 price=549, old_price=None, stock_quantity=2))
+        await session.commit()
+
+    query = {"q": category.name, "in_stock": True}
+    assert (await get("/search", **query))["total"] == 2
+    for discounted, product, price in [(True, products[0], 95), (False, products[2], 549)]:
+        listing = await get("/search", **query, has_discount=discounted)
+        assert [item["id"] for item in listing["items"]] == [product.id]
+        assert listing["total"] == listing["category_counts"][str(category.id)] == 1
+        assert Decimal(listing["price_upper_bound"]) == price
+
+
+@pytest.mark.asyncio
 async def test_product_cards_include_all_visible_photos_in_display_order(catalog, address_database):
     get, category, products, _ = catalog
     factory, _ = address_database

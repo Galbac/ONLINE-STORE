@@ -309,6 +309,20 @@ async def test_mark_as_read_foreign_notification_error() -> None:
 
 
 @pytest.mark.asyncio
+async def test_notice_from_another_order_is_not_marked_read() -> None:
+    with pytest.raises(NotificationNotFoundError):
+        await NotificationService().mark_as_read(
+            session=None,
+            redis_service=FakeRedisService(),
+            user=build_user(),
+            notification_id=1,
+            order_id=102,
+            notification_repository=FakeNotificationRepository(),
+            notification_cache_service=NotificationCacheService(),
+        )
+
+
+@pytest.mark.asyncio
 async def test_mark_as_read_not_found_error() -> None:
     with pytest.raises(NotificationNotFoundError):
         await NotificationService().mark_as_read(

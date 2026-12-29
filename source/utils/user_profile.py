@@ -1,6 +1,8 @@
 import re
 
-from pydantic import EmailStr, TypeAdapter
+from pydantic import EmailStr, TypeAdapter, ValidationError
+
+from source.utils.validation import format_validation_error_message
 
 
 def normalize_phone(phone: str) -> str:
@@ -22,11 +24,10 @@ def validate_email(email: str) -> str:
     normalized_email = normalize_email(email)
     try:
         TypeAdapter(EmailStr).validate_python(normalized_email)
-    except Exception as err:
-        err_str = str(err).lower()
-        if "top-level domain" in err_str or "domain" in err_str:
-            raise ValueError("Некорректный адрес электронной почты: неверный домен (например, .ru или .com)") from err
-        if "@-sign" in err_str or "at-sign" in err_str:
-            raise ValueError("Некорректный адрес электронной почты: отсутствует или некорректен символ @") from err
-        raise ValueError("Некорректный адрес электронной почты") from err
+    except ValidationError as err:
+        reason = format_validation_error_message(err.errors()[0]["msg"])
+        message = "Некорректный адрес электронной почты"
+        if reason != message.lower():
+            message += f": {reason}"
+        raise ValueError(message) from err
     return normalized_email

@@ -7,7 +7,7 @@ from source.db.models.favorite import Favorite
 from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
 from source.repositories.product import ProductRepository
-from source.schemas.pydantic.favorite import FavoriteProductResponse, FavoritesQueryParams
+from source.schemas.pydantic.favorite import FavoriteIndexItem, FavoriteProductResponse, FavoritesQueryParams
 from source.schemas.pydantic.product import ProductCategoryShortResponse
 from source.utils.product import build_stock_display, calculate_discount_percent
 
@@ -79,6 +79,16 @@ class FavoriteRepository:
         await session.delete(favorite)
         await session.flush()
 
+    async def get_index(self, *, session: AsyncSession, user_id: int) -> list[FavoriteIndexItem]:
+        statement = (
+            select(Product.id, Product.name)
+            .join(Favorite, Favorite.product_id == Product.id)
+            .where(Favorite.user_id == user_id, Favorite.store_id == session.info.get("store_id"))
+            .order_by(Favorite.created_date.desc(), Favorite.id.desc())
+        )
+        result = await session.execute(statement)
+        return [FavoriteIndexItem(id=product_id, name=name) for product_id, name in result]
+
     async def get_by_user_id(
         self,
         *,
@@ -88,10 +98,12 @@ class FavoriteRepository:
     ) -> list[FavoriteProductResponse]:
         statement = (
             self._base_statement(user_id=user_id, store_id=session.info.get("store_id"))
-            .order_by(Favorite.created_date.desc())
+            .order_by(Favorite.created_date.desc(), Favorite.id.desc())
             .limit(query.limit)
             .offset(query.offset)
         )
+        if query.product_ids:
+            statement = statement.where(Favorite.product_id.in_(query.product_ids))
         result = await session.execute(statement)
         return [
             self._build_product_response(product=product, category=category)

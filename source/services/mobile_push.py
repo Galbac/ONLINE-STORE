@@ -53,6 +53,7 @@ def fcm_payload(job):
             "data": {
                 "user_id": str(job.user_id), "url": job.url, "kind": job.kind, "id": str(job.id),
                 **({"store_id": str(job.banner_store_id)} if getattr(job, "banner_store_id", None) else {}),
+                **({"notice_id": job.event.removeprefix("inbox:")} if job.kind == "inbox" else {}),
                 **({"banner_id": job.event.split(":", 1)[1]} if job.kind == "banner" else {}),
             },
             "android": {"priority": "high", "ttl": "600s", "notification": android},
@@ -140,7 +141,7 @@ async def plan_price_drops(session):
             uid=row.user_id,
             favorite=row.id,
             amount=str(row.sale),
-            message=f"{row.name} — теперь {row.sale:.2f} ₽",
+            message=f"{row.name[:140]} · " + f"{row.last_push_price:.2f} ₽ → {row.sale:.2f} ₽".replace(".", ","),
             url=f"/product/{row.slug}",
             image=row.preview_image_url,
         )
@@ -154,7 +155,7 @@ async def plan_price_drops(session):
             SELECT user_id,device_id,subscription_id,
                    concat('price:',cast(:favorite AS bigint),':',txid_current(),':',cast(:amount AS text)),
                    'prices','Снижение цены в избранном',:message,:url,:image
-            FROM push_targets WHERE user_id=:uid ON CONFLICT DO NOTHING"""),
+            FROM push_targets WHERE user_id=:uid AND role='customer' ON CONFLICT DO NOTHING"""),
             drops,
         )
 
@@ -194,14 +195,19 @@ async def plan_pushes(session):
     await plan_price_drops(session)
     await session.execute(
         text("""WITH due AS (
-        SELECT c.id,c.user_id,c.push_changed_at FROM carts c CROSS JOIN push_policy p
+        SELECT c.id,c.user_id,c.push_changed_at,items.first_name,items.positions FROM carts c CROSS JOIN push_policy p
+        CROSS JOIN LATERAL (
+          SELECT i.name AS first_name, count(*) OVER () AS positions FROM cart_items i
+          WHERE i.cart_id=c.id AND i.quantity>0 ORDER BY i.id LIMIT 1
+        ) items
         WHERE p.cart_minutes>0 AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
         AND c.push_changed_at>now()-make_interval(mins=>p.cart_minutes)-interval '1 hour'
-        AND EXISTS(SELECT 1 FROM cart_items i WHERE i.cart_id=c.id AND i.quantity>0)
     )
     INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url)
         SELECT t.user_id,device_id,subscription_id,'cart:'||c.id||':'||extract(epoch FROM c.push_changed_at),
-          'cart','Вы оставили товары в корзине','Вернитесь в корзину, чтобы завершить заказ.','/cart'
+          'cart','Заказ ещё не оформлен','В корзине «'||left(c.first_name,85)||'»'||
+          CASE WHEN c.positions>1 THEN ' и другие товары' ELSE '' END||
+          '. Проверьте количество и выберите время получения.','/cart'
         FROM due c JOIN push_targets t ON t.user_id=c.user_id
         WHERE t.marketing_consent AND t.role='customer' ON CONFLICT DO NOTHING""")
     )
@@ -214,9 +220,9 @@ async def plan_pushes(session):
         RETURNING a.id,a.user_id,p.name,p.slug,p.preview_image_url
     )
     INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url,image)
-        SELECT t.user_id,device_id,subscription_id,'stock:'||a.id,'stock','Снова в наличии',
-          a.name,'/product/'||a.slug,a.preview_image_url
-        FROM available a JOIN push_targets t ON t.user_id=a.user_id ON CONFLICT DO NOTHING""")
+        SELECT t.user_id,device_id,subscription_id,'stock:'||a.id,'stock','Товар снова в наличии',
+          '«'||left(a.name,135)||'» можно заказать. Откройте карточку товара.','/product/'||a.slug,a.preview_image_url
+        FROM available a JOIN push_targets t ON t.user_id=a.user_id WHERE t.role='customer' ON CONFLICT DO NOTHING""")
     )
     if settings.fcm.project_id:
         await plan_banner_pushes(session)
@@ -224,11 +230,14 @@ async def plan_pushes(session):
         text("""WITH offers AS (
         UPDATE promo_codes SET push_sent=true WHERE (SELECT coupons FROM push_policy) AND NOT push_sent
         AND show_in_app AND is_active AND NOT is_deleted AND (starts_at IS NULL OR starts_at<=now())
-        AND (ends_at IS NULL OR ends_at>now()) RETURNING id,code,name
+        AND coalesce((SELECT promo_codes_enabled FROM store_settings ORDER BY id LIMIT 1),true)
+        AND (ends_at IS NULL OR ends_at>now()) RETURNING id,code,name,discount_type,discount_value
     )
     INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url)
-        SELECT user_id,device_id,subscription_id,'coupon:'||o.id,'coupons','Новый купон',
-          coalesce(o.name,'Промокод')||' · '||o.code,'/catalog'
+        SELECT user_id,device_id,subscription_id,'coupon:'||o.id,'coupons','Новый промокод '||o.code,
+          'Скидка '||replace(trim_scale(o.discount_value)::text,'.',',')||
+            CASE WHEN o.discount_type='percent' THEN '%' ELSE ' ₽' END||'. Условия и применение — по нажатию.',
+          '/cart?coupon='||o.id||'#promo-code'
         FROM offers o CROSS JOIN push_targets WHERE marketing_consent AND role='customer'
         ON CONFLICT DO NOTHING""")
     )
@@ -238,11 +247,30 @@ async def deliver_next(session):
     job = (
         await session.execute(
             text("""
-        SELECT j.*,d.token,b.store_id AS banner_store_id,t.user_id AS active,t.marketing_consent,
+        SELECT j.*,d.token,b.store_id AS banner_store_id,t.user_id AS active,t.marketing_consent,t.role,
         CASE j.kind WHEN 'cart' THEN p.cart_minutes>0 AND EXISTS (
           SELECT 1 FROM carts c JOIN cart_items i ON i.cart_id=c.id WHERE i.quantity>0
           AND c.user_id=j.user_id AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
           AND j.event='cart:'||c.id||':'||extract(epoch FROM c.push_changed_at))
+        WHEN 'staff-order' THEN t.role IN ('admin','manager') AND staff_order.id IS NOT NULL
+          AND (u.assigned_pickup_point_id IS NULL OR u.assigned_pickup_point_id=staff_order.fulfilling_store_id)
+          AND CASE split_part(j.event,':',3)
+            WHEN 'new' THEN staff_order.status IN ('new','created','awaiting_confirmation','pending_payment')
+              AND coalesce((SELECT notify_admin_new_order FROM notification_settings ORDER BY id LIMIT 1),true)
+            WHEN 'cancelled' THEN staff_order.status='cancelled'
+            WHEN 'paid' THEN staff_order.payment_status='paid' AND staff_order.status<>'cancelled'
+            WHEN 'payment' THEN staff_order.payment_status IN ('failed','cancelled','canceled') AND staff_order.status<>'cancelled'
+              AND coalesce((SELECT notify_admin_payment_error FROM notification_settings ORDER BY id LIMIT 1),true)
+            WHEN 'sync' THEN staff_order.sync_status='error'
+              AND coalesce((SELECT notify_admin_1c_error FROM notification_settings ORDER BY id LIMIT 1),true)
+            ELSE split_part(j.event,':',3)=staff_order.payment_status END
+        WHEN 'staff-pick' THEN t.role='picker' AND staff_order.status IN ('confirmed','paid')
+          AND (u.assigned_pickup_point_id IS NULL OR u.assigned_pickup_point_id=staff_order.fulfilling_store_id)
+        WHEN 'staff-deliver' THEN t.role='courier' AND staff_order.status='assembled'
+          AND staff_order.delivery_type='delivery'
+          AND (u.assigned_pickup_point_id IS NULL OR u.assigned_pickup_point_id=staff_order.fulfilling_store_id)
+        WHEN 'staff-feedback' THEN p.support AND t.role IN ('admin','manager') AND ticket.status<>'resolved'
+          AND (u.assigned_pickup_point_id IS NULL OR u.assigned_pickup_point_id=staff_order.fulfilling_store_id)
         WHEN 'prices' THEN p.prices
         WHEN 'loyalty' THEN p.loyalty WHEN 'support' THEN p.support
         WHEN 'stock' THEN p.stock AND EXISTS (
@@ -256,12 +284,22 @@ async def deliver_next(session):
           AND (b.ends_at IS NULL OR b.ends_at>now()) AND (b.starts_at IS NULL OR b.starts_at<=now())
         WHEN 'coupons' THEN p.coupons AND EXISTS (
           SELECT 1 FROM promo_codes pc WHERE 'coupon:'||pc.id=j.event AND pc.is_active AND NOT pc.is_deleted
-          AND pc.show_in_app AND (pc.ends_at IS NULL OR pc.ends_at>now()) AND (pc.starts_at IS NULL OR pc.starts_at<=now()))
+          AND pc.show_in_app AND (pc.ends_at IS NULL OR pc.ends_at>now()) AND (pc.starts_at IS NULL OR pc.starts_at<=now())
+          AND coalesce((SELECT promo_codes_enabled FROM store_settings ORDER BY id LIMIT 1),true)
+          AND (pc.usage_limit IS NULL OR pc.usage_limit > (SELECT count(*) FROM promo_code_usages pu
+              WHERE pu.promo_code_id=pc.id AND pu.status<>'cancelled'))
+          AND (pc.per_user_usage_limit IS NULL OR pc.per_user_usage_limit > (SELECT count(*) FROM promo_code_usages pu
+              WHERE pu.promo_code_id=pc.id AND pu.status<>'cancelled' AND pu.user_id=j.user_id)))
         ELSE true END AS enabled
         FROM push_jobs j CROSS JOIN push_policy p
         LEFT JOIN push_targets t ON j.user_id=t.user_id AND
           (t.device_id=j.device_id OR t.subscription_id=j.subscription_id)
         LEFT JOIN push_devices d ON d.id=j.device_id
+        JOIN users u ON u.id=j.user_id
+        LEFT JOIN feedbacks ticket ON ticket.id=CASE WHEN j.kind='staff-feedback' THEN split_part(j.event,':',2)::bigint END
+        LEFT JOIN orders staff_order ON staff_order.id=CASE
+          WHEN j.kind IN ('staff-order','staff-pick','staff-deliver') THEN split_part(j.event,':',2)::bigint
+          WHEN j.kind='staff-feedback' AND ticket.user_id IS NOT NULL THEN ticket.order_id END
         LEFT JOIN banners b ON b.id=CASE WHEN j.kind='banner' THEN split_part(j.event,':',2)::bigint END
         WHERE j.status='pending' AND j.due<=now() AND j.created_at>now()-interval '1 hour'
         AND ((:web AND j.subscription_id IS NOT NULL) OR (:fcm AND j.device_id IS NOT NULL))
@@ -286,7 +324,9 @@ async def deliver_next(session):
             await session.execute(text("UPDATE push_jobs SET status='skipped' WHERE id=:id"), {"id": job.id})
             return True
     state = "skipped"
-    if job.active and job.enabled and (job.kind not in ("campaign", "cart", "coupons", "banner") or job.marketing_consent):
+    audience_matches = job.kind == "test" or job.kind.startswith("staff-") or job.role == "customer"
+    consent = job.kind not in ("campaign", "cart", "coupons", "banner") or job.marketing_consent
+    if job.active and job.enabled and audience_matches and consent:
         if job.device_id:
             try:
                 state = await asyncio.to_thread(send_fcm, job)

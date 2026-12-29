@@ -80,9 +80,9 @@ async def test_coupon_visibility_limits_and_personal_history(usage_database):
     session, users, codes, _ = usage_database
     repo = PromoCodeRepository()
 
-    async def visible(owner, used=False):
+    async def visible(owner, used=False, coupon_id=None):
         await session.flush()
-        items, _ = await repo.app_coupons(session=session, user_id=owner.id, used=used, page=1, limit=100)
+        items, _ = await repo.app_coupons(session=session, user_id=owner.id, used=used, page=1, limit=100, coupon_id=coupon_id)
         return {p.id for p in items} & {p.id for p in codes}
 
     a, b = codes
@@ -91,10 +91,13 @@ async def test_coupon_visibility_limits_and_personal_history(usage_database):
     a.per_user_usage_limit = 1
     b.usage_limit = 1
     assert await visible(users[0]) == {b.id}
+    assert await visible(users[0], coupon_id=b.id) == {b.id}
+    assert not await visible(users[0], coupon_id=a.id)
     assert await visible(users[0], True) == {a.id}
     assert await visible(users[1], True) == {a.id}
     a.per_user_usage_limit = 2
     assert await visible(users[0]) == {a.id, b.id}
+    assert await visible(users[0], coupon_id=a.id) == {a.id}
     a.usage_limit = 2
     b.is_active = False
     assert not await visible(users[0])

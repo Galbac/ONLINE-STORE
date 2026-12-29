@@ -1,9 +1,28 @@
 from datetime import datetime
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
+from source.db.models.product import Product
 from source.repositories.product import ProductRepository
 from source.schemas.pydantic.product import ProductPopularQueryParams
+
+
+@pytest.mark.asyncio
+async def test_dashboard_popular_products_include_previews_in_one_query() -> None:
+    session = AsyncMock()
+    result = MagicMock()
+    session.execute.return_value = result
+    result.scalars.return_value.all.return_value = [
+        Product(id=1, name="Филе", price=399, popularity=10, preview_image_url="/media/chicken.jpg"),
+        Product(id=2, name="Фарш", price=185, popularity=9),
+    ]
+
+    products = await ProductRepository().get_dashboard_popular_products(session=session)
+
+    session.execute.assert_awaited_once()
+    assert [p.preview_image_url for p in products] == ["/media/chicken.jpg", None]
 
 
 def test_popular_products_rank_recent_valid_orders_for_selected_store() -> None:

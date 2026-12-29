@@ -197,13 +197,14 @@ async def get_admin_feedbacks(
     date_from: AwareDatetime | None = Query(default=None, description="Начало периода включительно"),
     date_to: AwareDatetime | None = Query(default=None, description="Конец периода, не включая эту отметку времени"),
     with_photos: bool = False,
+    feedback_id: DatabaseId | None = None,
 ) -> FeedbackListResponse:
     return await feedback_service.get_all_feedbacks(
         session=session,
         feedback_repository=feedback_repository,
         status=status_filter,
         page=page, limit=limit,
-        q=q, subject=subject, date_from=date_from, date_to=date_to, with_photos=with_photos,
+        q=q, subject=subject, date_from=date_from, date_to=date_to, with_photos=with_photos, feedback_id=feedback_id,
     )
 
 

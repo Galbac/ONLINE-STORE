@@ -139,10 +139,16 @@ class ProductService:
         category_id: int | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        q: str | None = None,
+        include_unavailable: bool = False,
     ) -> ProductFacetsResponse:
         query_dict = {"category_id": category_id, "store_id": store_id}
         if has_discount:
             query_dict["has_discount"] = True
+        if q is not None:
+            query_dict["q"] = q
+        if include_unavailable:
+            query_dict["include_unavailable"] = True
         query_hash = build_query_hash(query_dict)
         cached_facets = await product_cache_service.get_facets(
             redis_service=redis_service,
@@ -164,6 +170,8 @@ class ProductService:
             category_ids=category_ids,
             has_discount=has_discount,
             store_id=store_id,
+            q=q,
+            include_unavailable=include_unavailable,
         )
         await product_cache_service.set_facets(
             redis_service=redis_service,

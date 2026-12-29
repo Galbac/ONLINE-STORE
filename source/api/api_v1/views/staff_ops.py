@@ -31,7 +31,7 @@ from source.schemas.pydantic.order import (
     CourierOrderListResponse,
 )
 from source.services.loyalty import LoyaltyService
-from source.services.notifications import TelegramNotificationService, customer_notification_enabled
+from source.services.notifications import TelegramNotificationService, customer_notification_enabled, order_notice
 from source.services.web_push import WebPushService
 from source.services.order_cache import OrderCacheService
 from source.services.admin_order_cache import AdminOrderCacheService
@@ -90,8 +90,11 @@ async def get_orders_for_assembly(
     order_repository: FromDishka[OrderRepository] = None,
     page: PaginationPage = 1,
     limit: PaginationLimit = 20,
+    order_id: DatabaseId | None = None,
 ) -> AdminOrderListResponse:
     conditions = [Order.status.in_(["paid", "confirmed", "assembling"])]
+    if order_id is not None:
+        conditions.append(Order.id == order_id)
     if getattr(current_user, "assigned_pickup_point_id", None) is not None:
         conditions.append(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
 
@@ -154,13 +157,14 @@ async def start_order_assembly(
         comment="Сборщик начал комплектовать заказ",
         changed_by=current_user.id,
     )
+    title, message = order_notice(order, order.status)
     notify_customer = await customer_notification_enabled(session=session, event="order_status")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status", title=f"Заказ {order.order_number}: сборка началась", message="Собираем ваш заказ.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status", title=title, message=message)
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
-        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number}: сборка началась", body="Собираем ваш заказ.", url=f"/profile/orders/{order.id}")
+        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=title, body=message, url=f"/profile/orders/{order.id}")
     return AdminOrderStatusResponse(
         id=order.id,
         order_number=order.order_number,
@@ -214,8 +218,7 @@ async def complete_order_assembly(
         comment="Заказ полностью собран и упакован",
         changed_by=current_user.id,
     )
-    title = "Заказ готов к самовывозу" if order.delivery_type == "pickup" else "Заказ собран"
-    message = f"Заказ {order.order_number} собран." if order.delivery_type != "pickup" else f"Заказ {order.order_number} собран и ждёт вас в пункте выдачи."
+    title, message = order_notice(order, order.status)
     notify_customer = await customer_notification_enabled(session=session, event="order_status")
     if notify_customer and notification_repository is not None:
         await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status", title=title, message=message)
@@ -239,11 +242,14 @@ async def get_courier_orders_queue(
     order_repository: FromDishka[OrderRepository] = None,
     page: PaginationPage = 1,
     limit: PaginationLimit = 20,
+    order_id: DatabaseId | None = None,
 ) -> CourierOrderListResponse:
     conditions = [
         Order.delivery_type == "delivery",
         Order.status.in_(["assembled", "delivering", "in_delivery"]),
     ]
+    if order_id is not None:
+        conditions.append(Order.id == order_id)
     if getattr(current_user, "assigned_pickup_point_id", None) is not None:
         conditions.append(Order.fulfilling_store_id == current_user.assigned_pickup_point_id)
 
@@ -325,13 +331,14 @@ async def take_order_delivery(
         comment=f"Курьер {current_user.name} забрал заказ в доставку",
         changed_by=current_user.id,
     )
+    title, message = order_notice(order, order.status)
     notify_customer = await customer_notification_enabled(session=session, event="delivery")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=f"Курьер в пути с заказом {order.order_number}", message=f"Курьер {current_user.name} выехал к вам.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=title, message=message)
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
-        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Курьер в пути с заказом {order.order_number}", body=f"Курьер {current_user.name} выехал к вам.", url=f"/profile/orders/{order.id}")
+        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=title, body=message, url=f"/profile/orders/{order.id}")
 
     if notify_customer and telegram_service is not None:
         user = await session.get(User, order.user_id)
@@ -414,14 +421,15 @@ async def mark_order_delivered(
         session=session, loyalty_repository=loyalty_repository, commiter=commiter, order=order,
         settings_repository=settings_repository,
     )
+    title, message = order_notice(order, order.status)
     notify_customer = await customer_notification_enabled(session=session, event="delivery")
     if notify_customer and notification_repository is not None:
-        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=f"Заказ {order.order_number} доставлен", message=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.")
+        await notification_repository.create(session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="delivery", title=title, message=message)
 
     await commiter.commit()
     await _invalidate_operation_caches(order, redis_service, order_cache_service, admin_order_cache_service, profile_cache_service)
     if notify_customer and web_push_service is not None and push_subscription_repository is not None:
-        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=f"Заказ {order.order_number} доставлен", body=f"Заказ доставлен. Начислено бонусов: {cashback_amount}.", url=f"/profile/orders/{order.id}")
+        await web_push_service.send_to_user(session=session, push_subscription_repository=push_subscription_repository, user_id=order.user_id, title=title, body=message, url=f"/profile/orders/{order.id}")
 
     if notify_customer and telegram_service is not None:
         user = await session.get(User, order.user_id)
@@ -453,6 +461,9 @@ async def export_orders_csv(
     session: FromDishka[AsyncSession] = None,
 ) -> Response:
     stmt = select(Order).order_by(desc(Order.created_date)).limit(1000)
+    store_id = getattr(current_user, "assigned_pickup_point_id", None)
+    if store_id is not None:
+        stmt = stmt.where(Order.fulfilling_store_id == store_id)
     result = await session.execute(stmt)
     orders = list(result.scalars().all())
 

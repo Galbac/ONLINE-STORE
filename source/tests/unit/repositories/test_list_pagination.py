@@ -36,6 +36,23 @@ async def test_staff_queue_pages_past_first_hundred_in_assigned_store(view):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("view", [get_orders_for_assembly, get_courier_orders_queue])
+async def test_staff_queue_detail_keeps_store_and_status_filters(view):
+    rows = Mock()
+    rows.scalars.return_value.all.return_value = []
+    session = SimpleNamespace(scalar=AsyncMock(return_value=0), execute=AsyncMock(return_value=rows))
+    result = await view.__dishka_orig_func__(
+        current_user=SimpleNamespace(assigned_pickup_point_id=7), session=session, order_id=42,
+    )
+    assert result.items == []
+    for query in (session.scalar, session.execute):
+        statement = query.await_args.args[0].compile(dialect=postgresql.dialect())
+        assert "orders.id =" in str(statement) and 42 in statement.params.values()
+        assert "orders.fulfilling_store_id =" in str(statement) and 7 in statement.params.values()
+        assert "orders.status IN" in str(statement)
+
+
+@pytest.mark.asyncio
 async def test_review_summary_covers_all_approved_reviews_even_on_empty_page():
     stats, rows = Mock(), Mock()
     stats.one.return_value = (23, 4.26)

@@ -1,4 +1,5 @@
 from datetime import date
+from uuid import uuid4
 from pydantic import ValidationError
 from source.utils.validation import format_pydantic_validation_error
 
@@ -56,6 +57,8 @@ router = APIRouter(tags=["profile"], dependencies=[Depends(select_store_context)
 async def _invalidate_address_views_after_commit(
     *, redis_service: RedisService, profile_cache_service: ProfileCacheService, user_id: int,
 ) -> None:
+    # Fence off reads that started before commit and could finish after invalidation.
+    await redis_service.set(profile_cache_service.address_version_key(user_id), uuid4().hex, ttl_seconds=86400)
     await profile_cache_service.invalidate_addresses(redis_service=redis_service, user_id=user_id)
     await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user_id)
     await redis_service.delete_by_pattern(f"admin:users:detail:*:{user_id}")

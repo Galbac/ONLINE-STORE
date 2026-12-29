@@ -281,6 +281,8 @@ class FakeProductRepository:
         category_ids: set[int] | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        q: str | None = None,
+        include_unavailable: bool = False,
     ):
         self.category_ids = category_ids
         return ProductFacetsResponse(

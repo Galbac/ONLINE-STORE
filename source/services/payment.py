@@ -13,7 +13,7 @@ from source.repositories.settings import SettingsRepository
 from source.services.notification_cache import NotificationCacheService
 from source.services.one_c import OneCIntegrationService
 from source.config.logging import logger
-from source.services.notifications import customer_notification_enabled
+from source.services.notifications import customer_notification_enabled, order_notice
 
 from source.config.settings import settings
 from source.utils.validation import validate_no_null_characters
@@ -599,6 +599,8 @@ class PaymentService:
                 yookassa_secret_key=yookassa_secret_key,
                 payment_id=payment.id,
             )
+            # An unpaid placeholder may predate a change of provider in the admin panel.
+            payment.provider = provider
             payment = await payment_repository.update_provider_data(
                 session=session,
                 payment=payment,
@@ -622,10 +624,10 @@ class PaymentService:
                     )
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
+                    title, message = order_notice(order, "paid")
                     await notification_repository.create(
                         session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
-                        title=f"Оплата заказа {order.order_number} прошла",
-                        message=f"Получена оплата {order.final_price} ₽.",
+                        title=title, message=message,
                     )
             await commiter.commit()
         except Exception as error:
@@ -795,10 +797,10 @@ class PaymentService:
                     if provider_status.status == "paid":
                         await OneCIntegrationService().mark_order_pending_sync(order=order)
                         if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
+                            title, message = order_notice(order, "paid")
                             await notification_repository.create(
                                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
-                                title=f"Оплата заказа {order.order_number} прошла",
-                                message=f"Получена оплата {order.final_price} ₽.",
+                                title=title, message=message,
                             )
                         payment_settled = True
                     await commiter.commit()
@@ -917,10 +919,10 @@ class PaymentService:
                     )
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
+                    title, message = order_notice(order, "paid")
                     await notification_repository.create(
                         session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
-                        title=f"Оплата заказа {order.order_number} прошла",
-                        message=f"Получена оплата {order.final_price} ₽.",
+                        title=title, message=message,
                     )
             await commiter.commit()
         except (

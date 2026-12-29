@@ -1,16 +1,18 @@
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from redis.exceptions import RedisError
 from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.api.dependencies import get_current_user, require_permission, select_explicit_store
 from source.common.commiter import Commiter
+from source.config.logging import logger
 from source.config.settings import settings
 from source.db.models.admin_audit_log import AdminAuditLog
 from source.db.models.mobile_push import PushDevice, PushJob, PushPolicy
@@ -18,6 +20,7 @@ from source.db.models.refresh_token import RefreshToken
 from source.db.models.user import User
 from source.schemas.pydantic.constraints import DatabaseId
 from source.services.mobile_push import public_image
+from source.services.redis import RedisService
 from source.services.web_push import WebPushService
 
 router = APIRouter(tags=["push-notifications"])
@@ -107,6 +110,7 @@ class PushDashboard(BaseModel):
     devices: int
     browsers: int
     audience: int
+    customers: int
     pending: int
     sent: int
     failed: int
@@ -125,7 +129,9 @@ async def push_dashboard(
                 text("""
         SELECT count(device_id) devices,count(subscription_id) browsers,
         count(*) FILTER(WHERE marketing_consent AND role='customer' AND
-         ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))) audience
+         ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))) audience,
+        count(DISTINCT user_id) FILTER(WHERE marketing_consent AND role='customer' AND
+         ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))) customers
         FROM push_targets"""),
                 channels,
             )
@@ -177,8 +183,19 @@ class Campaign(BaseModel):
     request_id: UUID
     title: str = Field(min_length=1, max_length=65)
     body: str = Field(min_length=1, max_length=180)
+    destination: Literal["home", "message", "catalog", "discounts", "cart", "loyalty", "product"] | None = None
     product_id: DatabaseId | None = None
     image: str | None = Field(default=None, max_length=1000, pattern=r"^(https://|/media/)[^\s]+$")
+
+    @model_validator(mode="after")
+    def check_destination(self):
+        if self.destination is None:
+            self.destination = "product" if self.product_id is not None else "home"
+        if (self.destination == "product") != (self.product_id is not None):
+            raise ValueError("Выберите товар для перехода или уберите его из рассылки")
+        if "\x00" in self.title or "\x00" in self.body:
+            raise ValueError("Недопустимый символ в тексте уведомления")
+        return self
 
 
 class CampaignResult(BaseModel):
@@ -186,8 +203,12 @@ class CampaignResult(BaseModel):
     image: str | None
 
 
-async def enqueue_campaign(session, current_user, body, *, test):
-    image, url = body.image, "/"
+async def enqueue_campaign(session, current_user, body, *, test, inbox_users=None):
+    image = body.image
+    url = {
+        "home": "/", "catalog": "/catalog", "discounts": "/catalog?has_discount=true",
+        "cart": "/cart", "loyalty": "/profile/loyalty", "message": "/profile/notifications",
+    }.get(body.destination)
     if body.product_id:
         product = (
             await session.execute(
@@ -210,36 +231,50 @@ async def enqueue_campaign(session, current_user, body, *, test):
     if not any(channels.values()):
         raise HTTPException(503, "FCM и Web Push не настроены")
     kind = "test" if test else "campaign"
+    event = f"{kind}:{body.request_id}"
+    # Retrying the same request must not create another message or add recipients.
+    await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:event, 0))"), {"event": event})
+    if await session.scalar(select(PushJob.id).where(PushJob.event == event).limit(1)):
+        return CampaignResult(queued=0, image=image)
+    if test:
+        url = "/admin/notifications/settings"
+    personal = not test and body.destination == "message"
     result = await session.execute(
         text("""
+        WITH targets AS MATERIALIZED (
+          SELECT user_id,device_id,subscription_id FROM push_targets
+          WHERE ((:test AND user_id=:uid) OR (NOT :test AND role='customer' AND marketing_consent))
+          AND ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))
+        ), inbox AS (
+          INSERT INTO notifications(user_id,type,title,message,created_date,updated_date)
+          SELECT DISTINCT user_id,'campaign',:title,:body,now(),now() FROM targets WHERE :personal
+          RETURNING id,user_id
+        )
         INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url,image)
-        SELECT user_id,device_id,subscription_id,:event,:kind,:title,:body,:url,:image FROM push_targets
-        WHERE ((:test AND user_id=:uid) OR (NOT :test AND role='customer' AND marketing_consent))
-        AND ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))
-        ON CONFLICT DO NOTHING
+        SELECT t.user_id,t.device_id,t.subscription_id,:event,:kind,:title,:body,
+               CASE WHEN i.id IS NULL THEN :url ELSE '/profile/notifications?notice='||i.id END,:image
+        FROM targets t LEFT JOIN inbox i ON i.user_id=t.user_id
+        ON CONFLICT DO NOTHING RETURNING user_id
     """),
         dict(
-            event=f"{kind}:{body.request_id}",
-            kind=kind,
-            title=body.title,
-            body=body.body,
-            image=image,
-            url=url,
-            test=test,
-            uid=current_user.id,
-            **channels,
+            event=event, kind=kind, title=body.title, body=body.body, image=image,
+            url=url, test=test, uid=current_user.id, personal=personal, **channels,
         ),
     )
+    queued = result.scalars().all()
+    if personal and inbox_users is not None:
+        inbox_users.update(queued)
     session.add(
         AdminAuditLog(
             user_id=current_user.id,
             login=current_user.email or str(current_user.id),
             event=f"push_{kind}",
             status="success",
-            details={"request_id": str(body.request_id), "queued": result.rowcount, "product_id": body.product_id},
+            details={"request_id": str(body.request_id), "queued": len(queued), "product_id": body.product_id,
+                     "destination": body.destination, "recipients": len(set(queued))},
         )
     )
-    return CampaignResult(queued=result.rowcount, image=image)
+    return CampaignResult(queued=len(queued), image=image)
 
 
 @router.post("/admin/notifications/push/campaign", status_code=202)
@@ -248,10 +283,21 @@ async def send_campaign(
     body: Campaign,
     current_user: User = Depends(require_permission("admin:notifications:update")),
     session: FromDishka[AsyncSession] = None,
+    redis_service: FromDishka[RedisService] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> CampaignResult:
-    result = await enqueue_campaign(session, current_user, body, test=False)
+    inbox_users: set[int] = set()
+    result = await enqueue_campaign(session, current_user, body, test=False, inbox_users=inbox_users)
     await commiter.commit()
+    if inbox_users:
+        try:
+            await redis_service.set_many(
+                {f"notifications:version:{uid}": uuid4().hex for uid in inbox_users},
+                ttl_seconds=max(3600, settings.notifications.cache_ttl_seconds * 2),
+            )
+        except (RedisError, OSError) as error:
+            # The messages and delivery jobs are already committed.
+            logger.warning("Campaign queued, inbox cache refresh failed: %s", type(error).__name__)
     return result
 
 

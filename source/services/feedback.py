@@ -86,10 +86,11 @@ class FeedbackService:
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         with_photos: bool = False,
+        feedback_id: int | None = None,
     ) -> FeedbackListResponse:
         feedbacks, counts, topics = await feedback_repository.get_all(
             session=session, status=status, page=page, limit=limit, q=q, subject=subject,
-            date_from=date_from, date_to=date_to, with_photos=with_photos,
+            date_from=date_from, date_to=date_to, with_photos=with_photos, feedback_id=feedback_id,
         )
         total = counts.get(status, 0) if status else sum(counts.values())
         return FeedbackListResponse(

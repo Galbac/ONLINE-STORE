@@ -99,6 +99,7 @@ class FeedbackPageRequest(BaseModel):
 
 
 class StaffFeedbackPageRequest(FeedbackPageRequest):
+    feedback_id: DatabaseId | None = None
     status: str | None = Field(default=None, pattern="^(new|in_progress|resolved)$")
     q: str | None = Field(default=None, max_length=300)
     subject: str | None = Field(default=None, max_length=255)

@@ -1,6 +1,7 @@
 from decimal import Decimal
 import re
 from datetime import datetime
+from typing import Annotated
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import Depends, APIRouter, HTTPException, Path, Query, Response, status
@@ -65,13 +66,18 @@ router = APIRouter(tags=["products"], dependencies=[Depends(select_store_context
     "/products/facets",
     response_model=ProductFacetsResponse,
     status_code=status.HTTP_200_OK,
-    responses={404: {"description": "Категория не найдена"}},
+    responses={
+        400: {"description": "Некорректный поисковый запрос"},
+        404: {"description": "Категория не найдена"},
+    },
 )
 @inject
 async def get_product_facets(
     category_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     store_id: DatabaseId | None = Query(default=None, ge=1, le=2**63 - 1),
     has_discount: bool = Query(default=False),
+    q: Annotated[str | None, Query(max_length=settings.products.search_max_query_length)] = None,
+    include_unavailable: bool = False,
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
     product_service: FromDishka[ProductService] = None,
@@ -87,6 +93,8 @@ async def get_product_facets(
             product_repository=product_repository,
             category_repository=category_repository,
             category_id=category_id,
+            q=_normalize_required_search_query(q) if q is not None else None,
+            include_unavailable=include_unavailable,
             has_discount=has_discount,
             store_id=store_id or session.info.get("store_id"),
         )

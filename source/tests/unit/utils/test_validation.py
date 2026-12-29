@@ -7,6 +7,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from main import validation_exception_handler
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, ProductQuantity
+from source.utils.user_profile import validate_email
 from source.utils.validation import format_validation_error_message
 
 
@@ -75,3 +76,5 @@ def test_invalid_email_explains_the_part_to_correct(email, reason):
     with pytest.raises(ValidationError) as error:
         TypeAdapter(EmailStr).validate_python(email)
     assert reason in format_validation_error_message(error.value.errors()[0]["msg"])
+    with pytest.raises(ValueError, match=reason):
+        validate_email(email)

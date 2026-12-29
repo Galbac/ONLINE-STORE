@@ -40,6 +40,7 @@ class AdminRecentOrderResponse(BaseModel):
 class AdminPopularProductResponse(BaseModel):
     id: int
     name: str
+    preview_image_url: str | None = None
     price: Decimal
     popularity: int
 

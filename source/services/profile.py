@@ -259,6 +259,7 @@ class ProfileService:
         if cached_summary is not None:
             return cached_summary
 
+        address_version = await redis_service.get(profile_cache_service.address_version_key(user_id))
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
@@ -309,6 +310,7 @@ class ProfileService:
             recent_orders=recent_orders,
         )
         await profile_cache_service.set_summary(
+            address_version=address_version,
             redis_service=redis_service,
             user_id=user.id,
             response=response,
@@ -509,6 +511,7 @@ class ProfileService:
         if cached_addresses is not None:
             return cached_addresses
 
+        address_version = await redis_service.get(profile_cache_service.address_version_key(user_id))
         user = await user_repository.get_by_id(session=session, user_id=user_id)
         if user is None:
             raise CurrentUserNotFoundError
@@ -534,6 +537,7 @@ class ProfileService:
             offset=query.offset,
         )
         await profile_cache_service.set_addresses(
+            address_version=address_version,
             redis_service=redis_service,
             user_id=user.id,
             include_deleted=query.include_deleted,

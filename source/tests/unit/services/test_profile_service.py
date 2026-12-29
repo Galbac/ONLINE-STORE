@@ -61,6 +61,12 @@ class FakeRedisService:
         if ttl_seconds is not None:
             self.ttls[key] = ttl_seconds
 
+    async def set_if_version_matches(self, key, value, *, version_key, version, ttl_seconds):
+        if self.values.get(version_key) != version:
+            return False
+        await self.set(key, value, ttl_seconds=ttl_seconds)
+        return True
+
     async def delete(self, key: str) -> None:
         self.deleted.append(key)
         self.values.pop(key, None)
@@ -1315,6 +1321,28 @@ async def test_get_profile_addresses_with_invalid_access_token() -> None:
         await resolve_access_token(authorization="Bearer invalid-token", redis_service=FakeRedisService())
 
     assert exc_info.value.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("load", "cache_key"), [
+    (execute_get_user_addresses, "profile:addresses:1:include_deleted:false:limit:50:offset:0"),
+    (execute_get_profile_summary, "profile:summary:1"),
+])
+async def test_late_address_read_cannot_repopulate_cache_after_commit(load, cache_key) -> None:
+    redis_service = FakeRedisService()
+
+    class ConcurrentUpdate(FakeAddressRepository):
+        async def count_by_user_id(self, **kwargs):
+            total = await super().count_by_user_id(**kwargs)
+            await redis_service.set("profile:address-change:1", "new")
+            return total
+
+    kwargs = dict(user_repository=FakeUserRepository(build_user()), redis_service=redis_service)
+    await load(address_repository=ConcurrentUpdate(), **kwargs)
+    assert cache_key not in redis_service.values
+
+    await load(address_repository=FakeAddressRepository(addresses=[]), **kwargs)
+    assert cache_key in redis_service.values
 
 
 @pytest.mark.asyncio

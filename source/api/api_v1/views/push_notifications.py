@@ -3,7 +3,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from secrets import compare_digest
 
-from source.api.dependencies import get_current_user, require_admin_or_manager
+from source.api.dependencies import get_current_user, require_permission
 from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.repositories.push_subscription import PushSubscriptionRepository
@@ -217,7 +217,7 @@ async def send_test_push(
 @inject
 async def broadcast_push(
     body: SendPushNotificationRequest = Body(...),
-    current_user: User = Depends(require_admin_or_manager),
+    current_user: User = Depends(require_permission("admin:notifications:update")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
     push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,

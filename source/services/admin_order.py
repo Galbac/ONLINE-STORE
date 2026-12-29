@@ -84,6 +84,12 @@ class AdminOrderService:
         "ready_for_pickup",
     }
 
+    @staticmethod
+    def _check_store(user, order) -> None:
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        if order is None or (store_id is not None and order.fulfilling_store_id != store_id):
+            raise OrderNotFoundError
+
     def _check_read_permission(self, *, user, permission_service) -> None:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -159,7 +165,9 @@ class AdminOrderService:
         normalized_query = query.model_copy(
             update={"q": normalize_search_query(query.q) if query.q is not None else None},
         )
-        query_hash = build_query_hash(normalized_query.model_dump())
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        scope = {"store_id": store_id} if store_id is not None else {}
+        query_hash = build_query_hash({**normalized_query.model_dump(), **scope})
         cached_orders = await order_cache_service.get_admin_list(
             redis_service=redis_service,
             query_hash=query_hash,
@@ -167,8 +175,8 @@ class AdminOrderService:
         if cached_orders is not None:
             return cached_orders
 
-        items = await order_repository.admin_get_list(session=session, query=normalized_query)
-        total = await order_repository.admin_count(session=session, query=normalized_query)
+        items = await order_repository.admin_get_list(session=session, query=normalized_query, **scope)
+        total = await order_repository.admin_count(session=session, query=normalized_query, **scope)
         response = AdminOrderListResponse.build(
             items=items,
             total=total,
@@ -203,10 +211,12 @@ class AdminOrderService:
     ) -> AdminOrderDetailResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
-        cached_order = await order_cache_service.get_admin_detail(
-            redis_service=redis_service,
-            order_id=order_id,
-        )
+        cached_order = None
+        if getattr(user, "assigned_pickup_point_id", None) is None:
+            cached_order = await order_cache_service.get_admin_detail(
+                redis_service=redis_service,
+                order_id=order_id,
+            )
         if (
             cached_order is not None
             and (cached_order.payment is None or "refundable_amount" in cached_order.payment.model_fields_set)
@@ -216,8 +226,7 @@ class AdminOrderService:
             return cached_order
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
 
         order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
@@ -314,8 +323,7 @@ class AdminOrderService:
         self._check_update_status_permission(user=user, permission_service=permission_service)
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
         if data.status == "cancelled" and order.status != "cancelled":
             raise OrderStatusTransitionError
 
@@ -425,8 +433,7 @@ class AdminOrderService:
             raise EmptyOrderUpdateError
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
         if order.status not in self._editable_statuses:
             raise OrderUpdateNotAllowedError
 
@@ -502,8 +509,7 @@ class AdminOrderService:
         self._check_confirm_permission(user=user, permission_service=permission_service)
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
         can_confirm_unpaid_on_delivery = (
             order.status == "pending_payment"
             and order.payment_method == "on_delivery"
@@ -605,8 +611,7 @@ class AdminOrderService:
         self._check_cancel_permission(user=user, permission_service=permission_service)
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
         if order.status == "cancelled":
             raise OrderAlreadyCancelledError
         if order.status in {"delivered", "completed"}:
@@ -761,8 +766,7 @@ class AdminOrderService:
             raise OneCIntegrationDisabledError
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id, for_update=True)
-        if order is None:
-            raise OrderNotFoundError
+        self._check_store(user, order)
         if order.sync_status == "synced" and not data.force:
             raise OrderAlreadySyncedError
 

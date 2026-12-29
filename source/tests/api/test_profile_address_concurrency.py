@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -34,14 +35,21 @@ async def address_database():
     user_id = None
     try:
         async with factory() as session:
-            user = User(
-                name="Address concurrency regression",
-                phone="+7996" + str(uuid4().int % 10**7).zfill(7),
-                password_hash="audit-unused-password",
-            )
-            session.add(user)
+            for _ in range(5):
+                user_id = await session.scalar(
+                    insert(User)
+                    .values(
+                        name="Address concurrency regression",
+                        phone="+7996" + str(uuid4().int % 10**7).zfill(7),
+                        password_hash="audit-unused-password",
+                    )
+                    .on_conflict_do_nothing(index_elements=[User.phone])
+                    .returning(User.id)
+                )
+                if user_id is not None:
+                    break
+            assert user_id is not None, "Не удалось подобрать свободный тестовый номер"
             await session.commit()
-            user_id = user.id
         yield factory, user_id
     finally:
         if user_id is not None:

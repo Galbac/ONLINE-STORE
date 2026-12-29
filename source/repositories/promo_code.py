@@ -13,7 +13,7 @@ from source.utils.search import text_matches
 
 class PromoCodeRepository:
     async def app_coupons(
-        self, *, session: AsyncSession, user_id: int, used: bool, page: int, limit: int,
+        self, *, session: AsyncSession, user_id: int, used: bool, page: int, limit: int, coupon_id: int | None = None,
     ) -> tuple[list[PromoCode], int]:
         usage = select(func.count(PromoCodeUsage.id)).where(
             PromoCodeUsage.promo_code_id == PromoCode.id, PromoCodeUsage.status != "cancelled",
@@ -24,6 +24,8 @@ class PromoCodeRepository:
             PromoCode.show_in_app.is_(True), PromoCode.is_deleted.is_(False),
             PromoCode.is_active.is_(True), enabled.is_not(False),
         )
+        if coupon_id is not None:
+            query = query.where(PromoCode.id == coupon_id)
         if used:
             query = query.where(mine > 0)
         else:

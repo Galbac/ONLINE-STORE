@@ -31,6 +31,25 @@ class RedisService:
                 pipeline.set(key, value, ex=ttl_seconds)
             await pipeline.execute()
 
+    async def set_if_version_matches(
+        self,
+        key: str,
+        value: str,
+        *,
+        version_key: str,
+        version: bytes | str | None,
+        ttl_seconds: int,
+    ) -> bool:
+        return bool(await self._redis.eval("""
+            if (redis.call('GET', KEYS[2]) or '') ~= ARGV[2] then return 0 end
+            if tonumber(ARGV[3]) <= 0 then
+                redis.call('DEL', KEYS[1])
+                return 0
+            end
+            redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+            return 1
+        """, 2, key, version_key, value, version or "", ttl_seconds))
+
     async def consume_if_equal(self, key: str, expected: str) -> bool:
         return bool(await self._redis.eval("""
             if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end

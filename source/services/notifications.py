@@ -33,6 +33,58 @@ from source.utils.order import get_order_status_label
 from source.repositories.notification import NotificationSettingsRepository
 
 
+def _order_notice_url(order, notice) -> str:
+    order_id = getattr(order, "id", None)
+    if not order_id:
+        return "/profile/orders"
+    path = f"/profile/orders/{order_id}"
+    notice_id = getattr(notice, "id", None)
+    return f"{path}?notice={notice_id}" if isinstance(notice_id, int) and notice_id > 0 else path
+
+
+def order_notice(order, status: str) -> tuple[str, str]:
+    number = f"Заказ {order.order_number}"
+    pickup = getattr(order, "delivery_type", None) == "pickup"
+    method = "Самовывоз" if pickup else "Доставка"
+    total = getattr(order, "final_price", None)
+    amount = "" if total is None else f" · {total} ₽".replace(".", ",")
+    if status in {"new", "created", "pending_payment"}:
+        if (status == "pending_payment" or getattr(order, "payment_method", None) in {"online", "sbp"}) and (
+            getattr(order, "payment_status", None) in {"unpaid", "failed", "cancelled", "canceled"}
+        ):
+            return f"{number} ждёт оплаты", f"{method}{amount}. Откройте заказ, чтобы оплатить его."
+        return f"{number} оформлен", f"{method}{amount}. Магазин проверит наличие и подтвердит заказ."
+    if status in {"pending", "awaiting_confirmation", "processing", "in_progress"}:
+        return f"{number} на проверке", f"{method}{amount}. Магазин проверяет наличие товаров."
+    if status == "confirmed":
+        return f"{number} подтверждён", f"{method}{amount}. Следующий этап — сборка заказа."
+    if status == "paid":
+        return f"Оплата получена · {order.order_number}", f"{number}{amount}. Способ получения — {method.lower()}."
+    if status == "refund":
+        return f"Возврат по заказу {order.order_number} оформлен", (
+            "Статус возврата можно посмотреть в заказе. Срок зачисления зависит от вашего банка."
+        )
+    if status == "assembling":
+        return f"Собираем заказ {order.order_number}", (
+            "Дождитесь сообщения о готовности, прежде чем идти в магазин." if pickup
+            else "После сборки передадим продукты курьеру."
+        )
+    if status == "assembled":
+        return f"{number} собран", (
+            "Заказ ещё готовят к выдаче. Сообщим, когда можно будет забрать." if pickup
+            else "Товары упакованы. Следующий этап — передача курьеру."
+        )
+    if status == "ready_for_pickup":
+        return f"{number} готов к выдаче", "Заберите продукты в магазине. Адрес и время самовывоза — в заказе."
+    if status in {"in_delivery", "delivering"}:
+        return f"Курьер уже в пути{amount}", f"Курьер везёт заказ {order.order_number}. Будьте на связи."
+    if status in {"completed", "delivered", "done"}:
+        return (f"{number} выдан" if pickup else f"{number} доставлен"), f"{method}{amount}. Состав покупки — в заказе."
+    if status in {"cancelled", "canceled"}:
+        return f"{number} отменён", f"{method}{amount}. Откройте заказ, чтобы проверить оплату и причину отмены."
+    return f"{number} · {get_order_status_label(status)}", f"{method}{amount}. Откройте историю заказа."
+
+
 async def customer_notification_enabled(*, session, event: Literal["order_created", "order_status", "payment", "delivery"]) -> bool:
     if session is None:
         return True
@@ -387,6 +439,7 @@ class NotificationService:
         redis_service,
         user,
         notification_id: int,
+        order_id: int | None = None,
         notification_repository,
         notification_cache_service,
     ) -> NotificationResponse:
@@ -398,6 +451,8 @@ class NotificationService:
             raise NotificationNotFoundError
         if notification.user_id != user.id:
             raise NotificationAccessDeniedError
+        if order_id is not None and notification.order_id != order_id:
+            raise NotificationNotFoundError
 
         notification = await notification_repository.mark_as_read(session=session, notification=notification)
         return NotificationResponse(
@@ -512,25 +567,24 @@ class NotificationService:
         if not await customer_notification_enabled(session=session, event="order_created"):
             await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
             return
+        title, message = order_notice(order, "created")
+        notice = None
         if session is not None and notification_repository is not None:
-            await notification_repository.create(
+            notice = await notification_repository.create(
                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
-                title=f"Заказ {order.order_number} оформлен",
-                message=f"Заказ принят. Сумма: {order.final_price} ₽.",
+                title=title, message=message,
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_created_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title=f"Заказ {order.order_number} оформлен! 🎉",
-                body="Заказ оформлен. Статус оплаты и получения доступен в личном кабинете.",
-                url=target_url,
+                title=title,
+                body=message,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_order_cancelled(
@@ -547,25 +601,25 @@ class NotificationService:
         if not await customer_notification_enabled(session=session, event="order_status"):
             await telegram_service.notify_admin_order_cancelled(order_number=order.order_number, user_id=order.user_id)
             return
+        title, message = order_notice(order, "cancelled")
+        notice = None
         if session is not None and notification_repository is not None:
-            await notification_repository.create(
+            notice = await notification_repository.create(
                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
-                title=f"Заказ {order.order_number} отменён",
-                message=(f"Причина: {order.cancel_reason}" if getattr(order, "cancel_reason", None) else "Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата."),
+                title=title,
+                message=f"Причина: {order.cancel_reason}" if getattr(order, "cancel_reason", None) else message,
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_cancelled_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_order_cancelled(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title=f"Заказ {order.order_number} отменен",
-                body="Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата.",
-                url=target_url,
+                title=title,
+                body=message,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_order_status_changed(
@@ -582,10 +636,9 @@ class NotificationService:
         event = "delivery" if order.status in {"delivering", "in_delivery", "delivered"} else "order_status"
         if not await customer_notification_enabled(session=session, event=event):
             return
-        title = f"Статус заказа {order.order_number} изменён"
+        title, message = order_notice(order, order.status)
         status_label = get_order_status_label(order.status)
-        message = f"Новый статус заказа {order.order_number}: {status_label}"
-        await notification_repository.create(
+        notice = await notification_repository.create(
             session=session,
             user_id=order.user_id,
             order_id=getattr(order, "id", None),
@@ -606,33 +659,13 @@ class NotificationService:
             status=order.status,
         )
         if web_push_service is not None and push_subscription_repository is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
-
-            status_str = str(getattr(order, "status", "")).lower()
-            if status_str in {"in_delivery", "delivering"}:
-                push_title = "Курьер уже в пути к вам! 🚴"
-                push_body = f"Курьер везёт заказ {order.order_number}. Следите за статусом в личном кабинете."
-            elif "deliv" in status_str and "ed" in status_str:
-                push_title = f"Заказ {order.order_number} доставлен! 🍏"
-                push_body = "Приятного аппетита! Будем рады вашей оценке заказа в приложении."
-            elif "pickup" in status_str or "ready" in status_str:
-                push_title = f"Заказ {order.order_number} готов к выдаче! 📦"
-                push_body = "Ваш заказ собран и ожидает вас в пункте самовывоза."
-            elif "assembly" in status_str:
-                push_title = f"Сборка заказа {order.order_number} 🛍"
-                push_body = "Собираем самые свежие продукты для вашего заказа."
-            else:
-                push_title = title
-                push_body = message
-
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title=push_title,
-                body=push_body,
-                url=target_url,
+                title=title,
+                body=message,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_order_confirmed(
@@ -648,9 +681,8 @@ class NotificationService:
     ) -> None:
         if not await customer_notification_enabled(session=session, event="order_status"):
             return
-        title = f"Заказ {order.order_number} подтверждён"
-        message = f"Ваш заказ {order.order_number} подтверждён."
-        await notification_repository.create(
+        title, message = order_notice(order, "confirmed")
+        notice = await notification_repository.create(
             session=session,
             user_id=order.user_id,
             order_id=getattr(order, "id", None),
@@ -666,15 +698,13 @@ class NotificationService:
             )
         await telegram_service.notify_order_confirmed(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=target_url,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_payment_success(
@@ -691,26 +721,24 @@ class NotificationService:
         if not await customer_notification_enabled(session=session, event="payment"):
             await telegram_service.notify_admin_payment_success(order_number=order.order_number, user_id=order.user_id)
             return
+        title, message = order_notice(order, "paid")
+        notice = None
         if session is not None and notification_repository is not None:
-            await notification_repository.create(
+            notice = await notification_repository.create(
                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
-                title=f"Оплата заказа {order.order_number} прошла",
-                message=f"Получена оплата {order.final_price} ₽.",
+                title=title, message=message,
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_payment_success_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_payment_success(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
-            amount_str = f" на сумму {order.total_amount} ₽" if getattr(order, "total_amount", None) else ""
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title="Оплата получена ✅",
-                body=f"Оплата{amount_str} по заказу {order.order_number} успешно завершена. Подробности доступны в заказе.",
-                url=target_url,
+                title=title,
+                body=message,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_refund_created(
@@ -727,25 +755,23 @@ class NotificationService:
         if not await customer_notification_enabled(session=session, event="payment"):
             await telegram_service.notify_admin_refund_created(order_number=order.order_number, user_id=order.user_id)
             return
+        title, message = order_notice(order, "refund")
+        notice = None
         if session is not None and notification_repository is not None:
-            await notification_repository.create(
+            notice = await notification_repository.create(
                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
-                title=f"Возврат по заказу {order.order_number} оформлен",
-                message="Средства поступят в соответствии со сроками вашего банка.",
+                title=title, message=message,
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_refund_created_email, session=session, email=order.customer_email, order_number=order.order_number)
         await telegram_service.notify_admin_refund_created(order_number=order.order_number, user_id=order.user_id)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
-            order_id = getattr(order, "id", None)
-            target_url = f"/profile/orders/{order_id}" if order_id else "/profile/orders"
             await web_push_service.send_to_user(
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title="Оформлен возврат средств",
-                body=f"По заказу {order.order_number} оформлен возврат. Средства поступят в соответствии со сроками вашего банка.",
-                url=target_url,
+                title=title, body=message,
+                url=_order_notice_url(order, notice),
             )
 
     async def notify_stock_replenished(
@@ -786,7 +812,7 @@ class NotificationService:
                     session=session,
                     push_subscription_repository=push_subscription_repository,
                     user_id=alert.user_id,
-                    title="Товар снова в наличии! 🥑",
+                    title="Товар снова в наличии",
                     body=f"«{product.name}» снова доступен для заказа.",
                     url=target_url,
                 )
@@ -811,8 +837,8 @@ class NotificationService:
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=user_id,
-                title="Начислены бонусы лояльности! 🎁",
-                body=f"Вам начислено +{points} бонусов {reason}. Используйте их при следующем заказе!",
+                title=f"Бонусы {reason} · +{points}",
+                body="Проверьте новый баланс и историю начислений в разделе бонусов.",
                 url="/profile/loyalty",
             )
 
@@ -833,8 +859,8 @@ class NotificationService:
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
-                title="Не удалось провести оплату ⚠️",
-                body=f"Оплата по заказу {order.order_number} не прошла. Пожалуйста, выберите другой способ оплаты в приложении.",
+                title=f"Заказ {order.order_number} не оплачен",
+                body="Платёж не прошёл. Проверьте статус платежа в заказе перед повторной оплатой.",
                 url=target_url,
             )
 
@@ -852,7 +878,7 @@ class NotificationService:
                 session=session,
                 push_subscription_repository=push_subscription_repository,
                 user_id=user_id,
-                title="Вы кое-что забыли в корзине 🛒",
-                body=f"Ваши свежие товары ({items_count} поз.) ждут вас. Завершите заказ, пока продукты есть в наличии!",
+                title="Заказ ещё не оформлен",
+                body=f"Позиций в корзине — {items_count}. Проверьте количество и выберите время получения.",
                 url="/cart",
             )

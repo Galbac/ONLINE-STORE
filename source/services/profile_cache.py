@@ -5,6 +5,10 @@ from source.services.redis import RedisService
 
 
 class ProfileCacheService:
+    @staticmethod
+    def address_version_key(user_id: int) -> str:
+        return f"profile:address-change:{user_id}"
+
     def _summary_key(self, user_id: int) -> str:
         return f"profile:summary:{user_id}"
 
@@ -36,11 +40,14 @@ class ProfileCacheService:
         redis_service: RedisService,
         user_id: int,
         response: ProfileSummaryResponse,
+        address_version: bytes | str | None,
         ttl_seconds: int,
     ) -> None:
-        await redis_service.set(
+        await redis_service.set_if_version_matches(
             self._summary_key(user_id),
             response.model_dump_json(),
+            version_key=self.address_version_key(user_id),
+            version=address_version,
             ttl_seconds=ttl_seconds,
         )
 
@@ -84,9 +91,10 @@ class ProfileCacheService:
         limit: int,
         offset: int,
         response: AddressListResponse,
+        address_version: bytes | str | None,
         ttl_seconds: int,
     ) -> None:
-        await redis_service.set(
+        await redis_service.set_if_version_matches(
             self._addresses_key(
                 user_id=user_id,
                 include_deleted=include_deleted,
@@ -94,6 +102,8 @@ class ProfileCacheService:
                 offset=offset,
             ),
             response.model_dump_json(),
+            version_key=self.address_version_key(user_id),
+            version=address_version,
             ttl_seconds=ttl_seconds,
         )
 

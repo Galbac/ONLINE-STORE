@@ -301,6 +301,7 @@ async def get_notifications(
 @inject
 async def mark_notification_as_read(
     notification_id: DatabaseId,
+    order_id: DatabaseId | None = None,
     current_user: User = Depends(get_current_user),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -317,6 +318,7 @@ async def mark_notification_as_read(
             redis_service=redis_service,
             user=current_user,
             notification_id=notification_id,
+            order_id=order_id,
             notification_repository=notification_repository,
             notification_cache_service=notification_cache_service,
         )

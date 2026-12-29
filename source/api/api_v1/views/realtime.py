@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from redis.asyncio import Redis
+from starlette.websockets import WebSocketState
 
 from source.api.api_v1.views.delivery import calculate_route, route_destination
 from source.api.api_v1.views.feedback import handle_support
@@ -32,6 +33,10 @@ async def identify(token, redis):
         return Audience(user.id, user.role, user.assigned_pickup_point_id), payload["exp"]
 
 
+def socket_closed(ws: WebSocket) -> bool:
+    return WebSocketState.DISCONNECTED in (ws.client_state, ws.application_state)
+
+
 async def publish(ws, client, token, redis, expiry):
     verified = time.monotonic()
     while True:
@@ -41,6 +46,9 @@ async def publish(ws, client, token, redis, expiry):
             await asyncio.sleep(0.25)
         except TimeoutError:
             pass
+        # The reader can finish before asyncio.wait cancels the writer.
+        if socket_closed(ws):
+            return
         topics = sorted(client.pending)
         client.pending.clear()
         client.changed.clear()
@@ -52,6 +60,8 @@ async def publish(ws, client, token, redis, expiry):
             return
         if token and (time.monotonic() - verified >= 20 or not set(topics).issubset(PUBLIC)):
             audience, _ = await identify(token, redis)
+            if socket_closed(ws):
+                return
             verified = time.monotonic()
             if audience != client.audience:
                 await ws.close(4401)
@@ -118,7 +128,7 @@ async def receive_support(ws: WebSocket, token: str, redis: RedisService):
     limits = await ws.app.state.dishka_container.get(Redis)
     while True:
         incoming = await ws.receive()
-        if incoming["type"] == "websocket.disconnect":
+        if incoming["type"] == "websocket.disconnect" or socket_closed(ws):
             return
         raw = incoming.get("text")
         if not raw or len(raw) > 22 * 1024 * 1024:
@@ -150,6 +160,8 @@ async def receive_support(ws: WebSocket, token: str, redis: RedisService):
             result = {"status": exc.status_code, "error": exc.detail}
         except ValueError:
             result = {"status": 422, "error": "Проверьте данные обращения"}
+        if socket_closed(ws):
+            return
         await asyncio.wait_for(ws.send_json({"request_id": frame.request_id, **result}), timeout=10)
 
 
@@ -191,11 +203,14 @@ async def realtime(ws: WebSocket):
         else:
             await reader
     except HTTPException:
-        await ws.close(4401)
+        if not socket_closed(ws):
+            await ws.close(4401)
     except (ValueError, KeyError):
-        await ws.close(4400)
+        if not socket_closed(ws):
+            await ws.close(4400)
     except TimeoutError:
-        await ws.close(1013)
+        if not socket_closed(ws):
+            await ws.close(1013)
     except WebSocketDisconnect:
         pass
     finally:
