@@ -3,7 +3,7 @@ import io
 from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import ValidationError
 
 from source.errors.upload import UploadFileMissingError, UploadInvalidImageError, UploadUnsupportedExtensionError
@@ -29,6 +29,68 @@ def test_valid_attachment_is_decoded_compressed_and_stored_privately():
     with Image.open(io.BytesIO(attachment.content)) as image:
         assert image.size == (12, 8)
         assert image.format == "WEBP"
+
+
+def test_chat_photo_rotates_by_camera_orientation_and_removes_metadata():
+    original = Image.new("RGBA", (900, 480), (0, 170, 90, 128))
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[315] = "Camera owner"
+    raw = io.BytesIO()
+    original.save(raw, "WEBP", exif=exif)
+    item, = FeedbackService().prepare_attachments(payload(raw.getvalue(), filename="pic.webp", mime_type="image/webp"))
+    with Image.open(io.BytesIO(item.content)) as stored:
+        assert stored.size == (480, 900)
+        assert stored.getpixel((0, 0))[3] == 128
+        assert not stored.getexif()
+        assert "xmp" not in stored.info
+
+
+def test_large_camera_photo_is_scaled_before_rotation(monkeypatch):
+    exif = Image.Exif()
+    exif[274] = 6
+    raw = io.BytesIO()
+    with Image.new("RGB", (2560, 1440), "green") as image:
+        image.save(raw, "JPEG", exif=exif)
+
+    dimensions = []
+    transpose = ImageOps.exif_transpose
+
+    def track_rotation(image, **kwargs):
+        dimensions.append(image.size)
+        return transpose(image, **kwargs)
+
+    monkeypatch.setattr(ImageOps, "exif_transpose", track_rotation)
+    attachment, = FeedbackService().prepare_attachments(payload(raw.getvalue(), filename="photo.jpg", mime_type="image/jpeg"))
+    assert dimensions and all(max(size) <= 1920 for size in dimensions)
+    with Image.open(io.BytesIO(attachment.content)) as stored:
+        assert stored.size == (1080, 1920)
+        assert not stored.getexif()
+
+
+@pytest.mark.parametrize(("fmt", "size"), [("PNG", (5200, 3100)), ("WEBP", (3200, 2100))])
+def test_small_file_with_excessive_pixel_count_is_rejected_before_conversion(fmt, size, monkeypatch):
+    raw = io.BytesIO()
+    with Image.new("1" if fmt == "PNG" else "RGB", size) as image:
+        image.save(raw, fmt, lossless=True, method=0)
+
+    def unexpected_conversion(*args, **kwargs):
+        pytest.fail("The full image must not be decoded")
+
+    monkeypatch.setattr("source.services.feedback.convert_image_to_webp", unexpected_conversion)
+    with pytest.raises(UploadInvalidImageError):
+        FeedbackService().prepare_attachments(
+            payload(raw.getvalue(), filename=f"photo.{fmt.lower()}", mime_type=f"image/{fmt.lower()}")
+        )
+
+
+def test_bad_png_checksum_is_a_validation_error():
+    raw = io.BytesIO()
+    Image.new("RGB", (12, 8), "red").save(raw, "PNG")
+    photo = bytearray(raw.getvalue())
+    photo[photo.index(b"IDAT") + 5] ^= 1
+    with pytest.raises(UploadInvalidImageError):
+        FeedbackService().prepare_attachments(payload(photo))
 
 
 @pytest.mark.parametrize("content,overrides,error", [

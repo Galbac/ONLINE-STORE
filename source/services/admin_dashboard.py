@@ -15,16 +15,19 @@ from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.order_status_history import OrderStatusHistory
-from source.db.models.payment import Payment
 from source.db.models.product import Product
 from source.db.models.product_review import ProductReview
+from source.db.models.product_stock import ProductStock
 from source.db.models.promo_code import PromoCode, PromoCodeUsage
-from source.db.models.refund import Refund
 from source.db.models.stock_alert import StockAlert
 from source.db.models.upload import Upload
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
-from source.repositories.order import CAPTURED_ORDER_PAYMENT_STATUSES, PROFILE_ORDER_STATUS_GROUPS
+from source.repositories.order import (
+    CAPTURED_ORDER_PAYMENT_STATUSES,
+    PROFILE_ORDER_STATUS_GROUPS,
+    successful_refunds_by_order,
+)
 from source.repositories.upload import public_image_filters
 from source.utils.order import get_order_status_label
 from source.schemas.pydantic.admin_dashboard import (
@@ -93,6 +96,10 @@ class AdminDashboardService:
     def _scope_summary(self, *, response: AdminDashboardResponse, permissions: list[str]) -> AdminDashboardResponse:
         can_read_sales = "admin:dashboard:sales:read" in permissions
         return response.model_copy(update={
+            "orders": response.orders.model_copy(update={
+                "assembly_count": response.orders.assembly_count if "admin:orders:pick" in permissions else None,
+                "courier_count": response.orders.courier_count if "admin:orders:deliver" in permissions else None,
+            }),
             "sales": response.sales if can_read_sales else None,
             "popular_products": response.popular_products if can_read_sales else [],
             "recent_orders": response.recent_orders if "admin:orders:read" in permissions else [],
@@ -118,23 +125,33 @@ class AdminDashboardService:
         if "admin:dashboard:read" not in permissions:
             raise AdminAuthAccessDeniedError
 
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        scope = {"store_id": store_id} if store_id is not None else {}
+        today = datetime.now(settings.tz).date()
         version = await admin_dashboard_cache_service.get_version(redis_service=redis_service, section="summary")
+        if store_id is not None:
+            version = f"{version}:store:{store_id}:address"
         cached_summary = await admin_dashboard_cache_service.get_summary(redis_service=redis_service, version=version)
-        if cached_summary is not None:
+        if cached_summary is not None and cached_summary.orders.business_date == today:
             return self._scope_summary(response=cached_summary, permissions=permissions)
 
-        orders_stats = await order_repository.get_dashboard_stats(session=session)
+        orders_stats = await order_repository.get_dashboard_stats(session=session, **scope)
         low_stock_count = await product_repository.count_low_stock(session=session)
         total_active_products = await product_repository.count_total_active(session=session)
         users_count = await user_repository.count_customers(session=session)
-        recent_orders = await order_repository.get_dashboard_recent_orders(session=session, limit=5)
+        recent_orders = await order_repository.get_dashboard_recent_orders(session=session, limit=5, **scope)
         popular_products = await product_repository.get_dashboard_popular_products(session=session, limit=5)
 
         response = AdminDashboardResponse(
             orders=AdminDashboardOrdersStats(
+                business_date=getattr(orders_stats, "business_date", today),
+                store_id=store_id,
+                store_address=getattr(orders_stats, "store_address", None),
                 today_count=orders_stats.today_count,
                 new_count=orders_stats.new_count,
                 paid_today_count=orders_stats.paid_today_count,
+                assembly_count=getattr(orders_stats, "assembly_count", None),
+                courier_count=getattr(orders_stats, "courier_count", None),
             ),
             sales=AdminDashboardSalesStats(
                 today_amount=orders_stats.sales_today_amount,
@@ -174,7 +191,9 @@ class AdminDashboardService:
         if "admin:dashboard:sales:read" not in permission_service.get_user_permissions(role=user.role):
             raise AdminAuthAccessDeniedError
 
-        query_hash = build_query_hash(query.model_dump())
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        scope = {"store_id": store_id} if store_id is not None else {}
+        query_hash = build_query_hash({**query.model_dump(), **scope})
         version = await admin_dashboard_cache_service.get_version(redis_service=redis_service, section="sales")
         cached_sales = await admin_dashboard_cache_service.get_sales(
             redis_service=redis_service,
@@ -184,7 +203,7 @@ class AdminDashboardService:
         if cached_sales is not None:
             return cached_sales
 
-        response = await order_repository.get_sales_stats(session=session, query=query)
+        response = await order_repository.get_sales_stats(session=session, query=query, **scope)
         await admin_dashboard_cache_service.set_sales(
             redis_service=redis_service,
             query_hash=query_hash,
@@ -258,6 +277,10 @@ class AdminDashboardService:
         if not {"admin:dashboard:read", "admin:dashboard:sales:read"}.issubset(permissions):
             raise AdminAuthAccessDeniedError
 
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        order_scope = Order.fulfilling_store_id == store_id if store_id is not None else True
+        buyer_ids = select(Order.user_id).where(order_scope)
+        customer_scope = User.id.in_(buyer_ids) if store_id is not None else True
         today = datetime.now(settings.tz).date()
         if period == "today":
             actual_from = today
@@ -276,7 +299,7 @@ class AdminDashboardService:
             actual_to = today
         elif period == "all":
             first_order_res = await session.execute(select(func.min(Order.created_date)).where(
-                Order.created_date <= datetime.combine(today, time.max, tzinfo=settings.tz),
+                order_scope, Order.created_date <= datetime.combine(today, time.max, tzinfo=settings.tz),
             ))
             first_order_date = first_order_res.scalar()
             actual_from = first_order_date.astimezone(settings.tz).date() if first_order_date else today
@@ -293,7 +316,7 @@ class AdminDashboardService:
         datetime_to = datetime.combine(actual_to, time.max, tzinfo=settings.tz)
 
         # 1. Orders within period
-        orders_stmt = select(Order).where(Order.created_date.between(datetime_from, datetime_to))
+        orders_stmt = select(Order).where(order_scope, Order.created_date.between(datetime_from, datetime_to))
         orders_res = await session.execute(orders_stmt)
         orders = list(orders_res.scalars().all())
 
@@ -303,25 +326,27 @@ class AdminDashboardService:
         cancelled_statuses = PROFILE_ORDER_STATUS_GROUPS["cancelled"]
         completed_statuses = PROFILE_ORDER_STATUS_GROUPS["completed"]
         paid_orders = [o for o in orders if o.payment_status in captured_statuses]
-        total_revenue = sum((o.final_price for o in paid_orders), Decimal("0.00"))
         gmv = sum((o.final_price for o in orders), Decimal("0.00"))
 
-        # All metrics use the cohort of orders created in the selected period.
-        refunds_by_order = select(
-            Payment.order_id.label("order_id"), func.sum(Refund.amount).label("refund_amount"),
-        ).select_from(Refund).join(Payment, Payment.id == Refund.payment_id).where(
-            Refund.status == "succeeded",
-        ).group_by(Payment.order_id).subquery()
-        order_refunds = {}
+        # Списания и возвраты относим к периоду создания заказа, включая возврат за недовес.
+        refunds_by_order = successful_refunds_by_order()
+        gross_amount = func.coalesce(refunds_by_order.c.captured_amount, Order.final_price)
+        net_amount = gross_amount - func.coalesce(refunds_by_order.c.refund_amount, 0)
+        gross_by_order = {o.id: o.final_price for o in paid_orders}
+        order_refunds: dict[int, Decimal] = {}
         if orders:
-            refunds_res = await session.execute(select(
-                refunds_by_order.c.order_id, refunds_by_order.c.refund_amount,
-            ).where(refunds_by_order.c.order_id.in_([o.id for o in orders])))
-            order_refunds = {order_id: Decimal(str(amount)) for order_id, amount in refunds_res.all()}
+            refunds_res = await session.execute(
+                select(refunds_by_order).where(refunds_by_order.c.order_id.in_([o.id for o in orders])),
+            )
+            for order_id, amount, captured in refunds_res.all():
+                order_refunds[order_id] = Decimal(str(amount))
+                if captured is not None and order_id in gross_by_order:
+                    gross_by_order[order_id] = Decimal(str(captured))
+        total_revenue = sum(gross_by_order.values(), Decimal("0.00"))
         refunds_amount = sum(order_refunds.values(), Decimal("0.00"))
         net_revenue = total_revenue - refunds_amount
         net_by_order = {
-            o.id: (o.final_price if o.payment_status in captured_statuses else Decimal("0.00")) - order_refunds.get(o.id, Decimal("0.00"))
+            o.id: gross_by_order.get(o.id, Decimal("0.00")) - order_refunds.get(o.id, Decimal("0.00"))
             for o in orders
         }
 
@@ -336,14 +361,14 @@ class AdminDashboardService:
         deliv_paid = [o for o in paid_orders if o.delivery_type == "delivery"]
         pickup_paid = [o for o in paid_orders if o.delivery_type == "pickup"]
         aov_delivery = (
-            (sum((o.final_price for o in deliv_paid), Decimal("0.00")) / len(deliv_paid)).quantize(
+            (sum((gross_by_order[o.id] for o in deliv_paid), Decimal("0.00")) / len(deliv_paid)).quantize(
                 Decimal("0.01")
             )
             if deliv_paid
             else Decimal("0.00")
         )
         aov_pickup = (
-            (sum((o.final_price for o in pickup_paid), Decimal("0.00")) / len(pickup_paid)).quantize(
+            (sum((gross_by_order[o.id] for o in pickup_paid), Decimal("0.00")) / len(pickup_paid)).quantize(
                 Decimal("0.01")
             )
             if pickup_paid
@@ -372,7 +397,7 @@ class AdminDashboardService:
         for o in paid_orders:
             m = o.payment_method or "other"
             pm_counts[m] = pm_counts.get(m, 0) + 1
-            pm_amounts[m] = pm_amounts.get(m, Decimal("0.00")) + o.final_price
+            pm_amounts[m] = pm_amounts.get(m, Decimal("0.00")) + gross_by_order[o.id]
 
         acquiring_saved_amount = None
 
@@ -594,31 +619,37 @@ class AdminDashboardService:
                     )
                 )
 
-        # Inventory metrics
+        # Inventory and turnover must refer to the same stores as sales.
+        inventory_scope = [Product.is_deleted.is_(False)]
+        quantity, threshold, price = Product.stock_quantity, Product.low_stock_threshold, Product.price
+        if store_id is not None:
+            inventory_scope.extend([ProductStock.product_id == Product.id, ProductStock.pickup_point_id == store_id])
+            quantity, threshold = ProductStock.stock_quantity, ProductStock.low_stock_threshold
+            price = func.coalesce(ProductStock.price, Product.price).label("price")
         total_prods_res = await session.execute(
-            select(func.count(Product.id)).where(Product.is_deleted.is_(False))
+            select(func.count(Product.id)).where(*inventory_scope)
         )
         total_products = total_prods_res.scalar() or 0
 
         oos_res = await session.execute(
             select(func.count(Product.id)).where(
-                Product.is_deleted.is_(False), Product.stock_quantity <= 0
+                *inventory_scope, quantity <= 0
             )
         )
         out_of_stock_count = oos_res.scalar() or 0
 
         low_stock_res = await session.execute(
             select(func.count(Product.id)).where(
-                Product.is_deleted.is_(False),
-                Product.stock_quantity > 0,
-                Product.stock_quantity <= Product.low_stock_threshold,
+                *inventory_scope,
+                quantity > 0,
+                quantity <= threshold,
             )
         )
         low_stock_count = low_stock_res.scalar() or 0
 
         stock_val_res = await session.execute(
-            select(func.coalesce(func.sum(Product.stock_quantity * Product.price), 0)).where(
-                Product.is_deleted.is_(False)
+            select(func.coalesce(func.sum(quantity * price), 0)).where(
+                *inventory_scope
             )
         )
         total_stock_value = Decimal(str(stock_val_res.scalar() or 0)).quantize(Decimal("0.01"))
@@ -665,13 +696,13 @@ class AdminDashboardService:
         )
 
         # Customer metrics
-        customers_res = await session.execute(select(func.count(User.id)).where(User.role == "customer", User.is_deleted.is_(False)))
+        customers_res = await session.execute(select(func.count(User.id)).where(customer_scope, User.role == "customer", User.is_deleted.is_(False)))
         total_customers = customers_res.scalar() or 0
 
         period_buyers = {o.user_id for o in orders if o.payment_status in retained_statuses and o.status not in cancelled_statuses}
         repeat_res = await session.execute(
             select(Order.user_id, func.count(Order.id).label("user_orders"))
-            .where(Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses),
+            .where(order_scope, Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses),
                    Order.user_id.in_(period_buyers), Order.created_date <= datetime_to)
             .group_by(Order.user_id)
             .having(func.count(Order.id) >= 2)
@@ -683,11 +714,12 @@ class AdminDashboardService:
             round((repeat_customers / users_with_orders * 100), 1) if users_with_orders else 0.0
         )
 
-        lifetime_res = await session.execute(select(func.coalesce(func.sum(
-            Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0),
-        ), 0)).select_from(Order).join(User, User.id == Order.user_id).outerjoin(
-            refunds_by_order, refunds_by_order.c.order_id == Order.id,
-        ).where(Order.payment_status.in_(captured_statuses), User.role == "customer", User.is_deleted.is_(False)))
+        lifetime_res = await session.execute(
+            select(func.coalesce(func.sum(net_amount), 0)).select_from(Order)
+            .join(User, User.id == Order.user_id)
+            .outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id)
+            .where(order_scope, Order.payment_status.in_(captured_statuses), User.role == "customer", User.is_deleted.is_(False)),
+        )
         lifetime_revenue = Decimal(str(lifetime_res.scalar() or 0))
         average_ltv = (
             (lifetime_revenue / Decimal(str(total_customers))).quantize(Decimal("0.01"))
@@ -695,7 +727,7 @@ class AdminDashboardService:
             else Decimal("0.00")
         )
         new_customers_res = await session.execute(select(func.count(User.id)).where(
-            User.role == "customer", User.is_deleted.is_(False),
+            customer_scope, User.role == "customer", User.is_deleted.is_(False),
             User.created_date.between(datetime_from, datetime_to),
         ))
         customers = CustomerAnalytics(
@@ -749,7 +781,7 @@ class AdminDashboardService:
         ).select_from(OrderStatusHistory).join(User, User.id == OrderStatusHistory.changed_by).join(
             Order, Order.id == OrderStatusHistory.order_id,
         ).where(
-            User.role == "courier", Order.status.in_(completed_statuses),
+            order_scope, User.role == "courier", Order.status.in_(completed_statuses),
             OrderStatusHistory.status == "delivered",
             OrderStatusHistory.created_date.between(datetime_from, datetime_to),
         ).group_by(User.id, User.name).order_by(desc("delivered_count")).limit(5))
@@ -786,11 +818,13 @@ class AdminDashboardService:
                 DeliveryZone.id,
                 DeliveryZone.name,
                 func.count(Order.id).label("zone_orders"),
-                func.coalesce(func.sum(Order.final_price), 0).label("zone_amount"),
+                func.coalesce(func.sum(gross_amount), 0).label("zone_amount"),
             )
+            .select_from(Order)
             .join(DeliveryZone, DeliveryZone.id == Order.delivery_zone_id)
+            .outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id)
             .where(
-                Order.created_date.between(datetime_from, datetime_to),
+                order_scope, Order.created_date.between(datetime_from, datetime_to),
                 Order.delivery_type == "delivery",
                 Order.payment_status.in_(captured_statuses),
                 Order.status.not_in(cancelled_statuses),
@@ -829,7 +863,7 @@ class AdminDashboardService:
             .join(PromoCode, PromoCode.id == PromoCodeUsage.promo_code_id)
             .join(Order, Order.id == PromoCodeUsage.order_id, isouter=True)
             .where(
-                PromoCodeUsage.created_date.between(datetime_from, datetime_to),
+                order_scope, PromoCodeUsage.created_date.between(datetime_from, datetime_to),
                 PromoCodeUsage.status != "cancelled", Order.payment_status.in_(captured_statuses), Order.status.not_in(cancelled_statuses),
             )
             .group_by(PromoCode.code, PromoCode.name)
@@ -862,10 +896,14 @@ class AdminDashboardService:
                 0,
             ),
         ).where(LoyaltyTransaction.created_date.between(datetime_from, datetime_to))
+        if store_id is not None:
+            loyalty_stmt = loyalty_stmt.where(LoyaltyTransaction.order_id.in_(select(Order.id).where(order_scope)))
         loyalty_res = await session.execute(loyalty_stmt)
         accrued, spent = loyalty_res.one()
 
-        accounts_cnt_res = await session.execute(select(func.count(LoyaltyAccount.id)))
+        accounts_cnt_res = await session.execute(select(func.count(LoyaltyAccount.id)).where(
+            LoyaltyAccount.user_id.in_(buyer_ids) if store_id is not None else True,
+        ))
         active_accounts = accounts_cnt_res.scalar() or 0
 
         spent_for_orders_res = await session.execute(select(func.coalesce(func.sum(
@@ -888,14 +926,14 @@ class AdminDashboardService:
         # Dead stock (unsold available products)
         dead_stock = []
         dead_stmt = (
-            select(Product.id, Product.name, Product.stock_quantity, Product.price, Product.unit)
+            select(Product.id, Product.name, quantity, price, Product.unit)
             .where(
-                Product.is_deleted.is_(False),
+                *inventory_scope,
                 Product.is_available.is_(True),
-                Product.stock_quantity > 0,
+                quantity > 0,
                 Product.id.not_in(select(OrderItem.product_id).where(OrderItem.order_id.in_(order_ids))) if order_ids else True,
             )
-            .order_by(desc(Product.stock_quantity * Product.price))
+            .order_by(desc(quantity * price))
             .limit(5)
         )
         dead_res = await session.execute(dead_stmt)
@@ -969,10 +1007,10 @@ class AdminDashboardService:
         user_orders_stmt = select(
             Order.user_id,
             func.count(Order.id).label("cnt"),
-            func.sum(Order.final_price - func.coalesce(refunds_by_order.c.refund_amount, 0)).label("spent"),
+            func.sum(net_amount).label("spent"),
             func.max(Order.created_date).label("last_order"),
         ).select_from(Order).outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id).where(
-            Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
+            order_scope, Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
         ).group_by(Order.user_id)
         user_orders_res = await session.execute(user_orders_stmt)
         try:
@@ -1002,7 +1040,7 @@ class AdminDashboardService:
             Order.user_id,
             func.date_trunc("month", func.timezone("Europe/Moscow", Order.created_date)).label("purchase_month"),
         ).where(
-            Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
+            order_scope, Order.payment_status.in_(retained_statuses), Order.status.not_in(cancelled_statuses), Order.created_date <= datetime_to,
         ).distinct())
         user_months = {}
         for user_id, purchase_month in purchase_months_res.all():

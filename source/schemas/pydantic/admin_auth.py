@@ -29,6 +29,7 @@ class AdminUserResponse(BaseModel):
     email: EmailStr | None
     phone: str
     role: UserRole
+    assigned_pickup_point_id: int | None = None
     permissions: list[str]
 
 

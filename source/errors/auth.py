@@ -247,7 +247,10 @@ class CartPromoCodeExpiredError(Exception):
 
 
 class CartPromoCodeLimitExceededError(Exception):
-    pass
+    def __init__(self, *, personal: bool = False) -> None:
+        super().__init__(
+            "Лимит применений для вашего аккаунта исчерпан." if personal else "Лимит применений промокода исчерпан."
+        )
 
 
 class CartPromoCodeAlreadyAppliedError(Exception):
@@ -296,6 +299,10 @@ class OrderUnavailableItemsError(Exception):
 
 
 class OrderDeliveryPriceChangedError(Exception):
+    pass
+
+
+class OrderCartItemsChangedError(Exception):
     pass
 
 

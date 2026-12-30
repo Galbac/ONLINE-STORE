@@ -224,7 +224,7 @@ class FakeOrderItemRepository:
     def __init__(self, items=None) -> None:
         self.items = items or []
 
-    async def get_by_order_id(self, *, session, order_id: int):
+    async def get_by_order_id(self, *, session, order_id: int, include_product: bool = False):
         return self.items
 
 
@@ -310,6 +310,7 @@ def build_order_item():
 def build_payment():
     return SimpleNamespace(
         id=5,
+        order_id=101,
         amount=Decimal("375.00"),
         currency="RUB",
         status="paid",
@@ -335,7 +336,13 @@ async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=No
         address_repository=FakeAddressRepository(address),
         pickup_point_repository=FakePickupPointRepository(),
         payment_repository=FakePaymentRepository(payment or build_payment()),
-        refund_repository=SimpleNamespace(sum_refunded_by_payment_id=AsyncMock(return_value=reserved)),
+        refund_repository=SimpleNamespace(
+            sum_refunded_by_payment_id=AsyncMock(return_value=reserved),
+            history=AsyncMock(return_value=[{
+                "id": 911, "amount": reserved, "created_at": datetime(2026, 5, 13),
+                "status": "pending" if payment and payment.refund_status == "pending" else "succeeded",
+            }] if reserved else []),
+        ),
         order_status_history_repository=FakeOrderStatusHistoryRepository(),
         order_cache_service=OrderCacheService(),
         delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
@@ -404,7 +411,9 @@ class FakeNotificationService:
             message=order.status,
         )
 
-    async def notify_order_cancelled(self, *, email_service, telegram_service, order) -> None:
+    async def notify_order_cancelled(self, *, email_service, telegram_service, order, session, notice,
+                                     web_push_service, push_subscription_repository) -> None:
+        self.notice = notice
         self.notified = True
 
 
@@ -434,6 +443,10 @@ class FakeAdminAuditLogRepository:
 class FakePromoCodeUsageRepository:
     def __init__(self) -> None:
         self.cancelled_order_id = None
+        self.confirmed_order_ids = []
+
+    async def confirm_by_order_id(self, *, session, order_id: int) -> None:
+        self.confirmed_order_ids.append(order_id)
 
     async def cancel_by_order_id(self, *, session, order_id: int) -> None:
         self.cancelled_order_id = order_id
@@ -492,8 +505,10 @@ async def update_order_status(
     profile_cache_service = FakeProfileCacheService()
     commiter = FakeCommiter()
 
+    usages = FakePromoCodeUsageRepository()
     response = await AdminOrderService().update_status(
         session=None,
+        promo_code_usage_repository=usages,
         commiter=commiter,
         redis_service=redis_service,
         user=build_user(role=role),
@@ -517,6 +532,7 @@ async def update_order_status(
     return SimpleNamespace(
         response=response,
         order=order,
+        usages=usages,
         redis_service=redis_service,
         history_repository=history_repository,
         notification_repository=notification_repository,
@@ -730,15 +746,18 @@ async def sync_order_1c(
     )
 
 
-async def get_order_print(*, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None, time_slot=None, address=None):
+async def get_order_print(
+    *, orders=None, order_id: int = 101, role=UserRole.ADMIN, repository=None, time_slot=None, address=None,
+    user=None, items=None,
+):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderPrintService().get_print_data(
         session=None,
-        user=build_user(role=role),
+        user=user or build_user(role=role),
         order_id=order_id,
         permission_service=PermissionService(),
         order_repository=repository,
-        order_item_repository=FakeOrderItemRepository([build_order_item()]),
+        order_item_repository=FakeOrderItemRepository(items or [build_order_item()]),
         address_repository=FakeAddressRepository(address),
         pickup_point_repository=FakePickupPointRepository(),
         delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
@@ -883,6 +902,7 @@ async def test_admin_order_refund_balance(refund_status, reserved, expected):
     payment.refund_status = refund_status
     detail = await get_order_detail(payment=payment, reserved=Decimal(reserved))
     assert detail.payment.refundable_amount == Decimal(expected)
+    assert [row.amount for row in detail.payment.refunds] == ([Decimal(reserved)] if refund_status else [])
 
 
 @pytest.mark.asyncio
@@ -921,6 +941,28 @@ async def test_admin_order_detail_preserves_internal_comment(legacy_cache) -> No
 
     assert response.internal_comment == order.internal_comment
     assert "internal_comment" in response.model_fields_set
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actor", ["admin", "customer"])
+@pytest.mark.parametrize("legacy_cache", [False, True])
+async def test_admin_detail_explains_cancellation_without_exposing_actor_id(actor, legacy_cache) -> None:
+    order = build_order(order_id=101, order_number="ORD-000101", status="cancelled")
+    order.cancelled_at = datetime(2026, 5, 17, 10, 15)
+    order.cancelled_by = actor
+    order.cancelled_by_user_id = 137
+    order.cancel_reason = "Не получилось забрать"
+    redis = FakeRedisService()
+    if legacy_cache:
+        old = await get_order_detail(orders=[order])
+        redis.values["admin:orders:detail:101"] = old.model_dump_json(exclude={"cancelled_by", "cancelled_at"})
+
+    response = await get_order_detail(orders=[order], redis_service=redis)
+
+    assert response.cancelled_by == actor
+    assert response.cancelled_at == order.cancelled_at
+    assert response.cancel_reason == order.cancel_reason
+    assert "cancelled_by_user_id" not in response.model_dump()
 
 
 @pytest.mark.asyncio
@@ -992,6 +1034,19 @@ async def test_admin_cannot_bypass_cancellation_side_effects_by_changing_status(
     with pytest.raises(OrderStatusTransitionError):
         await update_order_status(order=order, status="cancelled")
     assert order.status == status
+
+
+@pytest.mark.asyncio
+async def test_pickup_confirms_reserved_coupon_only_when_handed_over():
+    order = build_order(order_id=101, order_number="ORD-000101", status="assembled", payment_status="paid")
+    order.delivery_type = "pickup"
+    order.address_id = None
+    ready = await update_order_status(order=order, status="ready_for_pickup")
+    assert ready.usages.confirmed_order_ids == []
+    done = await update_order_status(order=order, status="completed")
+    assert done.usages.confirmed_order_ids == [101]
+    repeated = await update_order_status(order=order, status="completed")
+    assert repeated.usages.confirmed_order_ids == []
 
 
 @pytest.mark.asyncio
@@ -1243,6 +1298,21 @@ async def test_admin_cancel_order_sets_sync_status_pending_cancel() -> None:
 
 
 @pytest.mark.asyncio
+async def test_admin_order_cancellation_is_final_if_notification_delivery_fails(monkeypatch) -> None:
+    dispatch = AsyncMock(side_effect=TimeoutError("push unavailable"))
+    monkeypatch.setattr(FakeNotificationService, "notify_order_cancelled", dispatch)
+    order = build_order(order_id=101, order_number="ORD-000101", status="confirmed")
+    result = await cancel_order(order=order)
+
+    dispatch.assert_awaited_once()
+    assert result.response.order.status == "cancelled"
+    assert result.commiter.committed and not result.commiter.rolled_back
+    assert "admin:orders:*" in result.redis_service.deleted_patterns
+    assert "orders:detail:1:101" in result.redis_service.deleted
+    assert "profile:orders:1:*" in result.redis_service.deleted_patterns
+
+
+@pytest.mark.asyncio
 async def test_admin_cancel_order_invalidates_cache() -> None:
     order = build_order(order_id=101, order_number="ORD-000101", status="confirmed")
     result = await cancel_order(order=order)
@@ -1383,6 +1453,25 @@ async def test_admin_order_print_json_success() -> None:
 
 
 @pytest.mark.asyncio
+async def test_admin_print_picking_revision_tracks_worker_order_and_items() -> None:
+    item = build_order_item()
+    initial = (await get_order_print(items=[item])).picking_revision
+    assert initial and initial == (await get_order_print()).picking_revision
+    user = build_user()
+    user.id += 1
+    assert initial != (await get_order_print(user=user)).picking_revision
+    assert initial != (await get_order_print(order_id=102)).picking_revision
+    item.quantity += Decimal("0.5")
+    assert initial != (await get_order_print(items=[item])).picking_revision
+    other = build_order_item()
+    other.id += 1
+    assert initial != (await get_order_print(items=[other])).picking_revision
+    assert (await get_order_print(items=[other, item])).picking_revision != (
+        await get_order_print(items=[item, other])
+    ).picking_revision
+
+
+@pytest.mark.asyncio
 async def test_admin_order_print_html_success() -> None:
     response = await get_order_print()
     html = AdminOrderPrintService().render_html(data=response)
@@ -1401,8 +1490,10 @@ async def test_order_print_omits_empty_item_comments_but_preserves_real_escaped_
     response = await get_order_print()
     service = AdminOrderPrintService()
     assert "<th>Комментарий</th>" not in service.render_html(data=response)
+    response.items[0].article = "A<3&1"
     response.items[0].comment = '<script>alert("item")</script>'
     html = service.render_html(data=response)
+    assert "Арт. A&lt;3&amp;1" in html
     assert "<th>Комментарий</th>" in html
     assert "&lt;script&gt;alert(&quot;item&quot;)&lt;/script&gt;" in html
     assert "<script>" not in html

@@ -3,7 +3,6 @@ from datetime import date, datetime
 from pydantic import ValidationError
 from source.utils.validation import format_pydantic_validation_error
 import hashlib
-from sqlalchemy import select, text
 from source.schemas.pydantic.constraints import DatabaseId
 from source.db.models.order import Order
 
@@ -15,13 +14,14 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     status,
 )
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.errors.auth import OrderDeliveryPriceChangedError, OrderPriceChangedError
+from source.errors.auth import OrderCartItemsChangedError, OrderDeliveryPriceChangedError, OrderPriceChangedError
 from source.api.dependencies import select_store_context
 from source.api.dependencies import get_current_user
 from source.common.commiter import Commiter
@@ -78,6 +78,7 @@ from source.repositories.promo_code import PromoCodeRepository, PromoCodeUsageRe
 from source.schemas.pydantic.order import (
     OrderCreateRequest,
     OrderCreateResponse,
+    OrderSubmissionResponse,
     OrderCancelRequest,
     OrderCancelResponse,
     OrderDetailResponse,
@@ -158,6 +159,48 @@ async def get_my_orders(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=format_pydantic_validation_error(error)) from error
     except InactiveUserError as error:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь заблокирован или удалён") from error
+
+
+async def _submission_result(
+    session: AsyncSession, existing_order: Order, payment_repository: PaymentRepository,
+) -> OrderCreateResponse:
+    payment = await payment_repository.get_by_order_id(session=session, order_id=existing_order.id)
+    return OrderCreateResponse(
+        id=existing_order.id,
+        order_number=existing_order.order_number,
+        status=existing_order.status,
+        payment_method=existing_order.payment_method,
+        payment_status=existing_order.payment_status,
+        delivery_type=existing_order.delivery_type,
+        subtotal=existing_order.subtotal,
+        discount_amount=existing_order.discount_amount,
+        promo_discount_amount=existing_order.promo_discount_amount,
+        points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=existing_order),
+        delivery_price=existing_order.delivery_price,
+        final_price=existing_order.final_price,
+        payment_url=payment.payment_url if payment and payment.status == "pending" else None,
+        created_at=existing_order.created_date,
+    )
+
+
+@router.get("/orders/submission", response_model=OrderSubmissionResponse)
+@inject
+async def get_my_submission(
+    response: Response,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    order_repository: FromDishka[OrderRepository] = None,
+    payment_repository: FromDishka[PaymentRepository] = None,
+) -> OrderSubmissionResponse:
+    """Проверить результат оформления после потери связи, не отправляя заказ заново."""
+    response.headers["Cache-Control"] = "private, no-store"
+    order = await order_repository.get_by_submission_key(
+        session=session, user_id=current_user.id, key=idempotency_key,
+    )
+    return OrderSubmissionResponse(
+        order=await _submission_result(session, order, payment_repository) if order else None,
+    )
 
 
 @router.get(
@@ -545,23 +588,14 @@ async def create_order(
     loyalty_repository: FromDishka[LoyaltyRepository] = None,
     loyalty_service: FromDishka[LoyaltyService] = None,
 ) -> OrderCreateResponse:
-    # Сохраняем хеш повторных запросов клиентов, выпущенных до проверки тарифа.
-    exclude = {"expected_delivery_price"} if body.expected_delivery_price is None else set()
+    # Пропускаем новые необязательные поля, чтобы старые клиенты могли повторить запрос.
+    exclude = {field for field in ("expected_delivery_price", "expected_items") if getattr(body, field) is None}
     request_hash = hashlib.sha256(body.model_dump_json(exclude=exclude).encode()).hexdigest()
     if idempotency_key:
         if len(idempotency_key) > 128:
             raise HTTPException(status_code=400, detail="Слишком длинный ключ оформления заказа")
-        lock_key = int.from_bytes(
-            hashlib.sha256(f"order:{current_user.id}:{idempotency_key}".encode()).digest()[:8],
-            "big",
-            signed=True,
-        )
-        await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
-        existing_order = await session.scalar(
-            select(Order).where(
-                Order.user_id == current_user.id,
-                Order.idempotency_key == idempotency_key,
-            )
+        existing_order = await order_repository.get_by_submission_key(
+            session=session, user_id=current_user.id, key=idempotency_key,
         )
         if existing_order:
             if existing_order.request_hash != request_hash:
@@ -569,23 +603,7 @@ async def create_order(
                     status_code=409,
                     detail="Этот ключ уже использован для другого заказа",
                 )
-            payment = await payment_repository.get_by_order_id(session=session, order_id=existing_order.id)
-            return OrderCreateResponse(
-                id=existing_order.id,
-                order_number=existing_order.order_number,
-                status=existing_order.status,
-                payment_method=existing_order.payment_method,
-                payment_status=existing_order.payment_status,
-                delivery_type=existing_order.delivery_type,
-                subtotal=existing_order.subtotal,
-                discount_amount=existing_order.discount_amount,
-                promo_discount_amount=existing_order.promo_discount_amount,
-                points_spent=await LoyaltyRepository.get_order_points_spent(session=session, order=existing_order),
-                delivery_price=existing_order.delivery_price,
-                final_price=existing_order.final_price,
-                payment_url=payment.payment_url if payment and payment.status == "pending" else None,
-                created_at=existing_order.created_date,
-            )
+            return await _submission_result(session, existing_order, payment_repository)
 
     # 2. Валидация корзины и минимальной суммы в контроллере
     if cart_repository is not None and cart_item_repository is not None:
@@ -696,7 +714,7 @@ async def create_order(
         )
     except DeliveryMinOrderAmountError as error:
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
                 "code": "MIN_ORDER_AMOUNT_NOT_MET",
                 "detail": "Сумма заказа меньше минимальной для выбранного способа получения",
@@ -727,6 +745,14 @@ async def create_order(
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={"code": "DELIVERY_PRICE_CHANGED", "detail": "Стоимость получения изменилась. Проверьте сумму заново"},
+        )
+    except OrderCartItemsChangedError:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "code": "CART_ITEMS_CHANGED",
+                "detail": "Товары или их количество изменились. Обновите корзину и проверьте состав перед заказом.",
+            },
         )
     except OrderPriceChangedError as error:
         raise HTTPException(

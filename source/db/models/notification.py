@@ -14,6 +14,7 @@ class Notification(IdBigIntPkMixin, CreateUpdateMixin, Base):
     type: Mapped[str] = mapped_column(String(50), index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(1000))
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

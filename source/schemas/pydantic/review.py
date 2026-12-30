@@ -44,5 +44,15 @@ class ReviewListResponse(BaseModel):
     average_rating: float = 5.0
 
 
+class AdminReviewResponse(ReviewResponse):
+    product_name: str
+    product_article: str | None = None
+    product_image_url: str | None = None
+
+
+class AdminReviewListResponse(ReviewListResponse):
+    items: list[AdminReviewResponse]
+
+
 class ReviewEligibilityResponse(BaseModel):
     can_review: bool

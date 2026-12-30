@@ -89,6 +89,9 @@ async def test_staff_payment_void_refreshes_previously_cached_customer_data(addr
             assert status == 200
             if path == paths[0]:
                 assert response["status"] == "waiting_for_capture"
+            elif path == paths[1]:
+                assert response["payment_status"] == "authorized"
+                assert response["payment"]["can_cancel"] is True
             elif "items" in response and path == paths[-1]:
                 assert next(item for item in response["items"] if item["id"] == order.id)["payment_status"] == "authorized"
             else:
@@ -100,6 +103,9 @@ async def test_staff_payment_void_refreshes_previously_cached_customer_data(addr
             assert status == 200
             if path == paths[0]:
                 assert response["status"] == "cancelled"
+            elif path == paths[1]:
+                assert response["payment_status"] == "unpaid"
+                assert response["payment"]["can_cancel"] is False
             elif path == paths[-1]:
                 assert next(item for item in response["items"] if item["id"] == order.id)["payment_status"] == "unpaid"
             else:

@@ -6,7 +6,7 @@ from source.errors.notification import (
     NotificationTelegramChatIdMissingError,
     NotificationTelegramDisabledError,
 )
-from source.errors.settings import EmptyNotificationSettingsUpdateError
+from source.errors.settings import AdminSettingsChangedError, EmptyNotificationSettingsUpdateError
 from source.schemas.pydantic.notifications import (
     AdminNotificationSettingsResponse,
     AdminNotificationSettingsUpdateRequest,
@@ -92,11 +92,16 @@ class AdminNotificationService:
     ) -> AdminNotificationSettingsResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
 
-        update_fields = data.model_dump(exclude_unset=True)
+        update_fields = data.model_dump(exclude_unset=True, exclude={'expected_updated_at'})
         if not update_fields:
             raise EmptyNotificationSettingsUpdateError
 
         notification_settings, _created = await notification_settings_repository.get_or_create_default(session=session)
+        if data.expected_updated_at is not None:
+            await session.refresh(notification_settings, with_for_update=True)
+            if data.expected_updated_at != notification_settings.updated_date:
+                await notification_settings_cache_service.invalidate(redis_service=redis_service)
+                raise AdminSettingsChangedError
         before = {
             field: getattr(notification_settings, field)
             for field in update_fields

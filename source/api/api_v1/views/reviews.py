@@ -10,6 +10,7 @@ from source.repositories.order_item import OrderItemRepository
 from source.repositories.product import ProductRepository
 from source.repositories.product_review import ProductReviewRepository
 from source.schemas.pydantic.review import (
+    AdminReviewListResponse,
     ReviewCreateRequest,
     ReviewEligibilityResponse,
     ReviewListResponse,
@@ -122,10 +123,12 @@ async def create_product_review(
     )
 
 
-@router.get("/admin/reviews", response_model=ReviewListResponse, status_code=status.HTTP_200_OK)
+@router.get("/admin/reviews", response_model=AdminReviewListResponse, status_code=status.HTTP_200_OK)
 @inject
 async def get_admin_reviews(
     is_approved: bool | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=255),
+    review_id: DatabaseId | None = None,
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
     review_repository: FromDishka[ProductReviewRepository] = None,
@@ -137,6 +140,7 @@ async def get_admin_reviews(
         session=session,
         review_repository=review_repository,
         is_approved=is_approved,
+        q=q, review_id=review_id,
         page=page, limit=limit,
     )
 

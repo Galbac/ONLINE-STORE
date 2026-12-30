@@ -148,6 +148,7 @@ def build_notification(
         type=type,
         title="Заказ собирается",
         message="Ваш заказ ORD-000101 передан в сборку",
+        image_url=None,
         is_read=is_read,
         read_at=datetime(2026, 5, 12, 11) if is_read else None,
         created_date=created_at,

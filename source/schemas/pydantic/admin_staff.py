@@ -13,6 +13,7 @@ class AdminStaffListQueryParams(BaseModel):
     limit: int = Field(default=50, ge=1, le=100)
     q: str | None = Field(default=None, min_length=1, max_length=100)
     role: UserRole | None = None
+    assigned_pickup_point_id: int | None = None
     is_active: bool | None = None
     is_blocked: bool | None = None
 
@@ -36,6 +37,7 @@ class AdminStaffListItemResponse(BaseModel):
     email: EmailStr | None
     phone: str
     role: UserRole
+    assigned_pickup_point_id: int | None = None
     is_active: bool
     is_blocked: bool
     created_at: datetime
@@ -74,6 +76,7 @@ class AdminStaffCreateRequest(BaseModel):
     phone: str = Field(min_length=5, max_length=32)
     password: str = Field(min_length=8, max_length=255)
     role: UserRole
+    assigned_pickup_point_id: int | None = Field(default=None, gt=0, le=2**63 - 1, strict=True)
     is_active: bool = True
 
     @field_validator("name", "phone", mode="before")
@@ -112,6 +115,7 @@ class AdminStaffUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=100)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, min_length=5, max_length=32)
+    assigned_pickup_point_id: int | None = Field(default=None, gt=0, le=2**63 - 1, strict=True)
     is_active: bool | None = None
 
     @field_validator("name", "phone", mode="before")
@@ -162,6 +166,7 @@ class AdminStaffDetailResponse(BaseModel):
     email: EmailStr | None
     phone: str
     role: UserRole
+    assigned_pickup_point_id: int | None = None
     permissions: list[str] = Field(default_factory=list)
     is_active: bool
     is_blocked: bool

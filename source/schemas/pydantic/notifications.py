@@ -36,6 +36,7 @@ class NotificationResponse(BaseModel):
     type: str
     title: str
     message: str
+    image_url: str | None = None
     is_read: bool
     read_at: datetime | None = None
     created_at: datetime
@@ -71,6 +72,7 @@ class AdminNotificationSettingsResponse(BaseModel):
 class AdminNotificationSettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_updated_at: datetime | None = None
     email_enabled: bool | None = None
     email_from: str | None = Field(default=None, max_length=255)
     email_sender_name: str | None = Field(default=None, min_length=1, max_length=255)

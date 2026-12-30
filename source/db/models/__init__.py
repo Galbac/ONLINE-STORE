@@ -1,4 +1,5 @@
 from source.db.models.base import Base
+from source.db.models.app_update import AppInstallation, AppRelease
 from source.db.models.admin_audit_log import AdminAuditLog
 from source.db.models.address import Address
 from source.db.models.address_review import AddressReview
@@ -91,6 +92,8 @@ __all__ = (
     "SearchQueryStat",
     "StockAlert",
     "StockMovement",
+    "AppInstallation",
+    "AppRelease",
     "StoreSettings",
     "User",
     "Upload",

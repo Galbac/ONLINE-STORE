@@ -186,13 +186,13 @@ async def test_create_profile_address_success(active_user, fake_address):
         commiter=commiter,
         redis_service=AsyncMock(),
         profile_service=service,
-        profile_cache_service=AsyncMock(),
+        profile_cache_service=ProfileCacheService(),
         user_repository=AsyncMock(),
         address_repository=AsyncMock(),
     )
 
     assert response.id == 10
-    assert commiter.commit.called
+    commiter.commit.assert_awaited_once_with()
 
 
 # ---------------------------------------------------------
@@ -215,13 +215,13 @@ async def test_update_profile_address_success(active_user, fake_address):
         commiter=commiter,
         redis_service=AsyncMock(),
         profile_service=service,
-        profile_cache_service=AsyncMock(),
+        profile_cache_service=ProfileCacheService(),
         user_repository=AsyncMock(),
         address_repository=AsyncMock(),
     )
 
     assert response.house == "47"
-    assert commiter.commit.called
+    commiter.commit.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -264,14 +264,14 @@ async def test_delete_profile_address_success(active_user):
         commiter=commiter,
         redis_service=AsyncMock(),
         profile_service=service,
-        profile_cache_service=AsyncMock(),
+        profile_cache_service=ProfileCacheService(),
         user_repository=AsyncMock(),
         address_repository=AsyncMock(),
         order_repository=AsyncMock(),
     )
 
     assert response.message == "Адрес успешно удалён"
-    assert commiter.commit.called
+    commiter.commit.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

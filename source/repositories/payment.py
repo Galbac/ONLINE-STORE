@@ -43,7 +43,9 @@ class PaymentRepository:
     async def get_by_order_ids(self, *, session: AsyncSession, order_ids: list[int]) -> list[Payment]:
         if not order_ids:
             return []
-        result = await session.execute(select(Payment).where(Payment.order_id.in_(order_ids)))
+        result = await session.execute(
+            select(Payment).where(Payment.order_id.in_(order_ids)).order_by(Payment.created_date, Payment.id)
+        )
         return list(result.scalars().all())
 
     async def get_by_id(self, *, session: AsyncSession, payment_id: int) -> Payment | None:

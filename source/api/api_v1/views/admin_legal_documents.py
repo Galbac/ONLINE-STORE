@@ -6,7 +6,11 @@ from source.api.dependencies import require_permission
 from source.common.commiter import Commiter
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
-from source.errors.legal_document import EmptyLegalDocumentUpdateError, LegalDocumentNotFoundError
+from source.errors.legal_document import (
+    EmptyLegalDocumentUpdateError,
+    LegalDocumentChangedError,
+    LegalDocumentNotFoundError,
+)
 from source.repositories.legal_document import LegalDocumentRepository
 from source.schemas.pydantic.legal_document import (
     AdminLegalDocumentListItemResponse,
@@ -101,5 +105,10 @@ async def update_admin_legal_document(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Доступ запрещен") from err
     except LegalDocumentNotFoundError as err:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Документ '{slug}' не найден") from err
+    except LegalDocumentChangedError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Документ изменился на другом устройстве. Загрузите актуальную версию перед сохранением.",
+        ) from err
     except EmptyLegalDocumentUpdateError as err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нет данных для обновления") from err

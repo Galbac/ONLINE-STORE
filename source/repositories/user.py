@@ -212,6 +212,8 @@ class UserRepository:
 
     def _apply_admin_staff_filters(self, statement, *, query: AdminStaffListQueryParams):
         statement = statement.where(User.role.in_(STAFF_ROLES), User.is_deleted.is_(False))
+        if query.assigned_pickup_point_id is not None:
+            statement = statement.where(User.assigned_pickup_point_id == query.assigned_pickup_point_id)
         if query.q is not None:
             statement = statement.where(
                 or_(

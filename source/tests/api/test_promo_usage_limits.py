@@ -142,3 +142,22 @@ async def test_order_cancellation_releases_once_and_keeps_usage_history(usage_da
         assert await repository.count_by_user_and_code(session=session, user_id=users[0].id, promo_code_id=codes[0].id) == 0
         history = await session.scalar(select(func.count(PromoCodeUsage.id)).where(PromoCodeUsage.promo_code_id == codes[0].id))
         assert history == 3
+    await repository.confirm_by_order_id(session=session, order_id=order.id)
+    assert await session.scalar(select(PromoCodeUsage.status).where(PromoCodeUsage.order_id == order.id)) == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_handoff_confirms_only_the_requested_reservation_once(usage_database):
+    session, users, codes, order = usage_database
+    repository = PromoCodeUsageRepository()
+    usage = await session.scalar(select(PromoCodeUsage).where(PromoCodeUsage.order_id == order.id))
+    assert usage.status == "reserved"
+    await repository.confirm_by_order_id(session=session, order_id=order.id + 1)
+    await session.refresh(usage)
+    assert usage.status == "reserved"
+    for _ in range(2):
+        await repository.confirm_by_order_id(session=session, order_id=order.id)
+        await session.refresh(usage)
+        assert usage.status == "confirmed"
+        assert await repository.count_by_code(session=session, promo_code_id=codes[0].id) == 2
+        assert await repository.count_by_user_and_code(session=session, user_id=users[0].id, promo_code_id=codes[0].id) == 1

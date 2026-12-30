@@ -89,7 +89,7 @@ class DeliveryCacheService:
         )
 
     def _build_calculate_key(self, *, query_hash: str, version: str = "0") -> str:
-        return f"{self._calculate_key_prefix}:v3:{version}:{query_hash}"
+        return f"{self._calculate_key_prefix}:v4:{version}:{query_hash}"
 
     async def invalidate_calculate(self, *, redis_service: RedisService) -> None:
         await redis_service.set(self._version_key, uuid4().hex)

@@ -103,6 +103,10 @@ class PushOptions(BaseModel):
     coupons: bool
 
 
+class PushOptionsUpdate(PushOptions):
+    expected_options: PushOptions | None = None
+
+
 class PushDashboard(BaseModel):
     options: PushOptions
     fcm: bool
@@ -111,9 +115,33 @@ class PushDashboard(BaseModel):
     browsers: int
     audience: int
     customers: int
+    support_customers: int
+    support_staff: int
+    support_global_staff: int
     pending: int
     sent: int
     failed: int
+
+
+async def push_reach(session: AsyncSession, *, fcm: bool, web: bool) -> dict[str, int]:
+    # Чат доступен без согласия на рекламу. Общие вопросы получают только сотрудники без привязки к магазину.
+    result = await session.execute(
+        text("""
+        SELECT count(device_id) devices, count(subscription_id) browsers,
+            count(*) FILTER (WHERE reachable AND role='customer' AND marketing_consent) audience,
+            count(DISTINCT user_id) FILTER (WHERE reachable AND role='customer' AND marketing_consent) customers,
+            count(DISTINCT user_id) FILTER (WHERE reachable AND role='customer') support_customers,
+            count(DISTINCT user_id) FILTER (WHERE reachable AND role IN ('admin','manager')) support_staff,
+            count(DISTINCT user_id) FILTER (WHERE reachable AND role IN ('admin','manager')
+                                            AND assigned_pickup_point_id IS NULL) support_global_staff
+        FROM (
+            SELECT t.*, u.assigned_pickup_point_id,
+                ((:fcm AND t.device_id IS NOT NULL) OR (:web AND t.subscription_id IS NOT NULL)) AS reachable
+            FROM push_targets t JOIN users u ON u.id=t.user_id
+        ) AS targets"""),
+        dict(fcm=fcm, web=web),
+    )
+    return dict(result.mappings().one())
 
 
 @router.get("/admin/notifications/push")
@@ -123,22 +151,7 @@ async def push_dashboard(
     session: FromDishka[AsyncSession] = None,
 ) -> PushDashboard:
     channels = dict(fcm=bool(settings.fcm.project_id), web=WebPushService.is_configured())
-    counts = (
-        (
-            await session.execute(
-                text("""
-        SELECT count(device_id) devices,count(subscription_id) browsers,
-        count(*) FILTER(WHERE marketing_consent AND role='customer' AND
-         ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))) audience,
-        count(DISTINCT user_id) FILTER(WHERE marketing_consent AND role='customer' AND
-         ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))) customers
-        FROM push_targets"""),
-                channels,
-            )
-        )
-        .mappings()
-        .one()
-    )
+    counts = await push_reach(session, **channels)
     stats = (
         (
             await session.execute(
@@ -157,13 +170,16 @@ async def push_dashboard(
 @router.patch("/admin/notifications/push")
 @inject
 async def save_push_options(
-    body: PushOptions,
+    body: PushOptionsUpdate,
     current_user: User = Depends(require_permission("admin:notifications:update")),
     session: FromDishka[AsyncSession] = None,
     commiter: FromDishka[Commiter] = None,
 ) -> PushOptions:
     policy = await session.get(PushPolicy, 1, with_for_update=True)
-    for field, value in body.model_dump().items():
+    if body.expected_options is not None and body.expected_options != PushOptions.model_validate(policy):
+        raise HTTPException(409, "Правила уже изменились. Загрузите новую версию перед сохранением.")
+    options = body.model_dump(exclude={"expected_options"})
+    for field, value in options.items():
         setattr(policy, field, value)
     session.add(
         AdminAuditLog(
@@ -171,11 +187,11 @@ async def save_push_options(
             login=current_user.email or str(current_user.id),
             event="push_settings",
             status="success",
-            details=body.model_dump(),
+            details=options,
         )
     )
     await commiter.commit()
-    return body
+    return PushOptions.model_validate(options)
 
 
 class Campaign(BaseModel):
@@ -246,8 +262,8 @@ async def enqueue_campaign(session, current_user, body, *, test, inbox_users=Non
           WHERE ((:test AND user_id=:uid) OR (NOT :test AND role='customer' AND marketing_consent))
           AND ((:fcm AND device_id IS NOT NULL) OR (:web AND subscription_id IS NOT NULL))
         ), inbox AS (
-          INSERT INTO notifications(user_id,type,title,message,created_date,updated_date)
-          SELECT DISTINCT user_id,'campaign',:title,:body,now(),now() FROM targets WHERE :personal
+          INSERT INTO notifications(user_id,type,title,message,image_url,created_date,updated_date)
+          SELECT DISTINCT user_id,'campaign',:title,:body,:inbox_image,now(),now() FROM targets WHERE :personal
           RETURNING id,user_id
         )
         INSERT INTO push_jobs(user_id,device_id,subscription_id,event,kind,title,body,url,image)
@@ -258,7 +274,7 @@ async def enqueue_campaign(session, current_user, body, *, test, inbox_users=Non
     """),
         dict(
             event=event, kind=kind, title=body.title, body=body.body, image=image,
-            url=url, test=test, uid=current_user.id, personal=personal, **channels,
+            url=url, test=test, uid=current_user.id, personal=personal, inbox_image=body.image, **channels,
         ),
     )
     queued = result.scalars().all()

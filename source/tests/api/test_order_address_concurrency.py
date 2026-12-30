@@ -73,6 +73,17 @@ async def test_order_and_address_deletion_preserve_active_order_address(address_
         assert (await call("POST", "/cart/items" + query, {"product_id": product.id, "quantity": 1}, token))[0] == 201
         body = {"delivery_type": "delivery", "payment_method": "on_delivery", "address_id": address.id,
             "customer_name": "Address regression", "customer_phone": user.phone, "expected_cart_total": "5000"}
+        if first == "order":
+            for snapshot in (
+                [{"product_id": product.id + 1, "quantity": "1"}],
+                [{"product_id": product.id, "quantity": "2"}],
+                [{"product_id": product.id, "quantity": "1"}] * 2,
+            ):
+                status, conflict = await call("POST", "/orders" + query, {**body, "expected_items": snapshot}, token)
+                assert (status, conflict.get("code")) == (409, "CART_ITEMS_CHANGED")
+            status, cart = await call("GET", "/cart" + query, token=token)
+            assert status == 200 and [item["product_id"] for item in cart["items"]] == [product.id]
+            body["expected_items"] = [{"product_id": product.id, "quantity": "1.000"}]
         address_path = "/profile/addresses/" + str(address.id)
         if first == "delete":
             assert (await call("DELETE", address_path, token=token))[0] == 200

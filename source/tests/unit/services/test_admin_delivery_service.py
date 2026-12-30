@@ -150,7 +150,11 @@ class FakeDeliveryZoneRepository:
         self.get_list_calls += 1
         zones = self._filter(query=query)
         zones.sort(key=lambda zone: (zone.sort_order, zone.name))
-        return zones[query.offset:query.offset + query.limit]
+        active = [item for item in self.zones if item.is_active and not item.is_deleted]
+        return [
+            (zone, min((item for item in active if item.city == zone.city), key=lambda item: item.id, default=None))
+            for zone in zones[query.offset:query.offset + query.limit]
+        ]
 
     async def count(self, *, session, query: AdminDeliveryZoneListQueryParams) -> int:
         self.count_calls += 1
@@ -984,6 +988,8 @@ async def test_admin_delivery_zones_from_postgres_success() -> None:
     assert result.response.pages == 1
     assert result.response.items[0].delivery_price == Decimal("250.00")
     assert result.response.items[0].description == "Центральный район"
+    assert [item.tariff_zone_id for item in result.response.items] == [1, None, 1]
+    assert result.response.items[2].tariff_zone_name == "Центральная зона"
     assert settings.admin_delivery.zones_cache_ttl_seconds == 300
     assert 300 in result.redis_service.ttls.values()
 
@@ -999,7 +1005,7 @@ async def test_admin_delivery_zones_from_redis_cache() -> None:
         limit=50,
     )
     redis_service = FakeRedisService()
-    redis_service.values[f"admin:delivery:zones:v2:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
+    redis_service.values[f"admin:delivery:zones:v3:{build_query_hash(query.model_dump())}"] = cached_response.model_dump_json()
     repository = FakeDeliveryZoneRepository()
 
     result = await get_zones(query=query, redis_service=redis_service, repository=repository)

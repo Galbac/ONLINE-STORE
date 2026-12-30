@@ -34,7 +34,8 @@ def product(name):
     return SimpleNamespace(
         id=1, name=name, slug="csv-audit", price=Decimal("1234.50"),
         old_price=Decimal("1500"), stock_quantity=Decimal("2.500"), unit="кг",
-        is_active=True, external_1c_id="audit-1c",
+        is_active=True, external_1c_id="audit-1c", is_available=False,
+        article="SET-1", barcode="001234567890",
     )
 
 
@@ -76,3 +77,23 @@ async def test_order_csv_date_matches_moscow_ui_and_preserves_phone(created_at, 
     assert rows[0][2] == "Дата (МСК)"
     assert rows[1][2] == expected
     assert rows[1][8] == "'+79990000003"
+
+
+@pytest.mark.asyncio
+async def test_product_export_distinguishes_hidden_and_paused_items():
+    item = product("Ассорти")
+    header, values = await export_rows(export_products_csv, item)
+    row = dict(zip(header, values, strict=True))
+    assert row["Активен"] == "Да"
+    assert row["Продажа разрешена"] == "Нет"
+    assert row["Артикул"] == "SET-1"
+    assert row["Штрихкод"] == "001234567890"
+
+    item.is_available = True
+    item.barcode = None
+    item.article = "=1+1"
+    header, values = await export_rows(export_products_csv, item)
+    row = dict(zip(header, values, strict=True))
+    assert row["Продажа разрешена"] == "Да"
+    assert row["Артикул"] == "'=1+1"
+    assert row["Штрихкод"] == ""

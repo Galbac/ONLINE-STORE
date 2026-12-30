@@ -825,6 +825,25 @@ async def test_get_profile_orders_response_is_cached_in_redis() -> None:
 
 
 @pytest.mark.asyncio
+async def test_repeat_weighed_order_explains_current_step_in_profile():
+    response = await execute_repeat_order(
+        user_repository=FakeUserRepository(build_user()),
+        order_item_repository=FakeOrderItemRepository(
+            order_items=[build_order_item(product_id=55, quantity=Decimal("1.450"), price=Decimal("674.91"))],
+        ),
+        product_repository=FakeProductRepository(products={
+            55: build_product(product_id=55, stock_quantity=Decimal("7.075"), quantity_step=Decimal("0.100"),
+                              price=Decimal("674.91")),
+        }),
+        cart_item_repository=FakeCartItemRepository(),
+    )
+    assert response.warnings[0].reason == "Шаг заказа — 0,1 кг"
+    assert response.warnings[0].unit == "кг"
+    assert response.warnings[0].added_quantity == Decimal("1.4")
+    assert response.cart.final_price == Decimal("944.87")
+
+
+@pytest.mark.asyncio
 async def test_repeat_order_adds_items_to_current_cart_success() -> None:
     cart_item_repository = FakeCartItemRepository()
 

@@ -104,9 +104,10 @@ def test_openapi_specifies_redis_and_private_attachment_responses():
     paths = app.openapi()["paths"]
     redis = paths["/api/health/redis"]["get"]["responses"]
     assert redis["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/HealthRedisResponse")
-    download = paths["/api/admin/feedback/{feedback_id}/attachments/{attachment_id}"]["get"]["responses"]
-    assert download["200"]["content"] == {"image/webp": {"schema": {"type": "string", "format": "binary"}}}
-    assert "404" in download
+    for scope in ("profile", "admin"):
+        download = paths[f"/api/{scope}/feedback/{{feedback_id}}/attachments/{{attachment_id}}"]["get"]["responses"]
+        assert download["200"]["content"] == {"image/webp": {"schema": {"type": "string", "format": "binary"}}}
+        assert "404" in download
 
 
 @pytest.mark.parametrize("path,method,codes", [

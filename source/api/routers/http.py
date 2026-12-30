@@ -17,6 +17,7 @@ from source.api.api_v1.views.integration import router as integration_router
 from source.api.api_v1.views.orders import router as orders_router
 from source.api.api_v1.views.products import router as products_router
 from source.api.api_v1.views.profile import router as profile_router
+from source.api.api_v1.views.app_update import router as app_update_router
 from source.api.api_v1.views.public_settings import router as public_settings_router
 from source.api.api_v1.views.loyalty import router as loyalty_router
 from source.api.api_v1.views.notifications import router as notifications_router
@@ -43,6 +44,7 @@ router.include_router(auth_router)
 router.include_router(customer_access_router)
 router.include_router(health_router)
 router.include_router(public_settings_router)
+router.include_router(app_update_router)
 router.include_router(banners_router)
 router.include_router(admin_auth_router)
 router.include_router(staff_ops_router)

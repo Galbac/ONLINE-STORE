@@ -19,7 +19,7 @@ from source.schemas.pydantic.banner import (
     BannerUpdateRequest,
 )
 from source.services.admin_auth import PermissionService
-from source.services.banner import BannerPublicationError, BannerService
+from source.services.banner import BannerChangedError, BannerPublicationError, BannerService
 
 router = APIRouter(tags=["banners"])
 
@@ -78,12 +78,13 @@ async def get_admin_banners(
     q: Annotated[str | None, Query(max_length=255, pattern=r"^[^\x00]*$")] = None,
     is_active: bool | None = None,
     has_image: bool | None = None,
+    banner_id: DatabaseId | None = None,
 ) -> AdminBannerListResponse:
     return await banner_service.get_all_banners(
         session=session,
         banner_repository=banner_repository,
         page=page, limit=limit,
-        q=q, is_active=is_active, has_image=has_image,
+        q=q, is_active=is_active, has_image=has_image, banner_id=banner_id,
     )
 
 
@@ -136,6 +137,11 @@ async def update_admin_banner(
             banner_id=banner_id,
             data=body,
         )
+    except BannerChangedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Баннер уже изменился. Загрузите новую версию перед сохранением.",
+        ) from exc
     except BannerPublicationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if banner is None:

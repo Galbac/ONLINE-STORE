@@ -1,8 +1,9 @@
+import hashlib
 from datetime import date, datetime, time
 from decimal import Decimal
 from types import SimpleNamespace
 
-from sqlalchemy import cast, Date, desc, func, or_, select, String
+from sqlalchemy import cast, Date, desc, func, or_, select, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
@@ -10,8 +11,9 @@ from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.product import Product
 from source.db.models.payment import Payment
+from source.db.models.pickup_point import PickupPoint
 from source.db.models.refund import Refund
-from source.schemas.pydantic.order import AdminOrderListItemResponse, AdminOrderListQueryParams, OrderMyListQueryParams, OrderShortResponse
+from source.schemas.pydantic.order import AdminOrderFilters, AdminOrderListItemResponse, AdminOrderListQueryParams, OrderMyListQueryParams, OrderShortResponse
 from source.schemas.pydantic.admin_dashboard import AdminRecentOrderResponse, AdminSalesQueryParams, AdminSalesResponse, AdminSalesSeriesItem
 from source.schemas.pydantic.profile import ProfileOrderListQueryParams, ProfileOrderShortResponse
 from source.schemas.pydantic.user import AdminUserOrdersQueryParams
@@ -33,12 +35,43 @@ ACTIVE_ORDER_STATUSES = (
     *PROFILE_ORDER_STATUS_GROUPS["new"],
     *PROFILE_ORDER_STATUS_GROUPS["processing"],
 )
+ASSEMBLY_ORDER_STATUSES = ("paid", "confirmed", "assembling")
+COURIER_ORDER_STATUSES = ("assembled", "delivering", "in_delivery")
 CAPTURED_ORDER_PAYMENT_STATUSES = ("paid", "refunded", "partial_refunded")
 PENDING_1C_SYNC_STATUSES = ("pending", "pending_update", "pending_status_update", "pending_cancel")
 EXCLUDED_1C_ORDER_STATUSES = ("draft", "pending_payment")
 
 
+def successful_refunds_by_order(*, user_ids: list[int] | None = None):
+    # После взвешивания в заказе уже новый итог. Исходное списание одно,
+    # даже если у платежа несколько успешных возвратов.
+    statement = select(
+        Payment.order_id.label("order_id"),
+        func.sum(Refund.amount).label("refund_amount"),
+        func.max(Payment.amount).filter(
+            Payment.status.in_((*CAPTURED_ORDER_PAYMENT_STATUSES, "succeeded")),
+        ).label("captured_amount"),
+    ).select_from(Refund).join(Payment, Payment.id == Refund.payment_id).where(Refund.status == "succeeded")
+    if user_ids is not None:
+        statement = statement.join(Order, Order.id == Payment.order_id).where(Order.user_id.in_(user_ids))
+    return statement.group_by(Payment.order_id).subquery()
+
+
 class OrderRepository:
+    async def get_by_submission_key(
+        self, *, session: AsyncSession, user_id: int, key: str,
+    ) -> Order | None:
+        # Дождаться фиксации уже отправленного заказа, прежде чем проверять его наличие.
+        lock_key = int.from_bytes(
+            hashlib.sha256(f"order:{user_id}:{key}".encode()).digest()[:8],
+            "big",
+            signed=True,
+        )
+        await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+        return await session.scalar(
+            select(Order).where(Order.user_id == user_id, Order.idempotency_key == key)
+        )
+
     async def create(self, *, session: AsyncSession, **data) -> Order:
         order = Order(**data)
         session.add(order)
@@ -127,31 +160,41 @@ class OrderRepository:
     ) -> Order | None:
         return await self.get_by_id(session=session, order_id=order_id, for_update=for_update)
 
-    async def get_dashboard_stats(self, *, session: AsyncSession):
+    async def get_dashboard_stats(self, *, session: AsyncSession, store_id: int | None = None):
         today = datetime.now(settings.tz).date()
         today_from = datetime.combine(today, time.min, tzinfo=settings.tz)
         today_to = datetime.combine(today, time.max, tzinfo=settings.tz)
+        refunds = successful_refunds_by_order()
         result = await session.execute(
             select(
                 func.count(Order.id).filter(Order.created_date.between(today_from, today_to)),
                 func.count(Order.id).filter(Order.status == "new"),
+                func.count(Order.id).filter(Order.status.in_(ASSEMBLY_ORDER_STATUSES)),
+                func.count(Order.id).filter(Order.delivery_type == "delivery", Order.status.in_(COURIER_ORDER_STATUSES)),
                 func.count(Order.id).filter(
                     Order.created_date.between(today_from, today_to),
                     Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                 ),
                 func.coalesce(
-                    func.sum(Order.final_price).filter(
+                    func.sum(func.coalesce(refunds.c.captured_amount, Order.final_price)).filter(
                         Order.created_date.between(today_from, today_to),
                         Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
                     ),
                     0,
                 ),
-            ),
+                select(PickupPoint.address).where(PickupPoint.id == store_id).scalar_subquery()
+                if store_id is not None else None,
+            ).select_from(Order).outerjoin(refunds, refunds.c.order_id == Order.id)
+            .where(Order.fulfilling_store_id == store_id if store_id is not None else True),
         )
-        today_count, new_count, paid_today_count, sales_today_amount = result.one()
+        today_count, new_count, assembly_count, courier_count, paid_today_count, sales_today_amount, address = result.one()
         return SimpleNamespace(
+            business_date=today,
+            store_address=address,
             today_count=int(today_count),
             new_count=int(new_count),
+            assembly_count=int(assembly_count),
+            courier_count=int(courier_count),
             paid_today_count=int(paid_today_count),
             sales_today_amount=Decimal(str(sales_today_amount)),
         )
@@ -161,10 +204,12 @@ class OrderRepository:
         *,
         session: AsyncSession,
         limit: int = 5,
+        store_id: int | None = None,
     ) -> list[AdminRecentOrderResponse]:
         result = await session.execute(
             select(Order)
-            .order_by(desc(Order.created_date))
+            .where(Order.fulfilling_store_id == store_id if store_id is not None else True)
+            .order_by(desc(Order.created_date), desc(Order.id))
             .limit(limit),
         )
         return [
@@ -183,15 +228,20 @@ class OrderRepository:
         *,
         session: AsyncSession,
         query: AdminSalesQueryParams,
+        store_id: int | None = None,
     ) -> AdminSalesResponse:
+        refunds = successful_refunds_by_order()
         period_expression = cast(func.date_trunc(query.group_by, func.timezone("Europe/Moscow", Order.created_date)), Date)
         statement = (
             select(
                 period_expression.label("period"),
-                func.coalesce(func.sum(Order.final_price), 0),
+                func.coalesce(func.sum(func.coalesce(refunds.c.captured_amount, Order.final_price)), 0),
                 func.count(Order.id),
             )
+            .select_from(Order)
+            .outerjoin(refunds, refunds.c.order_id == Order.id)
             .where(
+                Order.fulfilling_store_id == store_id if store_id is not None else True,
                 Order.created_date >= datetime.combine(query.date_from, time.min, tzinfo=settings.tz),
                 Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz),
                 Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES),
@@ -328,6 +378,11 @@ class OrderRepository:
         result = await session.execute(statement)
         return int(result.scalar_one())
 
+    @classmethod
+    def admin_list_statement(cls, *, query: AdminOrderFilters, store_id: int | None):
+        statement = cls._apply_admin_filters(select(Order), query=query, store_id=store_id)
+        return statement.order_by(desc(Order.created_date), Order.id.desc())
+
     async def admin_get_list(
         self,
         *,
@@ -335,20 +390,14 @@ class OrderRepository:
         query: AdminOrderListQueryParams,
         store_id: int | None = None,
     ) -> list[AdminOrderListItemResponse]:
-        statement = self._apply_admin_filters(select(Order), query=query)
-        if store_id is not None:
-            statement = statement.where(Order.fulfilling_store_id == store_id)
-        result = await session.execute(
-            statement.order_by(desc(Order.created_date)).limit(query.limit).offset(query.offset),
-        )
+        statement = self.admin_list_statement(query=query, store_id=store_id)
+        result = await session.execute(statement.limit(query.limit).offset(query.offset))
         return [self._build_admin_order_response(order) for order in result.scalars().all()]
 
     async def admin_count(
         self, *, session: AsyncSession, query: AdminOrderListQueryParams, store_id: int | None = None,
     ) -> int:
-        statement = self._apply_admin_filters(select(Order.id), query=query)
-        if store_id is not None:
-            statement = statement.where(Order.fulfilling_store_id == store_id)
+        statement = self._apply_admin_filters(select(Order.id), query=query, store_id=store_id)
         statement = statement.subquery()
         result = await session.execute(select(func.count()).select_from(statement))
         return int(result.scalar_one())
@@ -361,11 +410,8 @@ class OrderRepository:
     ) -> dict[int, SimpleNamespace]:
         if not user_ids:
             return {}
-        refunds = select(Payment.order_id, func.sum(Refund.amount).label("amount")).select_from(Refund).join(
-            Payment, Payment.id == Refund.payment_id,
-        ).join(Order, Order.id == Payment.order_id).where(
-            Refund.status == "succeeded", Order.user_id.in_(user_ids),
-        ).group_by(Payment.order_id).subquery()
+        refunds = successful_refunds_by_order(user_ids=user_ids)
+        gross = func.coalesce(refunds.c.captured_amount, Order.final_price)
         captured = Order.payment_status.in_(CAPTURED_ORDER_PAYMENT_STATUSES)
         result = await session.execute(
             select(
@@ -373,9 +419,9 @@ class OrderRepository:
                 func.count(Order.id),
                 func.count(Order.id).filter(Order.status.not_in(PROFILE_ORDER_STATUS_GROUPS["cancelled"])),
                 func.count(Order.id).filter(captured),
-                func.coalesce(func.sum(Order.final_price).filter(captured), 0),
+                func.coalesce(func.sum(gross).filter(captured), 0),
                 func.coalesce(
-                    func.sum(Order.final_price - func.coalesce(refunds.c.amount, 0)).filter(captured),
+                    func.sum(gross - func.coalesce(refunds.c.refund_amount, 0)).filter(captured),
                     0,
                 ),
             )
@@ -565,7 +611,10 @@ class OrderRepository:
             statement = statement.where(Order.created_date <= datetime.combine(query.date_to, time.max, tzinfo=settings.tz))
         return statement
 
-    def _apply_admin_filters(self, statement, *, query: AdminOrderListQueryParams):
+    @staticmethod
+    def _apply_admin_filters(statement, *, query: AdminOrderFilters, store_id: int | None = None):
+        if store_id is not None:
+            statement = statement.where(Order.fulfilling_store_id == store_id)
         if query.q is not None:
             statement = statement.where(
                 or_(
@@ -629,6 +678,8 @@ class OrderRepository:
             payment_method=order.payment_method,
             payment_status=order.payment_status,
             delivery_type=order.delivery_type,
+            delivery_date=getattr(order, "delivery_date", None),
+            items_count=getattr(order, "items_count", None),
             customer_name=order.customer_name,
             customer_phone=order.customer_phone,
             final_price=order.final_price,

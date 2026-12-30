@@ -5,7 +5,9 @@ from source.repositories.address_review import delivery_completed
 from source.config.settings import settings
 from source.repositories.loyalty import LoyaltyRepository
 from source.services.delivery_cache import DeliveryCacheService
-from source.services.notifications import customer_notification_enabled
+from source.services import tbank
+from source.services.assembly_payment import settle_assembly, invalidate_settlement
+from source.services.notifications import record_order_cancellation, send_cancellation_after_commit
 from source.errors.auth import (
     AdminAuthAccessDeniedError,
     EmptyOrderUpdateError,
@@ -21,6 +23,7 @@ from source.errors.auth import (
     OrderItemsNotFoundError,
     OrderNotFoundError,
     OrderStatusTransitionError,
+    PaymentProviderCreateError,
     OrderUpdateNotAllowedError,
 )
 from source.schemas.pydantic.order import (
@@ -47,6 +50,7 @@ from source.schemas.pydantic.order import (
 from source.services.admin_auth import STAFF_ROLES
 from source.services.one_c import commit_one_c_changes, confirmed_order_id, one_c_error_message
 from source.services.redis import RedisService
+from source.utils.order import can_cancel_order_payment
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
 
@@ -219,8 +223,11 @@ class AdminOrderService:
             )
         if (
             cached_order is not None
+            and not (cached_order.payment and cached_order.payment.provider == "tbank" and cached_order.payment.status == "pending")
             and (cached_order.payment is None or "refundable_amount" in cached_order.payment.model_fields_set)
+            and (cached_order.status not in {"cancelled", "canceled"} or {"cancelled_by", "cancelled_at"}.issubset(cached_order.model_fields_set))
             and {"internal_comment", "delivery_date", "delivery_time_slot_label", "points_spent"}.issubset(cached_order.model_fields_set)
+            and all({"article", "preview_image_url"}.issubset(item.model_fields_set) for item in cached_order.items)
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom", "comment"}.issubset(cached_order.address.model_fields_set))
         ):
             return cached_order
@@ -228,8 +235,13 @@ class AdminOrderService:
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
         self._check_store(user, order)
 
-        order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
+        order_items = await order_item_repository.get_by_order_id(
+            session=session, order_id=order.id, include_product=True,
+        )
         payment = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        refunds = []
+        if payment is not None and payment.refund_status:
+            refunds = await refund_repository.history(session=session, payment_id=payment.id)
         refundable_amount = Decimal("0")
         if (
             payment is not None and payment.status == "paid"
@@ -249,6 +261,7 @@ class AdminOrderService:
         slot_id = getattr(order, "delivery_time_slot_id", None)
         slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
         slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
+        cancelled_by = getattr(order, "cancelled_by", None)
         response = AdminOrderDetailResponse(
             id=order.id,
             order_number=order.order_number,
@@ -268,11 +281,15 @@ class AdminOrderService:
             address=self._build_address_response(address),
             pickup_point=self._build_pickup_point_response(pickup_point),
             items=[self._build_item_response(item) for item in order_items],
-            payment=self._build_payment_response(payment, refundable_amount=refundable_amount),
+            payment=self._build_payment_response(
+                payment, order=order, refundable_amount=refundable_amount, refunds=refunds,
+            ),
             status_history=[self._build_status_history_response(item) for item in status_history],
             comment=order.comment,
             internal_comment=getattr(order, "internal_comment", None),
             cancel_reason=order.cancel_reason,
+            cancelled_by=cancelled_by if cancelled_by in {"admin", "customer"} else None,
+            cancelled_at=getattr(order, "cancelled_at", None),
             subtotal=order.subtotal,
             discount_amount=order.discount_amount,
             promo_discount_amount=order.promo_discount_amount,
@@ -303,6 +320,7 @@ class AdminOrderService:
         user,
         order_id: int,
         data: AdminOrderStatusUpdateRequest,
+        promo_code_usage_repository,
         permission_service,
         order_repository,
         order_status_history_repository,
@@ -344,10 +362,20 @@ class AdminOrderService:
             raise OrderStatusTransitionError
 
         old_status = order.status
+        weights = getattr(data, "weights", {})
+        if weights and (old_status != "assembling" or data.status not in {"assembled", "delivering"}):
+            raise OrderStatusTransitionError
         order_status_service.validate_transition(current_status=old_status, new_status=data.status)
         sync_status = "pending_status_update" if order_status_service.affects_one_c(status=data.status) else None
 
+        settlement = None
+        previous_total = getattr(order, "final_price", None)
+        prepaid = getattr(order, "payment_status", None) == "paid"
         try:
+            if old_status == "assembling" and data.status in {"assembled", "delivering"}:
+                settlement = await settle_assembly(session, order, weights)
+                if settlement:
+                    sync_status = "pending"
             order = await order_repository.update_status(
                 session=session,
                 order=order,
@@ -367,6 +395,8 @@ class AdminOrderService:
                     {"web_push_service": web_push_service, "push_subscription_repository": push_subscription_repository}
                     if web_push_service is not None and push_subscription_repository is not None else {}
                 )
+                if settlement:
+                    push_kwargs.update(previous_total=previous_total, prepaid=prepaid)
                 await notification_service.notify_order_status_changed(
                     session=session,
                     order=order,
@@ -377,6 +407,7 @@ class AdminOrderService:
                 )
             if order.status in {"completed", "delivered"} and old_status not in {"completed", "delivered"}:
                 await delivery_completed(session, order)
+                await promo_code_usage_repository.confirm_by_order_id(session=session, order_id=order.id)
                 if order.payment_method == "on_delivery":
                     order.payment_status = "paid"
                 if stock_service is not None:
@@ -387,10 +418,14 @@ class AdminOrderService:
                         settings_repository=settings_repository,
                     )
             await commiter.commit()
+        except PaymentProviderCreateError as error:
+            await commiter.rollback()
+            raise OrderStatusTransitionError from error
         except Exception:
             await commiter.rollback()
             raise
 
+        await invalidate_settlement(redis_service, order, settlement)
         await order_cache_service.invalidate_admin_orders(redis_service=redis_service)
         await order_cache_service.invalidate_detail(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
         await order_cache_service.invalidate_status(redis_service=redis_service, user_id=order.user_id, order_id=order.id)
@@ -660,7 +695,7 @@ class AdminOrderService:
             if payment is not None and order.payment_status in {"paid", "partial_refunded"}:
                 if settings.payments.auto_refund_enabled:
                     await payment_service.create_refund_request(order=order, session=session, payment=payment)
-                elif getattr(payment, "refund_status", None) not in {"pending", "refunded"}:
+                elif getattr(payment, "provider", None) != "tbank" and getattr(payment, "refund_status", None) not in {"pending", "refunded"}:
                     await payment_repository.update_refund_status(
                         session=session,
                         payment=payment,
@@ -689,29 +724,10 @@ class AdminOrderService:
                     "release_stock": data.release_stock,
                 },
             )
-            if data.notify_customer and notification_repository is not None and await customer_notification_enabled(session=session, event="order_status"):
-                await notification_repository.create(
-                    session=session,
-                    user_id=order.user_id,
-                    order_id=getattr(order, "id", None),
-                    type="order_status",
-                    title=f"Заказ {order.order_number} отменён",
-                    message=(f"Причина: {order.cancel_reason}" if order.cancel_reason else "Заказ отменён. Откройте заказ, чтобы посмотреть детали оплаты и возврата."),
-                )
-            push_kwargs = (
-                {
-                    "session": session,
-                    "web_push_service": web_push_service,
-                    "push_subscription_repository": push_subscription_repository,
-                }
-                if web_push_service is not None and push_subscription_repository is not None else {}
-            )
+            notice = None
             if data.notify_customer:
-                await notification_service.notify_order_cancelled(
-                    email_service=email_service,
-                    telegram_service=telegram_service,
-                    order=order,
-                    **push_kwargs,
+                notice = await record_order_cancellation(
+                    session=session, order=order, notification_repository=notification_repository,
                 )
             await commiter.commit()
         except Exception:
@@ -727,6 +743,17 @@ class AdminOrderService:
         await product_cache_service.invalidate_by_stock_changes(redis_service=redis_service, products=released_products)
         if getattr(order, "delivery_time_slot_id", None) is not None:
             await DeliveryCacheService().invalidate_time_slots(redis_service=redis_service)
+        if data.notify_customer:
+            await send_cancellation_after_commit(
+                notification_service=notification_service,
+                email_service=email_service,
+                telegram_service=telegram_service,
+                order=order,
+                session=session,
+                notice=notice,
+                web_push_service=web_push_service,
+                push_subscription_repository=push_subscription_repository,
+            )
 
         return AdminOrderActionResponse(
             message="Заказ отменён",
@@ -905,8 +932,11 @@ class AdminOrderService:
         )
 
     def _build_item_response(self, item) -> AdminOrderItemResponse:
+        product = getattr(item, "product", None)
         return AdminOrderItemResponse(
             id=item.id,
+            article=product.article if product else None,
+            preview_image_url=product.preview_image_url if product else None,
             product_id=item.product_id,
             product_name=item.product_name,
             quantity=item.quantity,
@@ -915,10 +945,14 @@ class AdminOrderService:
             final_price=item.final_price,
         )
 
-    def _build_payment_response(self, payment, *, refundable_amount: Decimal) -> AdminOrderPaymentResponse | None:
+    def _build_payment_response(
+        self, payment, *, order, refundable_amount: Decimal, refunds=None,
+    ) -> AdminOrderPaymentResponse | None:
         if payment is None:
             return None
         return AdminOrderPaymentResponse(
+            can_cancel=can_cancel_order_payment(order=order, payment=payment),
+            refunds=refunds or [],
             id=payment.id,
             amount=payment.amount,
             currency=payment.currency,
@@ -929,7 +963,7 @@ class AdminOrderService:
             cancelled_at=payment.cancelled_at,
             refund_status=payment.refund_status,
             refundable_amount=refundable_amount,
-            payment_url=getattr(payment, "payment_url", None) if payment.status == "pending" else None,
+            payment_url=tbank.pending_url(payment),
             created_at=getattr(payment, "created_date", None),
             updated_at=getattr(payment, "updated_date", None),
         )

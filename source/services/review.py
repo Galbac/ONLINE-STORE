@@ -5,6 +5,8 @@ from source.db.models.user import User
 from source.repositories.product import ProductRepository
 from source.repositories.product_review import ProductReviewRepository
 from source.schemas.pydantic.review import (
+    AdminReviewListResponse,
+    AdminReviewResponse,
     ReviewCreateRequest,
     ReviewListResponse,
     ReviewResponse,
@@ -47,29 +49,42 @@ class ReviewService:
         page: int = 1,
         limit: int = 20,
         product_id: int | None = None,
+        q: str | None = None,
+        review_id: int | None = None,
     ) -> ReviewListResponse:
         reviews, total, average = await review_repository.get_all(
-            session=session, is_approved=is_approved, product_id=product_id, page=page, limit=limit,
+            session=session, is_approved=is_approved, product_id=product_id,
+            page=page, limit=limit, q=q, review_id=review_id,
         )
+        admin_list = product_id is None
         items = []
         for r in reviews:
             user_name = mask_user_name(r.user.name) if r.user else "Покупатель"
-            items.append(
-                ReviewResponse(
-                    id=r.id,
-                    product_id=r.product_id,
-                    user_id=r.user_id,
-                    user_name=user_name,
-                    rating=r.rating,
-                    text=r.text,
-                    pros=r.pros,
-                    cons=r.cons,
-                    image_url=r.image_url,
-                    is_approved=r.is_approved,
-                    created_date=r.created_date,
-                )
+            fields = dict(
+                id=r.id,
+                product_id=r.product_id,
+                user_id=r.user_id,
+                user_name=user_name,
+                rating=r.rating,
+                text=r.text,
+                pros=r.pros,
+                cons=r.cons,
+                image_url=r.image_url,
+                is_approved=r.is_approved,
+                created_date=r.created_date,
             )
-        return ReviewListResponse(
+            if admin_list:
+                review = AdminReviewResponse(
+                    **fields,
+                    product_name=r.product.name,
+                    product_article=r.product.article,
+                    product_image_url=r.product.preview_image_url,
+                )
+            else:
+                review = ReviewResponse(**fields)
+            items.append(review)
+        response = AdminReviewListResponse if admin_list else ReviewListResponse
+        return response(
             items=items, total=total, average_rating=average,
             page=page, limit=limit, pages=(total + limit - 1) // limit,
         )

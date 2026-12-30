@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from pydantic import Field
 from source.schemas.pydantic.settings import MobileHomeSettings, CustomerAuthSettings, customer_auth_settings, DayScheduleItem, LegalDocumentLinks, PhoneMethod, RegistrationMethod
 
@@ -20,6 +22,7 @@ class PublicStoreSettingsResponse(LegalDocumentLinks):
     is_open_now: bool = True
     current_status_text: str | None = None
     default_city: str | None = None
+    min_order_amount: Decimal | None = Field(default=None, description="Общий минимум заказа после скидок, до расчёта зоны доставки")
     online_payment_enabled: bool = True
     pay_on_delivery_enabled: bool = True
     maintenance_mode: bool = False

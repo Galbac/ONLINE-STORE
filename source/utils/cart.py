@@ -15,6 +15,23 @@ def validate_product_quantity(*, quantity: Decimal, available_quantity: Decimal,
     return result if result >= min_quantity else Decimal("0")
 
 
+def repeat_quantity_change(*, product, requested_total: Decimal, added: Decimal) -> tuple[str, str]:
+    unit = {"kg": "кг", "piece": "шт", "pcs": "шт", "g": "г", "l": "л", "ml": "мл"}.get(
+        product.unit, product.unit,
+    )
+    if requested_total <= product.stock_quantity:
+        if requested_total < product.min_quantity:
+            minimum = format(product.min_quantity.normalize(), "f").replace(".", ",")
+            return f"Минимум для заказа — {minimum} {unit}", unit
+        step = format(product.quantity_step.normalize(), "f").replace(".", ",")
+        return f"Шаг заказа — {step} {unit}", unit
+    if product.stock_quantity <= 0:
+        return "Товара нет в наличии", unit
+    if added > 0:
+        return "Недостаточно остатка, добавлено доступное количество", unit
+    return "Недостаточно остатка", unit
+
+
 def is_quantity_valid_for_step(*, quantity: Decimal, quantity_step: Decimal, min_quantity: Decimal | None = None) -> bool:
     if quantity_step <= 0:
         return True

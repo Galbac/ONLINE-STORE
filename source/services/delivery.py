@@ -131,7 +131,7 @@ class DeliveryService:
             response = DeliveryCalculateResponse(
                 available=False,
                 delivery_price=None,
-                message="К сожалению, по данному адресу доставка не осуществляется. Доступен только самовывоз",
+                message="По этому адресу пока не доставляем. Выберите другой адрес.",
             )
         else:
             response = self._build_calculate_response(

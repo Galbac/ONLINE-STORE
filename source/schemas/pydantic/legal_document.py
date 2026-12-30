@@ -45,6 +45,7 @@ class AdminLegalDocumentListItemResponse(LegalDocumentMetadata):
 class AdminLegalDocumentUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_updated_date: datetime | None = None
     description: str | None = Field(default=None, max_length=500)
     content_html: str | None = None
     is_active: bool | None = None

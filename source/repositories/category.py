@@ -18,6 +18,22 @@ from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, A
 from source.utils.search import catalog_matches, text_matches
 
 
+def active_category_paths(*root_filters):
+    active = (Category.is_active.is_(True), Category.is_deleted.is_(False))
+    paths = (
+        select(Category.id.label("root_id"), Category.id.label("category_id"))
+        .where(*active, *root_filters)
+        .cte("category_paths", recursive=True)
+    )
+    # UNION не даёт повторно посчитать товар даже при цикле в импортированных данных.
+    return paths.union(
+        select(paths.c.root_id, Category.id)
+        .select_from(paths)
+        .join(Category, Category.parent_id == paths.c.category_id)
+        .where(*active)
+    )
+
+
 class CategoryRepository:
     async def lock_tree(self, *, session: AsyncSession) -> None:
         lock_key = int.from_bytes(hashlib.sha256(b"category-tree").digest()[:8], "big", signed=True)
@@ -121,26 +137,22 @@ class CategoryRepository:
         return category
 
     def _base_statement(self, *, query: CategoryListQueryParams):
+        roots = []
+        if query.parent_id is not None:
+            roots.append(Category.parent_id == query.parent_id)
+        elif query.only_root:
+            roots.append(Category.parent_id.is_(None))
+        paths = active_category_paths(*roots)
         active_products_count = func.count(Product.id).label("products_count")
         statement = (
             select(Category, active_products_count, func.min(func.nullif(Product.preview_image_url, "")))
+            .join(paths, paths.c.root_id == Category.id)
             .outerjoin(
                 Product,
-                and_(
-                    Product.category_id == Category.id,
-                    *self._available_products(query.store_id),
-                ),
-            )
-            .where(
-                Category.is_active.is_(True),
-                Category.is_deleted.is_(False),
+                and_(Product.category_id == paths.c.category_id, *self._available_products(query.store_id)),
             )
             .group_by(Category.id)
         )
-        if query.parent_id is not None:
-            statement = statement.where(Category.parent_id == query.parent_id)
-        elif query.only_root:
-            statement = statement.where(Category.parent_id.is_(None))
         if not query.include_empty:
             statement = statement.having(active_products_count > 0)
         return statement
@@ -348,6 +360,10 @@ class CategoryRepository:
         await session.flush()
         return list(categories_by_id.values())
 
+    async def get_active_subtree_ids(self, *, session: AsyncSession, category_id: int) -> set[int]:
+        paths = active_category_paths(Category.id == category_id)
+        return set(await session.scalars(select(paths.c.category_id)))
+
     async def get_active_all(
         self,
         *,
@@ -473,17 +489,15 @@ class CategoryRepository:
         query: str,
         limit: int = 4,
     ) -> list[Category]:
+        paths = active_category_paths(catalog_matches(Category.name, query))
+        stocked = (
+            select(paths.c.root_id)
+            .join(Product, Product.category_id == paths.c.category_id)
+            .where(*self._available_products(session.info.get("store_id")))
+        )
         stmt = (
             select(Category)
-            .where(
-                Category.is_active.is_(True),
-                Category.is_deleted.is_(False),
-                catalog_matches(Category.name, query),
-                exists(select(Product.id).where(
-                    Product.category_id == Category.id,
-                    *self._available_products(session.info.get("store_id")),
-                )),
-            )
+            .where(Category.id.in_(stocked))
             .order_by(Category.sort_order.asc(), Category.name.asc())
             .limit(limit)
         )

@@ -17,6 +17,7 @@ from source.db.models.product_stock import ProductStock
 from source.repositories.product import ProductRepository
 from source.db.models.push_subscription import PushSubscription
 from source.repositories.push_subscription import PushSubscriptionRepository
+from source.services.notifications import cancellation_body
 from source.services.web_push import WebPushService
 
 
@@ -34,9 +35,37 @@ def public_image(url):
     return None
 
 
+def _push_text(job) -> tuple[str, str]:
+    if job.kind == "staff-order" and job.event.endswith(":cancelled") and getattr(job, "delivery_type", None):
+        return job.title, cancellation_body(job, staff=True)
+    if job.kind in {"support", "staff-feedback"} and getattr(job, "ticket_id", None):
+        ticket = f"POB-{job.ticket_id:06}"
+        order = job.ticket_order
+        context = (f"{ticket}. " if order else "") + job.ticket_topic
+        if photos := getattr(job, "ticket_photos", 0):
+            sender = "Поддержка прислала" if job.kind == "support" else "Покупатель прислал"
+            context += f"{sender} {photos} фото. "
+        if job.kind == "support":
+            title = f"Ответ по заказу {order}" if order else f"Ответ поддержки · {ticket}"
+            action = (
+                "Вопрос отмечен как решённый. Вы можете продолжить чат."
+                if job.ticket_status == "resolved"
+                else "Посмотрите в чате." if photos else "Прочитайте ответ поддержки в чате."
+            )
+        else:
+            if job.event.endswith(":new"):
+                title = f"{order or ticket} · Новый вопрос"
+            else:
+                title = f"{order or ticket} · Уточнение"
+            action = "Ответьте покупателю в чате."
+        return title, context + action
+    return job.title, job.body
+
+
 def fcm_payload(job):
     image = public_image(job.image)
-    notification = {"title": job.title[:80], "body": job.body[:200]}
+    title, body = _push_text(job)
+    notification = {"title": title[:80], "body": body[:200]}
     android = {"channel_id": "pobeda", "sound": "default", "tag": str(job.id)}
     apns = {
         "payload": {"aps": {"sound": "default"}},
@@ -163,7 +192,7 @@ async def plan_price_drops(session):
 async def plan_banner_pushes(session):
     await session.execute(text("""
         WITH published AS (
-            UPDATE banners SET push_sent=true
+            UPDATE banners SET push_sent=true, updated_date=clock_timestamp()
             WHERE NOT push_sent AND is_active AND push_title IS NOT NULL AND push_body IS NOT NULL
               AND (starts_at IS NULL OR starts_at<=now()) AND (ends_at IS NULL OR ends_at>now())
               AND (store_id IS NULL OR EXISTS (
@@ -248,6 +277,16 @@ async def deliver_next(session):
         await session.execute(
             text("""
         SELECT j.*,d.token,b.store_id AS banner_store_id,t.user_id AS active,t.marketing_consent,t.role,
+        staff_order.delivery_type,staff_order.final_price,staff_order.cancelled_by,staff_order.payment_status,
+        ticket.id AS ticket_id, ticket.status AS ticket_status,
+        CASE WHEN ticket.user_id=staff_order.user_id THEN staff_order.order_number END AS ticket_order,
+        CASE WHEN ticket.subject<>'Другое' THEN push_public_topic(ticket.subject) ELSE '' END AS ticket_topic,
+        CASE WHEN ticket.id IS NOT NULL THEN (
+          SELECT count(*) FROM feedback_attachments photo WHERE photo.feedback_id=ticket.id AND
+            CASE WHEN j.kind='support' THEN photo.reply_id=reply.id
+                 WHEN split_part(j.event,':',3)='new' THEN photo.reply_id IS NULL
+                 ELSE photo.reply_id::text=split_part(j.event,':',3) END
+        ) END AS ticket_photos,
         CASE j.kind WHEN 'cart' THEN p.cart_minutes>0 AND EXISTS (
           SELECT 1 FROM carts c JOIN cart_items i ON i.cart_id=c.id WHERE i.quantity>0
           AND c.user_id=j.user_id AND c.push_changed_at<=now()-make_interval(mins=>p.cart_minutes)
@@ -272,7 +311,8 @@ async def deliver_next(session):
         WHEN 'staff-feedback' THEN p.support AND t.role IN ('admin','manager') AND ticket.status<>'resolved'
           AND (u.assigned_pickup_point_id IS NULL OR u.assigned_pickup_point_id=staff_order.fulfilling_store_id)
         WHEN 'prices' THEN p.prices
-        WHEN 'loyalty' THEN p.loyalty WHEN 'support' THEN p.support
+        WHEN 'loyalty' THEN p.loyalty
+        WHEN 'support' THEN p.support AND ticket.user_id=j.user_id AND j.url='/feedback?ticket='||ticket.id
         WHEN 'stock' THEN p.stock AND EXISTS (
           SELECT 1 FROM stock_alerts a JOIN products pr ON pr.id=a.product_id
           WHERE 'stock:'||a.id=j.event AND a.user_id=j.user_id AND pr.is_active AND NOT pr.is_deleted
@@ -296,10 +336,15 @@ async def deliver_next(session):
           (t.device_id=j.device_id OR t.subscription_id=j.subscription_id)
         LEFT JOIN push_devices d ON d.id=j.device_id
         JOIN users u ON u.id=j.user_id
-        LEFT JOIN feedbacks ticket ON ticket.id=CASE WHEN j.kind='staff-feedback' THEN split_part(j.event,':',2)::bigint END
+        LEFT JOIN feedback_replies reply ON reply.from_support AND reply.id=CASE
+          WHEN j.kind='support' THEN split_part(j.event,':',2)::bigint END
+        LEFT JOIN feedbacks ticket ON ticket.id=CASE
+          WHEN j.kind='staff-feedback' THEN split_part(j.event,':',2)::bigint
+          WHEN j.kind='support' THEN reply.feedback_id END
         LEFT JOIN orders staff_order ON staff_order.id=CASE
           WHEN j.kind IN ('staff-order','staff-pick','staff-deliver') THEN split_part(j.event,':',2)::bigint
-          WHEN j.kind='staff-feedback' AND ticket.user_id IS NOT NULL THEN ticket.order_id END
+          WHEN j.kind IN ('staff-feedback','support') AND ticket.user_id IS NOT NULL THEN ticket.order_id END
+          AND (ticket.id IS NULL OR ticket.user_id=staff_order.user_id)
         LEFT JOIN banners b ON b.id=CASE WHEN j.kind='banner' THEN split_part(j.event,':',2)::bigint END
         WHERE j.status='pending' AND j.due<=now() AND j.created_at>now()-interval '1 hour'
         AND ((:web AND j.subscription_id IS NOT NULL) OR (:fcm AND j.device_id IS NOT NULL))
@@ -342,12 +387,13 @@ async def deliver_next(session):
         else:
             sub = await session.get(PushSubscription, job.subscription_id)
             if sub and sub.user_id == job.user_id and sub.is_active:
+                title, body = _push_text(job)
                 sent = await WebPushService().send_to_subscription(
                     session=session,
                     push_subscription_repository=PushSubscriptionRepository(),
                     subscription=sub,
-                    title=job.title,
-                    body=job.body,
+                    title=title,
+                    body=body,
                     url=job.url,
                     image=public_image(job.image),
                     tag=f"push-{job.id}",

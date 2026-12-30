@@ -1091,10 +1091,19 @@ async def test_apply_promo_code_min_amount_error() -> None:
 
 @pytest.mark.asyncio
 async def test_apply_promo_code_usage_limit_error() -> None:
-    with pytest.raises(CartPromoCodeLimitExceededError):
+    with pytest.raises(CartPromoCodeLimitExceededError, match="Лимит применений промокода исчерпан"):
         await execute_apply_promo_code(
             promo_code_repository=FakePromoCodeRepository([build_promo_code(usage_limit=1)]),
             promo_code_usage_repository=FakePromoCodeUsageRepository(total_count=1),
+        )
+
+
+@pytest.mark.asyncio
+async def test_apply_promo_code_personal_usage_limit_error() -> None:
+    with pytest.raises(CartPromoCodeLimitExceededError, match="для вашего аккаунта"):
+        await execute_apply_promo_code(
+            promo_code_repository=FakePromoCodeRepository([build_promo_code(usage_limit=2, per_user_usage_limit=1)]),
+            promo_code_usage_repository=FakePromoCodeUsageRepository(total_count=1, user_count=1),
         )
 
 
@@ -1280,6 +1289,16 @@ async def test_recalculated_cart_drops_ineligible_promo_discount(invalid, monkey
     assert response.final_price == Decimal("100")
     assert response.promo_code is None
     assert response.promo_code_invalid is True
+    if invalid == "minimum":
+        assert response.promo_code_issue == "Промокод действует от 101 ₽. Добавьте товаров ещё на 1 ₽."
+    elif invalid in {"product", "category", "discounted"}:
+        assert response.promo_code_issue == "Промокод нельзя применить к этим товарам."
+    elif invalid == "user_limit":
+        assert response.promo_code_issue == "Лимит применений для вашего аккаунта исчерпан."
+    elif invalid == "global_limit":
+        assert response.promo_code_issue == "Лимит применений промокода исчерпан."
+    elif invalid == "expired":
+        assert response.promo_code_issue == "Срок действия промокода истёк."
 
 
 @pytest.mark.asyncio

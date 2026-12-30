@@ -4,3 +4,7 @@ class LegalDocumentNotFoundError(Exception):
 
 class EmptyLegalDocumentUpdateError(Exception):
     pass
+
+
+class LegalDocumentChangedError(Exception):
+    pass

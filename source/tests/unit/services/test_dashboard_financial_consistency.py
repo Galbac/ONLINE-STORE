@@ -43,7 +43,7 @@ async def analytics(orders, refunds=(), repeat=(), products=(), product_sales_to
             raise RuntimeError("analytics query unavailable")
         if names == ["Order"]:
             return result(orders=orders)
-        if names == ["order_id", "refund_amount"]:
+        if names == ["order_id", "refund_amount", "captured_amount"]:
             if isinstance(refunds, Exception):
                 raise refunds
             return result(rows=refunds)
@@ -105,7 +105,7 @@ async def test_captured_orders_refunds_timeline_promo_and_payment_shares_agree()
         order(3, "500", "refunded", day=11),
         order(4, "2000", "unpaid", discount="400"),
         order(5, "300", "unpaid", status="cancelled"),
-    ], refunds=[(2, Decimal("200")), (3, Decimal("500"))], repeat=[(1, 2)])
+    ], refunds=[(2, Decimal("200"), Decimal("1000")), (3, Decimal("500"), None)], repeat=[(1, 2)])
     financial = response.financial
     assert financial.orders_count == 5
     assert financial.paid_orders_count == 3
@@ -142,12 +142,26 @@ async def test_unpaid_orders_do_not_appear_as_received_payments_or_promo_revenue
 
 
 @pytest.mark.asyncio
+async def test_prepaid_weight_difference_reduces_sales_exactly_once():
+    response = await analytics(
+        [order(1, "978.62", "paid")],
+        refunds=[(1, Decimal("101.24"), Decimal("1079.86"))],
+    )
+    assert response.financial.total_revenue == Decimal("1079.86")
+    assert response.financial.gmv == response.financial.net_revenue == Decimal("978.62")
+    assert response.financial.aov_delivery == Decimal("1079.86")
+    assert response.delivery_breakdown[0].amount == Decimal("978.62")
+    assert response.sales_timeline[0].amount == Decimal("978.62")
+    assert response.payment_breakdown[0].amount == Decimal("1079.86")
+
+
+@pytest.mark.asyncio
 async def test_refunded_and_cancelled_orders_do_not_create_buyers_for_repeat_rate():
     response = await analytics([
         order(1, "500", "refunded"),
         order(2, "50", "paid", status="cancelled"),
         order(3, "100", "unpaid"),
-    ], refunds=[(1, Decimal("500"))])
+    ], refunds=[(1, Decimal("500"), None)])
     assert response.financial.paid_orders_count == 2
     assert response.customers.period_buyers == 0
     assert response.customers.repeat_customers == 0
@@ -182,8 +196,8 @@ async def test_refund_query_failure_is_not_reported_as_zero_refunds():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cash,refunds,points,expected", [
     ("100", (), 100, 50),
-    ("100", [(1, Decimal("50"))], 100, 66.7),
-    ("100", [(1, Decimal("100"))], 0, 0),
+    ("100", [(1, Decimal("50"), Decimal("100"))], 100, 66.7),
+    ("100", [(1, Decimal("100"), Decimal("100"))], 0, 0),
 ])
 async def test_bonus_share_uses_order_cohort_and_cash_plus_retained_points(cash, refunds, points, expected):
     response = await analytics([order(1, cash, "paid")], refunds=refunds, retained_points=points)
@@ -203,7 +217,7 @@ async def test_failed_analytics_section_is_not_reported_as_empty_or_zero(query_m
 
 @pytest.mark.asyncio
 async def test_legacy_over_refund_is_visible_as_loss_instead_of_clamped_to_zero():
-    response = await analytics([order(1, "100", "refunded")], refunds=[(1, Decimal("150"))])
+    response = await analytics([order(1, "100", "refunded")], refunds=[(1, Decimal("150"), None)])
     assert response.financial.net_revenue == Decimal("-50")
     assert response.sales_timeline[0].amount == Decimal("-50")
 

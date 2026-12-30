@@ -64,7 +64,7 @@ class PromoCodeService:
         now = datetime.now(settings.tz)
         if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
-        if promo_code.ends_at is not None and promo_code.ends_at < now:
+        if promo_code.ends_at is not None and promo_code.ends_at <= now:
             raise CartPromoCodeExpiredError
 
         total_usage_count = await promo_code_usage_repository.count_by_code(session=session, promo_code_id=promo_code.id)
@@ -77,7 +77,7 @@ class PromoCodeService:
                 promo_code_id=promo_code.id,
             )
             if user_usage_count >= promo_code.per_user_usage_limit:
-                raise CartPromoCodeLimitExceededError
+                raise CartPromoCodeLimitExceededError(personal=True)
 
         if (
             data.cart_total is not None
@@ -135,12 +135,12 @@ class PromoCodeService:
             raise CartPromoCodeAlreadyAppliedError
         if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
-        if promo_code.ends_at is not None and promo_code.ends_at < now:
+        if promo_code.ends_at is not None and promo_code.ends_at <= now:
             raise CartPromoCodeExpiredError
         if promo_code.usage_limit is not None and total_usage_count >= promo_code.usage_limit:
             raise CartPromoCodeLimitExceededError
         if promo_code.per_user_usage_limit is not None and user_usage_count >= promo_code.per_user_usage_limit:
-            raise CartPromoCodeLimitExceededError
+            raise CartPromoCodeLimitExceededError(personal=True)
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
             raise CartPromoCodeMinAmountError(promo_minimum_message(promo_code.min_order_amount, subtotal))
         product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}
@@ -191,12 +191,12 @@ class PromoCodeService:
         now = datetime.now(settings.tz)
         if getattr(promo_code, "is_deleted", False) or not promo_code.is_active or (promo_code.starts_at is not None and promo_code.starts_at > now):
             raise CartPromoCodeInactiveError
-        if promo_code.ends_at is not None and promo_code.ends_at < now:
+        if promo_code.ends_at is not None and promo_code.ends_at <= now:
             raise CartPromoCodeExpiredError
         if promo_code.usage_limit is not None and total_usage_count >= promo_code.usage_limit:
             raise CartPromoCodeLimitExceededError
         if promo_code.per_user_usage_limit is not None and user_usage_count >= promo_code.per_user_usage_limit:
-            raise CartPromoCodeLimitExceededError
+            raise CartPromoCodeLimitExceededError(personal=True)
         if promo_code.min_order_amount is not None and subtotal < promo_code.min_order_amount:
             raise CartPromoCodeMinAmountError(promo_minimum_message(promo_code.min_order_amount, subtotal))
         product_ids = {link.product_id for link in getattr(promo_code, "product_links", [])}

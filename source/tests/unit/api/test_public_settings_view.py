@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -54,11 +55,13 @@ async def test_get_public_store_settings_success() -> None:
     assert response.online_payment_enabled is True
     assert response.maintenance_mode is False
     assert response.default_city is None
+    assert response.min_order_amount is None
     assert response.whatsapp_phone == "+79898787808"
 
 
 @pytest.mark.asyncio
-async def test_get_public_store_settings_with_delivery_settings() -> None:
+@pytest.mark.parametrize("pickup, delivery", [(True, False), (False, True), (True, True), (False, False)])
+async def test_get_public_store_settings_with_delivery_settings(pickup, delivery) -> None:
     session = AsyncMock()
     settings_repo = AsyncMock()
     delivery_settings_repo = AsyncMock()
@@ -68,7 +71,10 @@ async def test_get_public_store_settings_with_delivery_settings() -> None:
     )
     settings_repo.get_or_create_default.return_value = (store_settings, False)
     delivery_settings_repo.get_or_create_default.return_value = (
-        SimpleNamespace(default_city="Махачкала"),
+        SimpleNamespace(
+            default_city="Махачкала", min_order_amount=Decimal("1000.95"),
+            pickup_enabled=pickup, delivery_enabled=delivery,
+        ),
         False,
     )
 
@@ -79,6 +85,7 @@ async def test_get_public_store_settings_with_delivery_settings() -> None:
     )
 
     assert response.default_city == "Махачкала"
+    assert response.min_order_amount == (Decimal("1000.95") if pickup or delivery else None)
 
 
 @pytest.mark.asyncio

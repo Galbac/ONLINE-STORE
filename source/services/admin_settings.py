@@ -2,9 +2,10 @@ import json
 
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
-from source.errors.settings import EmptyAdminSettingsUpdateError
+from source.errors.settings import AdminSettingsChangedError, EmptyAdminSettingsUpdateError
 from source.schemas.pydantic.settings import mobile_home_settings, CustomerAuthSettings, customer_auth_settings, AdminSettingsResponse, AdminSettingsUpdateRequest, DayScheduleItem
 from source.services.admin_auth import STAFF_ROLES
+from source.services import tbank
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.redis import RedisService
 from source.utils.delivery import validate_free_delivery_threshold
@@ -45,6 +46,9 @@ class AdminSettingsService:
 
         cached_settings = await settings_cache_service.get_admin_settings(redis_service=redis_service)
         if cached_settings is not None:
+            cached_settings.tbank_configured = tbank.ready()
+            cached_settings.tbank_mode = settings.payments.tbank_mode
+            cached_settings.tbank_capture_mode = settings.payments.tbank_capture_mode
             cached_settings.robokassa_test_forced = settings.payments.robokassa_is_test
             if cached_settings.schedule:
                 cached_settings.is_open_now, cached_settings.current_status_text = calculate_schedule_status(
@@ -93,12 +97,20 @@ class AdminSettingsService:
     ) -> AdminSettingsResponse:
         self._check_update_permission(user=user, permission_service=permission_service)
 
-        update_fields = data.model_dump(exclude_unset=True)
+        update_fields = data.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
         if not update_fields:
             raise EmptyAdminSettingsUpdateError
 
         store_settings, _store_created = await settings_repository.get_or_create_default(session=session)
         delivery_settings, _delivery_created = await delivery_settings_repository.get_or_create_default(session=session)
+
+        if data.expected_updated_at is not None:
+            # The settings form combines two records. Read both again under lock before merging edits.
+            await session.refresh(store_settings, with_for_update=True)
+            await session.refresh(delivery_settings, with_for_update=True)
+            if data.expected_updated_at != self._updated_at(store_settings, delivery_settings):
+                await settings_cache_service.invalidate_admin_settings(redis_service=redis_service)
+                raise AdminSettingsChangedError
 
         if "mobile_home" in update_fields:
             current_home = mobile_home_settings(store_settings).model_dump()
@@ -221,7 +233,8 @@ class AdminSettingsService:
             delivery_settings=delivery_settings,
         )
 
-    def _build_response(self, *, store_settings, delivery_settings) -> AdminSettingsResponse:
+    @staticmethod
+    def _updated_at(store_settings, delivery_settings):
         updated_at_values = [
             value
             for value in (
@@ -230,6 +243,9 @@ class AdminSettingsService:
             )
             if value is not None
         ]
+        return max(updated_at_values, default=None)
+
+    def _build_response(self, *, store_settings, delivery_settings) -> AdminSettingsResponse:
         raw_schedule = getattr(store_settings, "schedule", None)
         normalized_sched = normalize_schedule(raw_schedule)
         maintenance = getattr(store_settings, "maintenance_mode", False)
@@ -277,6 +293,9 @@ class AdminSettingsService:
             pay_on_delivery_enabled=store_settings.pay_on_delivery_enabled,
             min_order_amount=delivery_settings.min_order_amount,
             maintenance_mode=store_settings.maintenance_mode,
+            tbank_configured=tbank.ready(),
+            tbank_mode=settings.payments.tbank_mode,
+            tbank_capture_mode=settings.payments.tbank_capture_mode,
             payment_provider=getattr(store_settings, "payment_provider", "yookassa") or "yookassa",
             robokassa_merchant_login=getattr(store_settings, "robokassa_merchant_login", None),
             robokassa_password_1_configured=bool(getattr(store_settings, "robokassa_password_1", None)),
@@ -285,5 +304,5 @@ class AdminSettingsService:
             robokassa_test_forced=settings.payments.robokassa_is_test,
             yookassa_shop_id=getattr(store_settings, "yookassa_shop_id", None),
             yookassa_secret_key_configured=bool(getattr(store_settings, "yookassa_secret_key", None)),
-            updated_at=max(updated_at_values) if updated_at_values else None,
+            updated_at=self._updated_at(store_settings, delivery_settings),
         )

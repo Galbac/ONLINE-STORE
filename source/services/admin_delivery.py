@@ -132,7 +132,7 @@ class AdminDeliveryService:
             return cached_zones
 
         zones = await delivery_zone_repository.get_list(session=session, query=normalized_query)
-        items = [self._build_zone_response(zone=zone) for zone in zones]
+        items = [self._build_zone_response(zone=zone, tariff=tariff) for zone, tariff in zones]
         total = await delivery_zone_repository.count(session=session, query=normalized_query)
         response = AdminDeliveryZoneListResponse.build(
             items=items,
@@ -769,9 +769,11 @@ class AdminDeliveryService:
             updated_at=getattr(delivery_settings, "updated_date", None),
         )
 
-    def _build_zone_response(self, *, zone) -> AdminDeliveryZoneResponse:
+    def _build_zone_response(self, *, zone, tariff=None) -> AdminDeliveryZoneResponse:
         return AdminDeliveryZoneResponse(
             id=zone.id,
+            tariff_zone_id=tariff.id if tariff else None,
+            tariff_zone_name=tariff.name if tariff else None,
             name=zone.name,
             city=zone.city,
             description=zone.description,

@@ -180,6 +180,7 @@ async def test_clicks_count_unique_visitors_across_placements(banner_database):
         stats = await repo.click_stats(session, [banner_id])
         assert stats[banner_id] == {
             "total": 4, "unique": 2, "hero": 2, "hero_unique": 1,
+            "web": 0, "web_unique": 0,
             "story": 2, "story_unique": 2, "feed": 0, "feed_unique": 0, "push": 0, "push_unique": 0,
         }
 
@@ -224,7 +225,9 @@ async def test_banner_store_scope_and_clicks(banner_database):
             assert await repo.track_click(
                 session=session, banner_id=banner_id, visitor_key="g:test", placement="hero",
             ) is expected
-        await repo.update(session=session, banner=banner, store_id=None)
+        await repo.update(session=session, banner=banner, web_enabled=False)
+        assert not await repo.track_click(session=session, banner_id=banner_id, visitor_key="g:test", placement="web")
+        await repo.update(session=session, banner=banner, store_id=None, web_enabled=True)
         session.info.clear()
         assert banner in await repo.get_active_banners(session=session)
 
@@ -254,6 +257,8 @@ async def test_admin_can_target_and_clear_store_over_api(banner_database, staff_
             await create(0, 400)
             banner = await create(a, 201)
             assert banner["store_id"] == a
+            listing = await request("GET", "admin/banners", params={"banner_id": banner["id"]}, headers=headers)
+            assert listing["items"][0]["store_title"] == "A"
             path = f'admin/banners/{banner["id"]}'
             for channel in ("web", "app"):
                 for store_id in (None, a, b):
@@ -264,6 +269,15 @@ async def test_admin_can_target_and_clear_store_over_api(banner_database, staff_
             for store_id, status in ((a, 204), (b, 404)):
                 await request("POST", f'banners/{banner["id"]}/clicks', status,
                               headers={"X-Store-Id": str(store_id)}, json=click)
+            click["placement"] = "web"
+            for store_id, status in ((a, 204), (a, 204), (b, 404)):
+                await request("POST", f'banners/{banner["id"]}/clicks', status,
+                              headers={"X-Store-Id": str(store_id)}, json=click)
+            result = await request("GET", "admin/banners", headers=headers, params={"banner_id": banner["id"]})
+            clicks = result["items"][0]["clicks"]
+            assert clicks["total"] == 3 and clicks["unique"] == 1
+            assert clicks["web"] == 2 and clicks["web_unique"] == 1
+            assert clicks["hero"] == 1 and clicks["hero_unique"] == 1
             updated = await request("PATCH", path, headers=headers, json={"sort_order": 1})
             assert updated["store_id"] == a
             await request("PATCH", path, headers=headers, json={"store_id": closed}, status=400)
@@ -278,3 +292,34 @@ async def test_admin_can_target_and_clear_store_over_api(banner_database, staff_
             await session.execute(delete(Banner).where(Banner.title == title))
             await session.execute(delete(PickupPoint).where(PickupPoint.id.in_([a, b, closed])))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_banner_edits_are_versioned_between_phone_and_browser(banner_database, staff_api):
+    _, banner_id = banner_database
+    api, token = staff_api
+    headers = {"Authorization": f"Bearer {token}"}
+    url = api + "/api/admin/banners"
+
+    async def read():
+        result = await asyncio.to_thread(requests.get, url, params={"banner_id": banner_id}, headers=headers, timeout=10)
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert body["total"] == 1 and body["items"][0]["id"] == banner_id
+        return body["items"][0]
+
+    async def edit(version, title):
+        return await asyncio.to_thread(
+            requests.patch, f"{url}/{banner_id}", headers=headers, timeout=10,
+            json={"expected_updated_date": version, "title": title, "is_active": False},
+        )
+
+    current = await read()
+    version = current["updated_date"]
+    phone, desktop = await asyncio.gather(edit(version, "Утренняя акция"), edit(version, "Вечерняя акция"))
+    assert sorted([phone.status_code, desktop.status_code]) == [200, 409]
+    saved = phone.json() if phone.status_code == 200 else desktop.json()
+    fresh = await read()
+    assert fresh["title"] == saved["title"] and fresh["is_active"] is False
+    assert fresh["updated_date"] == saved["updated_date"] != version
+    assert (await edit(fresh["updated_date"], "Обновлённый баннер")).status_code == 200

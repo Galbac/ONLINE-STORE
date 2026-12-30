@@ -562,7 +562,7 @@ async def test_calculate_delivery_success() -> None:
     assert response.zone.name == "Центральная зона"
     assert response.message == "Доставка доступна"
     assert redis_service.ttls[
-        "delivery:calculate:v3:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v4:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] == settings.delivery_calculate.cache_ttl_seconds
 
 
@@ -618,7 +618,7 @@ async def test_calculate_delivery_address_out_of_zone() -> None:
 
     assert response.available is False
     assert response.delivery_price is None
-    assert response.message == "К сожалению, по данному адресу доставка не осуществляется. Доступен только самовывоз"
+    assert response.message == "По этому адресу пока не доставляем. Выберите другой адрес."
 
 
 @pytest.mark.asyncio
@@ -655,7 +655,7 @@ async def test_calculate_delivery_returns_cached_response() -> None:
         message="Доставка доступна",
     )
     redis_service.values[
-        "delivery:calculate:v3:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        "delivery:calculate:v4:0:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
     ] = cached_response.model_dump_json()
 
     response = await execute_calculate(
@@ -1057,9 +1057,12 @@ async def test_zone_free_delivery_threshold_overrides_global_with_null_inheritan
 async def test_legacy_calculation_cache_is_not_reused_after_zone_rules_change() -> None:
     redis_service = FakeRedisService()
     legacy = DeliveryCalculateResponse(available=True, delivery_price=Decimal("111"), message="Old quote")
-    redis_service.values["delivery:calculate:5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"] = legacy.model_dump_json()
+    for suffix in ("", "v3:0:"):
+        redis_service.values[
+            f"delivery:calculate:{suffix}5df751f22f0a52097e34a657bf980dd803919115f5876f500f400dcaf6b98f93"
+        ] = legacy.model_dump_json()
 
     response = await execute_calculate(redis_service=redis_service)
 
     assert response.delivery_price == Decimal("250")
-    assert any(key.startswith("delivery:calculate:v3:") for key in redis_service.values)
+    assert any(key.startswith("delivery:calculate:v4:") for key in redis_service.values)

@@ -30,16 +30,20 @@ class AdminUploadService:
 
     async def list_images(
         self, *, session, upload_repository, page: int, limit: int, entity_type: str | None, q: str | None,
+        kind: str | None = None, file_id: int | None = None,
     ) -> AdminUploadListResponse:
         uploads, total = await upload_repository.list_images(
-            session=session, page=page, limit=limit, entity_type=entity_type, q=q,
+            session=session, page=page, limit=limit, entity_type=entity_type, q=q, kind=kind, file_id=file_id,
         )
-        usage = await upload_repository.image_usage(session=session, file_ids=[upload.id for upload in uploads])
+        file_ids = [upload.id for upload in uploads]
+        usage = await upload_repository.image_usage(session=session, file_ids=file_ids)
+        campaign_files = await upload_repository.campaign_image_ids(session=session, file_ids=file_ids)
         return AdminUploadListResponse(
             items=[
                 AdminUploadListItem(
                     **self._build_response(upload).model_dump(exclude={"stored_filename"}),
                     used_by=usage.get(upload.id, []),
+                    in_campaign=upload.id in campaign_files,
                 )
                 for upload in uploads
             ],
@@ -153,6 +157,7 @@ class AdminUploadService:
         admin_audit_log_repository,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        confirm_campaign_image: bool = False,
     ) -> None:
         self._check_delete_permission(user=user, permission_service=permission_service)
 
@@ -166,6 +171,8 @@ class AdminUploadService:
             raise UploadInUseError
         if await upload_repository.used_in_banner(session=session, url=upload.url):
             raise UploadInUseError
+        if not confirm_campaign_image and await upload_repository.campaign_image_ids(session=session, file_ids=[file_id]):
+            raise UploadInUseError("Фото уже есть в рассылке. Обновите сведения о файле и подтвердите удаление.")
 
         await storage_service.delete_file(storage_type=upload.storage_type, stored_filename=upload.stored_filename)
         await upload_repository.soft_delete(

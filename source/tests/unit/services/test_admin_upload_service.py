@@ -101,6 +101,9 @@ class FakeUploadRepository:
     async def used_in_banner(self, *, session, url: str) -> bool:
         return False
 
+    async def campaign_image_ids(self, *, session, file_ids):
+        return set()
+
     async def soft_delete(self, *, session, upload, deleted_by: int, deleted_at: datetime):
         upload.is_deleted = True
         upload.deleted_by = deleted_by
@@ -224,6 +227,7 @@ async def upload_admin_image(
 
 async def delete_admin_upload(
     *,
+    confirm_campaign_image=False,
     upload=None,
     user=None,
     storage: str = "local",
@@ -237,6 +241,7 @@ async def delete_admin_upload(
 ):
     media_settings = build_media_settings(storage=storage)
     return await AdminUploadService().delete_file(
+        confirm_campaign_image=confirm_campaign_image,
         session=object(),
         redis_service=redis_service or FakeRedisService(),
         user=user or build_user(),
@@ -416,20 +421,34 @@ async def test_admin_delete_upload_in_banner_keeps_file() -> None:
 
 
 @pytest.mark.asyncio
+async def test_campaign_image_requires_explicit_confirmation_before_removing_file():
+    repository = FakeUploadRepository(build_upload())
+    repository.campaign_image_ids = AsyncMock(return_value={1001})
+    provider = FakeLocalProvider()
+    with pytest.raises(UploadInUseError, match="рассылк"):
+        await delete_admin_upload(upload_repository=repository, local_provider=provider)
+    assert not repository.soft_deleted and not provider.deleted
+    await delete_admin_upload(upload_repository=repository, local_provider=provider, confirm_campaign_image=True)
+    assert repository.soft_deleted and len(provider.deleted) == 1
+
+
+@pytest.mark.asyncio
 async def test_media_library_returns_paged_images_and_batch_usage() -> None:
     repository = AsyncMock()
     session = object()
     repository.list_images.return_value = ([build_upload()], 11)
     repository.image_usage.return_value = {1001: ["Товар «Яблоки»"]}
+    repository.campaign_image_ids.return_value = {1001}
     result = await AdminUploadService().list_images(
         session=session, upload_repository=repository, page=2, limit=10, q="apple", entity_type="product",
     )
     repository.list_images.assert_awaited_once_with(
-        session=session, page=2, limit=10, q="apple", entity_type="product",
+        session=session, page=2, limit=10, q="apple", entity_type="product", kind=None, file_id=None,
     )
     repository.image_usage.assert_awaited_once_with(session=session, file_ids=[1001])
     assert (result.page, result.pages, result.total) == (2, 2, 11)
     assert result.items[0].used_by == ["Товар «Яблоки»"]
+    assert result.items[0].in_campaign
     assert "stored_filename" not in result.items[0].model_dump()
 
 

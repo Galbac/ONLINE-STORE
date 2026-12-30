@@ -2,6 +2,7 @@ import asyncio
 import json
 import smtplib
 import ssl
+from decimal import Decimal
 from email.message import EmailMessage
 from email.utils import formataddr
 from urllib.parse import urlencode
@@ -30,10 +31,12 @@ from source.schemas.pydantic.notifications import (
 )
 from source.utils.query_hash import build_query_hash
 from source.utils.order import get_order_status_label
+from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
 from source.repositories.notification import NotificationSettingsRepository
+from source.repositories.pickup_point import PickupPointRepository
 
 
-def _order_notice_url(order, notice) -> str:
+def order_notice_url(order, notice) -> str:
     order_id = getattr(order, "id", None)
     if not order_id:
         return "/profile/orders"
@@ -42,7 +45,128 @@ def _order_notice_url(order, notice) -> str:
     return f"{path}?notice={notice_id}" if isinstance(notice_id, int) and notice_id > 0 else path
 
 
-def order_notice(order, status: str) -> tuple[str, str]:
+async def record_payment_update(*, session, notification_repository, order, payment) -> dict | None:
+    """Записываем результат под блокировкой платежа. Web Push отправляем после commit."""
+    if notification_repository is None or payment.status not in {"failed", "cancelled", "waiting_for_capture"}:
+        return None
+    reserved = payment.status == "waiting_for_capture"
+    if reserved and (
+        payment.provider != "tbank" or settings.payments.tbank_capture_mode != "manual"
+        or order.status != "new" or order.payment_method == "sbp"
+    ):
+        return None
+    if not await customer_notification_enabled(session=session, event="payment"):
+        return None
+    value = f"{payment.amount:.2f} ₽".replace(".", ",")
+    if reserved:
+        outcome = "Деньги в резерве"
+        message = f"Банк зарезервировал {value}. Итоговую сумму спишем после сборки."
+    else:
+        outcome = "Платёж отменён" if payment.status == "cancelled" else "Ошибка оплаты"
+        if order.status in {"cancelled", "canceled"}:
+            message = f"Заказ отменён. Сумма платежа — {value}."
+        elif order.status == "pending_payment":
+            message = f"К оплате {value}. В заказе можно оплатить снова."
+        else:
+            message = f"Платёж на {value} не прошёл. Проверьте статус заказа."
+    title = f"{outcome} · {order.order_number}"
+    notice = await notification_repository.create(
+        session=session, user_id=order.user_id, order_id=order.id, type="payment", title=title, message=message,
+    )
+    return {"user_id": order.user_id, "title": title, "body": message, "url": order_notice_url(order, notice)}
+
+
+async def push_payment_update(*, session, web_push_service, push_subscription_repository, update) -> None:
+    if not update or web_push_service is None or push_subscription_repository is None:
+        return
+    try:
+        await web_push_service.send_to_user(
+            session=session, push_subscription_repository=push_subscription_repository, **update,
+        )
+    except Exception as error:
+        logger.warning("Failed to send payment status Web Push: %s", type(error).__name__)
+
+
+async def _pickup_details(session, order) -> str:
+    schedule = []
+    if day := getattr(order, "delivery_date", None):
+        schedule.append(day.strftime("%d.%m"))
+    if slot_id := getattr(order, "delivery_time_slot_id", None):
+        slot = await DeliveryTimeSlotRepository().get_by_id(session=session, slot_id=slot_id)
+        if slot is not None:
+            schedule.append(slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}")
+    address = ""
+    if point_id := getattr(order, "pickup_point_id", None):
+        point = await PickupPointRepository().get_by_id(session=session, pickup_point_id=point_id)
+        if point is not None:
+            address = (point.address or "").strip() or point.name
+            city = (point.city or "").strip()
+            if city and city.casefold() not in address.casefold():
+                address = f"{city}, {address}"
+            if len(address) > 90:
+                address = f"{address[:89]}…"
+    return " · ".join(filter(None, (", ".join(schedule), address)))
+
+
+def cancellation_body(order, *, staff: bool = False) -> str:
+    method = "Самовывоз" if getattr(order, "delivery_type", None) == "pickup" else "Доставка"
+    total = getattr(order, "final_price", None)
+    amount = "" if total is None else f" · {total} ₽".replace(".", ",")
+    actor = getattr(order, "cancelled_by", None)
+    payment = getattr(order, "payment_status", None)
+    if staff:
+        source = {"customer": "Покупатель отменил заказ. ", "admin": "Магазин отменил заказ. "}.get(actor, "")
+        action = f"{source}Остановите обработку."
+    else:
+        action = "Заказ отменил магазин." if actor == "admin" else ""
+    if payment in {"unpaid", "failed", "cancelled", "canceled"}:
+        fact = "Оплаты нет." if staff else "Оплачивать заказ не нужно."
+    elif payment == "refunded":
+        fact = "Возврат оформлен полностью."
+    elif payment == "partial_refunded":
+        fact = "Частичный возврат оформлен. Подробности в заказе."
+    elif payment == "paid":
+        fact = "Заказ оплачен. Проверьте возврат." if staff else "Статус возврата можно проверить в заказе."
+    elif payment == "waiting_for_capture":
+        fact = "Проверьте снятие резерва на карте." if staff else "Статус резерва на карте уточните в банке."
+    else:
+        fact = "Статус оплаты можно проверить в заказе."
+    return " ".join(part for part in (f"{method}{amount}.", action, fact) if part)
+
+
+async def record_order_cancellation(*, session, order, notification_repository):
+    if notification_repository is None or not await customer_notification_enabled(session=session, event="order_status"):
+        return None
+    title, body = order_notice(order, "cancelled")
+    reason = getattr(order, "cancel_reason", None)
+    return await notification_repository.create(
+        session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
+        title=title, message=f"Причина: {reason}" if reason else body, push_body=body,
+    )
+
+
+async def send_cancellation_after_commit(
+    *, notification_service, session, order, notice, email_service, telegram_service,
+    web_push_service, push_subscription_repository,
+) -> None:
+    try:
+        await notification_service.notify_order_cancelled(
+            email_service=email_service,
+            telegram_service=telegram_service,
+            order=order,
+            session=session,
+            notice=notice,
+            web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository,
+        )
+    except Exception as error:
+        logger.warning("Failed to dispatch committed order cancellation: %s", type(error).__name__)
+
+
+def order_notice(
+    order, status: str, *, previous_total: Decimal | None = None, prepaid: bool = False,
+    pickup_details: str = "",
+) -> tuple[str, str]:
     number = f"Заказ {order.order_number}"
     pickup = getattr(order, "delivery_type", None) == "pickup"
     method = "Самовывоз" if pickup else "Доставка"
@@ -69,19 +193,37 @@ def order_notice(order, status: str) -> tuple[str, str]:
             "Дождитесь сообщения о готовности, прежде чем идти в магазин." if pickup
             else "После сборки передадим продукты курьеру."
         )
+    if status in {"assembled", "delivering"} and previous_total is not None and total is not None and previous_total > total:
+        difference = f"{previous_total - total:.2f} ₽".replace(".", ",")
+        final = f"{total:.2f} ₽".replace(".", ",")
+        if getattr(order, "payment_method", None) == "on_delivery":
+            payment = f"После взвешивания к оплате при получении {final}. Сумма уменьшилась на {difference}."
+        elif prepaid:
+            payment = f"После взвешивания заказ стоит {final}. Оформили возврат {difference}."
+        else:
+            payment = f"После взвешивания списали из резерва {final}. Остаток {difference} не списан."
+        if status == "delivering":
+            return f"{number} в пути", f"{payment} Курьер везёт заказ."
+        next_step = "Сообщим, когда можно забрать заказ." if pickup else "Дальше передадим заказ курьеру."
+        return f"{number} собран", f"{payment} {next_step}"
     if status == "assembled":
         return f"{number} собран", (
             "Заказ ещё готовят к выдаче. Сообщим, когда можно будет забрать." if pickup
             else "Товары упакованы. Следующий этап — передача курьеру."
         )
     if status == "ready_for_pickup":
-        return f"{number} готов к выдаче", "Заберите продукты в магазине. Адрес и время самовывоза — в заказе."
+        text = f"Заберите заказ {pickup_details}." if pickup_details else "Заберите заказ в выбранном магазине."
+        if getattr(order, "payment_status", None) == "paid":
+            text += " Уже оплачено."
+        elif getattr(order, "payment_method", None) == "on_delivery" and total is not None:
+            text += f" К оплате {total:.2f} ₽.".replace(".", ",", 1)
+        return f"{number} готов к выдаче", text
     if status in {"in_delivery", "delivering"}:
         return f"Курьер уже в пути{amount}", f"Курьер везёт заказ {order.order_number}. Будьте на связи."
     if status in {"completed", "delivered", "done"}:
         return (f"{number} выдан" if pickup else f"{number} доставлен"), f"{method}{amount}. Состав покупки — в заказе."
     if status in {"cancelled", "canceled"}:
-        return f"{number} отменён", f"{method}{amount}. Откройте заказ, чтобы проверить оплату и причину отмены."
+        return f"{number} отменён", cancellation_body(order)
     return f"{number} · {get_order_status_label(status)}", f"{method}{amount}. Откройте историю заказа."
 
 
@@ -461,6 +603,7 @@ class NotificationService:
             type=notification.type,
             title=notification.title,
             message=notification.message,
+            image_url=notification.image_url,
             is_read=notification.is_read,
             read_at=notification.read_at,
             created_at=notification.created_date,
@@ -584,7 +727,7 @@ class NotificationService:
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_order_cancelled(
@@ -597,17 +740,15 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
         notification_repository=None,
+        notice=None,
     ) -> None:
         if not await customer_notification_enabled(session=session, event="order_status"):
             await telegram_service.notify_admin_order_cancelled(order_number=order.order_number, user_id=order.user_id)
             return
         title, message = order_notice(order, "cancelled")
-        notice = None
-        if session is not None and notification_repository is not None:
-            notice = await notification_repository.create(
-                session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="order_status",
-                title=title,
-                message=f"Причина: {order.cancel_reason}" if getattr(order, "cancel_reason", None) else message,
+        if notice is None and session is not None and notification_repository is not None:
+            notice = await record_order_cancellation(
+                session=session, order=order, notification_repository=notification_repository,
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_cancelled_email, session=session, email=order.customer_email, order_number=order.order_number)
@@ -619,7 +760,7 @@ class NotificationService:
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_order_status_changed(
@@ -632,11 +773,17 @@ class NotificationService:
         telegram_service: TelegramNotificationService,
         web_push_service=None,
         push_subscription_repository=None,
+        previous_total: Decimal | None = None,
+        prepaid: bool = False,
     ) -> None:
         event = "delivery" if order.status in {"delivering", "in_delivery", "delivered"} else "order_status"
         if not await customer_notification_enabled(session=session, event=event):
             return
-        title, message = order_notice(order, order.status)
+        pickup = order.status == "ready_for_pickup" and getattr(order, "delivery_type", None) == "pickup"
+        title, message = order_notice(
+            order, order.status, previous_total=previous_total, prepaid=prepaid,
+            pickup_details=await _pickup_details(session, order) if pickup else "",
+        )
         status_label = get_order_status_label(order.status)
         notice = await notification_repository.create(
             session=session,
@@ -665,7 +812,7 @@ class NotificationService:
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_order_confirmed(
@@ -704,7 +851,7 @@ class NotificationService:
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_payment_success(
@@ -717,13 +864,13 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
         notification_repository=None,
+        notice=None,
     ) -> None:
         if not await customer_notification_enabled(session=session, event="payment"):
             await telegram_service.notify_admin_payment_success(order_number=order.order_number, user_id=order.user_id)
             return
         title, message = order_notice(order, "paid")
-        notice = None
-        if session is not None and notification_repository is not None:
+        if notice is None and session is not None and notification_repository is not None:
             notice = await notification_repository.create(
                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                 title=title, message=message,
@@ -738,7 +885,7 @@ class NotificationService:
                 user_id=order.user_id,
                 title=title,
                 body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_refund_created(
@@ -751,11 +898,20 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
         notification_repository=None,
+        refund_amount: Decimal | None = None,
+        refund_status: str | None = None,
     ) -> None:
         if not await customer_notification_enabled(session=session, event="payment"):
             await telegram_service.notify_admin_refund_created(order_number=order.order_number, user_id=order.user_id)
             return
         title, message = order_notice(order, "refund")
+        if refund_amount is not None:
+            amount = f"{refund_amount:.2f} ₽".replace(".", ",")
+            if refund_status == "succeeded":
+                message = f"Оформили возврат {amount}. Срок зачисления зависит от вашего банка."
+            elif refund_status == "pending":
+                title = f"Возврат по заказу {order.order_number} в обработке"
+                message = f"Отправили запрос на возврат {amount}. Проверить статус можно в заказе."
         notice = None
         if session is not None and notification_repository is not None:
             notice = await notification_repository.create(
@@ -771,7 +927,7 @@ class NotificationService:
                 push_subscription_repository=push_subscription_repository,
                 user_id=order.user_id,
                 title=title, body=message,
-                url=_order_notice_url(order, notice),
+                url=order_notice_url(order, notice),
             )
 
     async def notify_stock_replenished(

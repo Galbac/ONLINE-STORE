@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from source.db.models.category import Category
 from source.db.models.discount import Discount
@@ -74,7 +74,14 @@ async def test_active_offer_changes_cached_store_prices_and_filters(catalog, sta
         ("/new", {"category_id": category.id, "in_stock": True}),
     ]
 
+    stores_url = f"/api/admin/products/{product.id}/stores"
+
     async def verify(price):
+        status, stores = await call(api, stores_url, token=admin)
+        assert status == 200
+        store_row = next(row for row in stores if row["store_id"] == store)
+        assert Decimal(store_row["price"]) == 95
+        assert Decimal(store_row["customer_price"]) == price
         for path, query in paths:
             row = next(item for item in (await get(path, **query))["items"] if item["id"] == product.id)
             assert (Decimal(row["price"]), Decimal(row["old_price"])) == (price, 120)
@@ -101,6 +108,17 @@ async def test_active_offer_changes_cached_store_prices_and_filters(catalog, sta
             assert status == 201, created
             ids.append(created["id"])
             await verify(expected)
+            if target == "category":
+                for changes, base, final in [
+                    ({"price": None}, 210, Decimal("162.50")),
+                    ({"price": 65, "old_price": 120}, 65, 65),
+                    ({"price": 95, "old_price": 120}, 95, expected),
+                ]:
+                    status, result = await call(api, f"{stores_url}/{store}", "PATCH", changes, admin)
+                    assert status == 200
+                    assert Decimal(result["price"]) == base
+                    assert Decimal(result["customer_price"]) == final
+                    assert Decimal((await get(f"/{product.id}"))["price"]) == final
         for campaign, price in zip(reversed(ids), (78, 95)):
             status, response = await call(api, f"{path}/{campaign}", "DELETE", token=admin)
             assert status == 200, response
@@ -126,6 +144,46 @@ async def test_numeric_article_is_not_limited_to_a_database_id(catalog):
     for query in ("22²", "9" * 100):
         assert (await get("/search", q=query))["items"] == []
     assert (await get("/search", q=f"арт. {product.id}"))["items"][0]["id"] == product.id
+
+
+@pytest.mark.asyncio
+async def test_store_category_includes_stocked_descendants_before_pagination(catalog, staff_api, address_database):
+    get, leaf, _, store = catalog
+    factory, _ = address_database
+    api, _ = staff_api
+    async with factory() as session:
+        root = Category(name="Root" + leaf.name, slug=leaf.slug + "-root")
+        session.add(root)
+        await session.flush()
+        parent = Category(name="Branch" + leaf.name, slug=leaf.slug + "-branch", parent_id=root.id)
+        empty = Category(name="A" + leaf.name, slug=leaf.slug + "-empty", parent_id=root.id)
+        session.add_all([parent, empty])
+        await session.flush()
+        await session.execute(update(Category).where(Category.id == leaf.id).values(parent_id=parent.id))
+        await session.commit()
+
+    async def categories(path="", **params):
+        status, response = await call(api, "/api/categories" + path + "?" + urlencode({"store_id": store, **params}))
+        assert status == 200, response
+        return response
+
+    try:
+        assert (await get(category_id=root.id, in_stock=True))["total"] == 1
+        page = await categories(parent_id=root.id, limit=1)
+        assert page["total"] == 1
+        assert [(row["id"], row["products_count"]) for row in page["items"]] == [(parent.id, 1)]
+        assert (await categories(parent_id=root.id, include_empty=True))["total"] == 2
+        assert (await categories(f"/{root.id}"))["products_count"] == 1
+        assert (await categories(f"/slug/{parent.slug}"))["products_count"] == 1
+        tree = await categories("/tree", root_id=root.id, max_depth=1)
+        assert tree["items"][0]["products_count"] == 1
+        suggestions = await get("/search/suggestions", q=root.name)
+        assert [c["id"] for c in suggestions["categories"]] == [root.id]
+    finally:
+        async with factory() as session:
+            await session.execute(update(Category).where(Category.id == leaf.id).values(parent_id=None))
+            await session.execute(delete(Category).where(Category.id.in_([root.id, parent.id, empty.id])))
+            await session.commit()
 
 
 @pytest.mark.asyncio

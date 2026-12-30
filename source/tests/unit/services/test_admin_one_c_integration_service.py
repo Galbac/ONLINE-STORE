@@ -1027,6 +1027,37 @@ async def test_admin_one_c_get_logs_filters_entity_type() -> None:
     assert response.items[0].entity_type == "prices"
 
 
+def test_one_c_log_identifies_import_and_job_as_separate_steps():
+    service = AdminOneCIntegrationService()
+
+    def step(action: str, state: str) -> str:
+        log = build_integration_log(log_id=43, entity_type="product_prices", action=action, status=state)
+        log.entity_id = 12
+        return service._build_log_response(log=log, can_read_raw=False).message
+
+    assert step("manual_sync_started", "started") == "Обмен №12 начат"
+    assert step("inbound_import", "partial") == "Загрузка из 1С · Часть данных не обработана"
+    assert step("manual_sync_finished", "partial") == "Итог обмена №12 · Часть данных не обработана"
+    assert step("manual_sync_finished", "success") == "Обмен №12 завершён"
+
+
+@pytest.mark.parametrize(("state", "sent", "errors"), [("partial", 3, 2), ("error", 0, 5), ("success", 5, 0)])
+def test_order_batch_log_keeps_actual_error_count_without_raw_access(state, sent, errors):
+    log = build_integration_log(
+        log_id=92,
+        entity_type="orders",
+        action="manual_sync_finished",
+        status=state,
+        response_payload={"processed": 5, "synced": sent, "errors": errors},
+    )
+
+    summary = AdminOneCIntegrationService()._build_log_response(log=log, can_read_raw=False)
+
+    assert summary.error_count == errors
+    assert summary.updated_count == sent
+    assert summary.response_payload is None
+
+
 @pytest.mark.asyncio
 async def test_admin_one_c_get_logs_filters_status() -> None:
     service = AdminOneCIntegrationService()

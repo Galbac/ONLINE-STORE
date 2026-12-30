@@ -60,6 +60,12 @@ async def test_assembly_workflow(monkeypatch):
     )
     order_repo.get_by_id.return_value = order
 
+    notifications = AsyncMock()
+    saved = AsyncMock()
+    saved.id = 419
+    notifications.create.return_value = saved
+    push = AsyncMock()
+
     # Start assembly
     res_start = await unwrap(start_order_assembly)(
         order_id=1,
@@ -68,11 +74,16 @@ async def test_assembly_workflow(monkeypatch):
         order_repository=order_repo,
         order_status_history_repository=history_repo,
         commiter=commiter,
+        notification_repository=notifications,
+        web_push_service=push,
+        push_subscription_repository=object(),
     )
     assert res_start.status == "assembling"
     assert history_repo.create.called
     assert commiter.commit.called
 
+    assert push.send_to_user.await_args.kwargs["url"] == "/profile/orders/1?notice=419"
+    saved.id = 420
     # Complete assembly
     res_complete = await unwrap(complete_order_assembly)(
         order_id=1,
@@ -81,8 +92,12 @@ async def test_assembly_workflow(monkeypatch):
         order_repository=order_repo,
         order_status_history_repository=history_repo,
         commiter=commiter,
+        notification_repository=notifications,
+        web_push_service=push,
+        push_subscription_repository=object(),
     )
     assert res_complete.status == "assembled"
+    assert push.send_to_user.await_args.kwargs["url"] == "/profile/orders/1?notice=420"
 
 
 @pytest.mark.asyncio
@@ -129,6 +144,7 @@ async def test_courier_workflow_with_notifications_and_cashback(monkeypatch):
     assert telegram_service.send_message.called
 
     # Mark delivered
+    usages = AsyncMock()
     res_deliv = await unwrap(mark_order_delivered)(
         order_id=2,
         current_user=courier,
@@ -137,10 +153,12 @@ async def test_courier_workflow_with_notifications_and_cashback(monkeypatch):
         order_status_history_repository=history_repo,
         loyalty_repository=loyalty_repo,
         loyalty_service=loyalty_service,
+        promo_code_usage_repository=usages,
         telegram_service=telegram_service,
         commiter=commiter,
     )
     assert res_deliv.status == "delivered"
+    usages.confirm_by_order_id.assert_awaited_once_with(session=session, order_id=2)
     assert loyalty_service.accrue_order_cashback.called
     assert telegram_service.send_message.called
 

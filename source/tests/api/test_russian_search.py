@@ -69,3 +69,64 @@ async def test_city_selection_and_duplicate_checks_ignore_case(address_database,
             await session.execute(delete(DeliveryZone).where(DeliveryZone.id == zone.id))
             await session.execute(delete(PickupPoint).where(PickupPoint.id == point.id))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_delivery_tariff_requires_a_whole_city_and_handles_city_abbreviations(address_database):
+    factory, _ = address_database
+    async with factory() as session:
+        place = f"{uuid4().hex[:8]} Озёрск"
+        city = DeliveryZone(name="Город", city=place)
+        suburb = DeliveryZone(name="Пригород", city=f"пос. {place}ое")
+        town = DeliveryZone(name="Центр", city=f"Городец {place}")
+        session.add_all([city, suburb, town])
+        await session.flush()
+
+        async def quote(value):
+            return await DeliveryZoneRepository().find_by_city(session=session, city=value)
+
+        assert await quote(f"{place}ская") is None
+        assert await quote(f"Другой {place}") is None
+        assert await quote(f"Г. {place.upper()}") == city
+        assert await quote(f"город  {place.replace('ё', 'е')}") == city
+        assert await quote(f"{place} г.") == city
+        assert await quote(f"{place}ое") == suburb
+        assert await quote(f"посёлок {place}ое") == suburb
+        assert await quote(f"Городец {place}") == town
+        assert await quote(f"ородец {place}") is None
+
+
+@pytest.mark.asyncio
+async def test_delivery_tariff_is_visible_even_outside_the_filtered_admin_page(address_database, staff_api):
+    factory, _ = address_database
+    api, token = staff_api
+    city = f"Грозный {uuid4().hex[:9]}"
+    disabled = DeliveryZone(city=city, name="Закрыта", is_active=False)
+    deleted = DeliveryZone(city=city, name="Удалена", is_deleted=True)
+    main = DeliveryZone(city=city, name="Основная", sort_order=10)
+    second = DeliveryZone(city=f"г. {city.upper()}", name="Запасная", sort_order=1)
+    zones = [disabled, deleted, main, second]
+    async with factory() as session:
+        session.add_all(zones)
+        await session.commit()
+    try:
+        status, data = await call(
+            api,
+            "/api/admin/delivery/zones?" + urlencode({"city": second.city, "q": "Запасная"}),
+            token=token,
+        )
+        assert status == 200
+        assert [item["id"] for item in data["items"]] == [second.id]
+        assert data["items"][0]["tariff_zone_id"] == main.id
+        assert data["items"][0]["tariff_zone_name"] == main.name
+        async with factory() as session:
+            repo = DeliveryZoneRepository()
+            match = await repo.find_by_city(session=session, city=city)
+            assert match.id == main.id
+            match.is_active = False
+            await session.flush()
+            assert (await repo.find_by_city(session=session, city=city)).id == second.id
+    finally:
+        async with factory() as session:
+            await session.execute(delete(DeliveryZone).where(DeliveryZone.id.in_([z.id for z in zones])))
+            await session.commit()

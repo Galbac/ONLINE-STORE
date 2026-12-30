@@ -24,6 +24,7 @@ class AdminUploadImageResponse(UploadFileResponse):
 
 class AdminUploadListItem(UploadFileResponse):
     used_by: list[str]
+    in_campaign: bool = False
 
 
 class AdminUploadListResponse(BaseModel):

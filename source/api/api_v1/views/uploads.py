@@ -99,10 +99,13 @@ async def list_admin_uploads(
     page: PaginationPage = 1,
     limit: PaginationLimit = 10,
     entity_type: AdminUploadEntityType | None = None,
+    kind: Literal["image", "video"] | None = None,
+    file_id: DatabaseId | None = None,
     q: Annotated[str | None, Query(max_length=255, pattern=r"^[^\x00]*$")] = None,
 ) -> AdminUploadListResponse:
     return await admin_upload_service.list_images(
-        session=session, upload_repository=upload_repository, page=page, limit=limit, entity_type=entity_type, q=q,
+        session=session, upload_repository=upload_repository, page=page, limit=limit,
+        entity_type=entity_type, q=q, kind=kind, file_id=file_id,
     )
 
 
@@ -220,6 +223,7 @@ async def admin_upload_image(
 async def admin_delete_upload(
     request: Request,
     file_id: DatabaseId,
+    confirm_campaign_image: bool = False,
     current_user: User = Depends(require_permission("admin:uploads:delete")),
     session: FromDishka[AsyncSession] = None,
     redis_service: FromDishka[RedisService] = None,
@@ -242,6 +246,7 @@ async def admin_delete_upload(
             redis_service=redis_service,
             user=current_user,
             file_id=file_id,
+            confirm_campaign_image=confirm_campaign_image,
             storage_service=storage_service,
             permission_service=permission_service,
             upload_repository=upload_repository,
@@ -260,7 +265,7 @@ async def admin_delete_upload(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден") from error
     except UploadInUseError as error:
         await commiter.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Файл используется и не может быть удалён") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error) or "Файл используется и не может быть удалён") from error
     except UploadStorageError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Ошибка удаления файла") from error

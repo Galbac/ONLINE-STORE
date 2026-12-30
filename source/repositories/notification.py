@@ -4,16 +4,25 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
+from source.db.models.mobile_push import PushJob
 from source.db.models.notification import Notification, NotificationLog, NotificationSettings
 from source.schemas.pydantic.notifications import NotificationQueryParams, NotificationResponse
 
 
 class NotificationRepository:
-    async def create(self, *, session: AsyncSession, **data) -> Notification:
+    async def create(self, *, session: AsyncSession, push_body: str | None = None, **data) -> Notification:
         notification = Notification(**data)
         session.add(notification)
         await session.flush()
         await session.refresh(notification)
+        if push_body is not None and push_body != notification.message:
+            # The insert trigger queues a generic, private fallback for free-text reasons.
+            await session.execute(
+                update(PushJob)
+                .where(PushJob.event == f"inbox:{notification.id}", PushJob.user_id == notification.user_id,
+                       PushJob.kind == "inbox", PushJob.status == "pending")
+                .values(body=push_body)
+            )
         return notification
 
     async def get_by_id(self, *, session: AsyncSession, notification_id: int) -> Notification | None:
@@ -90,6 +99,7 @@ class NotificationRepository:
             type=notification.type,
             title=notification.title,
             message=notification.message,
+            image_url=notification.image_url,
             is_read=notification.is_read,
             read_at=notification.read_at,
             created_at=notification.created_date,

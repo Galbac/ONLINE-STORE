@@ -31,6 +31,14 @@ class RefundRepository:
         await session.refresh(refund)
         return refund
 
+    async def history(self, *, session: AsyncSession, payment_id: int):
+        result = await session.execute(
+            select(Refund.id, Refund.amount, Refund.status, Refund.created_date.label("created_at"))
+            .where(Refund.payment_id == payment_id)
+            .order_by(Refund.id.desc())
+        )
+        return result.mappings().all()
+
     async def sum_refunded_by_payment_id(
         self, *, session: AsyncSession, payment_id: int
     ) -> Decimal:

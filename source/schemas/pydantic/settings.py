@@ -238,6 +238,9 @@ class AdminSettingsResponse(LegalDocumentLinks):
     min_order_amount: Decimal
     maintenance_mode: bool
     payment_provider: str = "yookassa"
+    tbank_configured: bool = False
+    tbank_mode: str = "disabled"
+    tbank_capture_mode: str = "manual"
     robokassa_merchant_login: str | None = None
     robokassa_password_1_configured: bool = False
     robokassa_password_2_configured: bool = False
@@ -249,6 +252,7 @@ class AdminSettingsResponse(LegalDocumentLinks):
 
 
 class AdminSettingsUpdateRequest(BaseModel):
+    expected_updated_at: datetime | None = None
     mobile_home: MobileHomeSettings = Field(default_factory=MobileHomeSettings)
     promo_codes_enabled: bool = Field(default=True, strict=True)
     loyalty_program_enabled: bool = Field(default=True, strict=True)
@@ -315,8 +319,8 @@ class AdminSettingsUpdateRequest(BaseModel):
                 setattr(self, field, value or None)
         if self.payment_provider is not None:
             self.payment_provider = self.payment_provider.strip().lower()
-            if self.payment_provider not in ("yookassa", "robokassa"):
-                raise ValueError("payment_provider должен быть 'yookassa' или 'robokassa'")
+            if self.payment_provider not in ("yookassa", "robokassa", "tbank"):
+                raise ValueError("payment_provider должен быть 'yookassa', 'robokassa' или 'tbank'")
         for field, label in (
             ("shop_name", "Название магазина"),
             ("currency", "Валюта"),

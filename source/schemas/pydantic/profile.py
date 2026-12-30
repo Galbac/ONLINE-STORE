@@ -262,6 +262,7 @@ class RepeatOrderWarningResponse(BaseModel):
     product_id: int
     product_name: str
     reason: str
+    unit: str | None = None
     requested_quantity: Decimal | None = None
     added_quantity: Decimal | None = None
 

@@ -13,9 +13,11 @@ from source.db.models.order_item import OrderItem
 from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
 from source.db.models.product_view import ProductView
+from source.repositories.category import active_category_paths
 from source.repositories.discount import DiscountRepository
 from source.schemas.pydantic.admin_product import (
     AdminProductCategoryResponse,
+    AdminProductFilters,
     AdminProductListItemResponse,
     AdminProductListQueryParams,
 )
@@ -107,14 +109,15 @@ class ProductRepository:
             ProductStock.pickup_point_id == store_id,
         )))
 
-    def _admin_statement(self, *, query: AdminProductListQueryParams):
+    @classmethod
+    def _admin_statement(cls, *, query: AdminProductFilters):
         statement = (
             select(Product, Category)
             .outerjoin(Category, Product.category_id == Category.id)
             .where(Product.is_deleted.is_(False))
         )
         if query.has_views is not None:
-            viewed = exists().where(*self._view_conditions(query))
+            viewed = exists().where(*cls._view_conditions(query))
             statement = statement.where(viewed if query.has_views else ~viewed)
         if query.has_image is not None:
             image = func.nullif(func.trim(Product.preview_image_url), "")
@@ -149,7 +152,7 @@ class ProductRepository:
         return statement
 
     @staticmethod
-    def _view_conditions(query: AdminProductListQueryParams):
+    def _view_conditions(query: AdminProductFilters):
         conditions = [ProductView.product_id == Product.id]
         if query.views_from is not None:
             conditions.append(ProductView.view_date >= query.views_from)
@@ -157,7 +160,8 @@ class ProductRepository:
             conditions.append(ProductView.view_date <= query.views_to)
         return conditions
 
-    def _apply_admin_sort(self, statement, *, sort: str):
+    @staticmethod
+    def _apply_admin_sort(statement, *, sort: str):
         match sort:
             case "views_desc":
                 return statement.order_by(desc("total_views"), Product.id.desc())
@@ -172,25 +176,26 @@ class ProductRepository:
             case "newest" | _:
                 return statement.order_by(desc(Product.created_date), Product.id.desc())
 
+    @classmethod
+    def admin_list_statement(cls, *, query: AdminProductFilters):
+        statement = cls._admin_statement(query=query)
+        if query.include_views:
+            total_views = (
+                select(func.coalesce(func.sum(ProductView.view_count), 0))
+                .where(*cls._view_conditions(query))
+                .scalar_subquery()
+            )
+            statement = statement.add_columns(total_views.label("total_views"))
+        return cls._apply_admin_sort(statement, sort=query.sort)
+
     async def admin_get_list(
         self,
         *,
         session: AsyncSession,
         query: AdminProductListQueryParams,
     ) -> list[AdminProductListItemResponse]:
-        statement = self._admin_statement(query=query)
-        if query.include_views:
-            total_views = (
-                select(func.coalesce(func.sum(ProductView.view_count), 0))
-                .where(*self._view_conditions(query))
-                .scalar_subquery()
-            )
-            statement = statement.add_columns(total_views.label("total_views"))
-        result = await session.execute(
-            self._apply_admin_sort(statement, sort=query.sort)
-            .limit(query.limit)
-            .offset(query.offset),
-        )
+        statement = self.admin_list_statement(query=query)
+        result = await session.execute(statement.limit(query.limit).offset(query.offset))
         return [
             self._build_admin_product_response(
                 product=row[0], category=row[1], total_views=row[2] if query.include_views else None,
@@ -1174,8 +1179,9 @@ class ProductRepository:
         ]
 
     async def count_active_by_category_id(self, *, session: AsyncSession, category_id: int) -> int:
+        paths = active_category_paths(Category.id == category_id)
         statement = select(func.count(Product.id)).where(
-            Product.category_id == category_id,
+            Product.category_id.in_(select(paths.c.category_id)),
             Product.is_active.is_(True), Product.is_deleted.is_(False),
         )
         store_id = session.info.get("store_id")

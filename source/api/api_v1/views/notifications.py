@@ -17,7 +17,7 @@ from source.errors.notification import (
     NotificationTelegramChatIdMissingError,
     NotificationTelegramDisabledError,
 )
-from source.errors.settings import EmptyNotificationSettingsUpdateError
+from source.errors.settings import AdminSettingsChangedError, EmptyNotificationSettingsUpdateError
 from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.repositories.notification import NotificationLogRepository, NotificationRepository, NotificationSettingsRepository
 from source.schemas.pydantic.notifications import (
@@ -154,6 +154,11 @@ async def update_admin_notification_settings(
             ip_address=request.client.host if request.client is not None else None,
             user_agent=request.headers.get("user-agent"),
         )
+    except AdminSettingsChangedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Настройки уведомлений уже изменились. Загрузите новую версию перед сохранением.",
+        ) from error
     except EmptyNotificationSettingsUpdateError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Не передано ни одного поля") from error
     except (AdminAuthAccessDeniedError, InactiveUserError) as error:

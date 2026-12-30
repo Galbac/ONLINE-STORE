@@ -87,7 +87,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
       PASSWORD_RESET_TOKEN_SECRET: ${PASSWORD_RESET_TOKEN_SECRET:?Set PASSWORD_RESET_TOKEN_SECRET}
       FASTAPI_CFG__MIDDLEWARE__CORS_ORIGINS: '["https://${SITE_DOMAIN}","https://${API_DOMAIN}"]'
-      FASTAPI_CFG__MIDDLEWARE__ALLOW_HEADERS: '["Authorization","Content-Type","X-Telegram-Init-Data","X-Store-ID"]'
+      FASTAPI_CFG__MIDDLEWARE__ALLOW_HEADERS: '["Authorization","Content-Type","X-Telegram-Init-Data","X-Store-ID","Idempotency-Key"]'
       PASSWORD_RESET_FRONTEND_URL: https://${SITE_DOMAIN}/reset-password
       FASTAPI_CFG__WEB__CABINET_BASE_URL: https://${SITE_DOMAIN}
       PAYMENT_RETURN_URL: https://${SITE_DOMAIN}/payment/success
@@ -105,6 +105,7 @@ services:
       - "8000"
     volumes:
       - media_data:/app/media
+      - ./secrets/${SERVER_STAGE:?Use scripts/compose.sh prod or test}/fcm:/run/pobeda/fcm:ro
     <<: *service
     stop_grace_period: 30s
     depends_on:
@@ -166,8 +167,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-grocery_store}
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-6}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      BACKUP_INCLUDE_MEDIA: ${BACKUP_INCLUDE_MEDIA:-false}
     volumes:
       - ./scripts/backup_runner.sh:/backup_runner.sh:ro
+      - media_data:/media:ro
       - ./backups/${SERVER_STAGE}/postgres:/backups
     entrypoint: ["/bin/sh", "/backup_runner.sh"]
     depends_on:

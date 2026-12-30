@@ -69,6 +69,9 @@ async def test_payment_settlement_notifies_once_and_requeues_synced_order(addres
         for suffix in ["", "?unread_only=true"]:
             status, empty = await call(api, "GET", "/api/notifications" + suffix, authorization=token)
             assert status == 200 and empty["total"] == 0
+        status, detail = await call(api, "GET", f"/api/orders/{order.id}", authorization=token)
+        assert status == 200 and detail["payment"]["can_confirm"] is True
+        assert detail["payment"]["payment_url"] is None
         if settlement in {"confirm", "parallel_confirm"}:
             if settlement == "parallel_confirm":
                 results = await asyncio.gather(*[
@@ -98,6 +101,9 @@ async def test_payment_settlement_notifies_once_and_requeues_synced_order(addres
             else:
                 status, captured = await call(api, "GET", f"/api/payments/{payment.id}", authorization=token)
         assert status == 200 and captured["status"] == "paid"
+        status, detail = await call(api, "GET", f"/api/orders/{order.id}", authorization=token)
+        assert status == 200 and detail["payment"]["can_confirm"] is False
+        assert detail["payment"]["status"] == "paid"
         async with factory() as session:
             stored = await session.get(Order, order.id)
             assert (stored.status, stored.payment_status) == ("new", "paid")

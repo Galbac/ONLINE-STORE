@@ -56,6 +56,22 @@ async def test_customer_totals_with_real_postgres_exclude_unpaid_and_subtract_su
             assert single.all_orders_count == grouped[user.id].all_orders_count == 5
             assert single.paid_orders_count == grouped[user.id].paid_orders_count == 4
             assert single.average_order_value == grouped[user.id].average_order_value == Decimal("700.00")
+            # The automatic difference and a later customer refund share the same original payment.
+            weighted = Order(user_id=user.id, order_number=f"WEIGHT-{suffix}", status="completed",
+                             payment_status="partial_refunded", payment_method="online", delivery_type="pickup",
+                             final_price=Decimal("978.62"), customer_name=user.name, customer_phone=user.phone)
+            session.add(weighted)
+            await session.flush()
+            prepaid = Payment(order_id=weighted.id, amount=Decimal("1079.86"), status="paid", provider="tbank")
+            session.add(prepaid)
+            await session.flush()
+            for value, refund_state in [("101.24", "succeeded"), ("78.62", "succeeded"), ("50", "failed")]:
+                session.add(Refund(payment_id=prepaid.id, amount=Decimal(value), currency="RUB", status=refund_state))
+            await session.flush()
+            after = await repository.get_user_stats(session=session, user_id=user.id)
+            assert after.paid_orders_count == 5
+            assert after.total_spent == Decimal("2900.00")
+            assert after.average_order_value == Decimal("775.97")
             empty = await repository.get_user_stats(session=session, user_id=-1)
             assert empty.all_orders_count == empty.orders_count == empty.paid_orders_count == 0
             assert empty.average_order_value == empty.total_spent == Decimal("0.00")

@@ -94,9 +94,7 @@ async def test_feedback_search_and_counts_are_applied_before_pagination():
 
 @pytest.mark.asyncio
 async def test_banner_filters_apply_to_count_and_items_before_pagination():
-    rows = Mock()
-    rows.scalars.return_value.all.return_value = []
-    session = SimpleNamespace(scalar=AsyncMock(return_value=14), execute=AsyncMock(return_value=rows))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=14), execute=AsyncMock(return_value=[]))
     response = await BannerService().get_all_banners(
         session=session, banner_repository=BannerRepository(), page=2, limit=10,
         q="  20%  ", is_active=False, has_image=False,
@@ -109,4 +107,6 @@ async def test_banner_filters_apply_to_count_and_items_before_pagination():
         assert "coalesce(trim(banners.image_url)" in where
         assert all(f"banners.{field}" in where for field in ("title", "subtitle", "badge", "link"))
         assert "20/%" in query.params.values()
-    assert "ORDER BY banners.sort_order ASC, banners.id DESC" in str(compiled(session))
+    page_query = str(compiled(session))
+    assert "LEFT OUTER JOIN" in page_query
+    assert "ORDER BY banners.sort_order ASC, banners.id DESC" in page_query

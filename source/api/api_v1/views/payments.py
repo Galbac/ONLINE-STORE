@@ -298,11 +298,19 @@ async def cancel_payment(
     payment_provider_service: FromDishka[PaymentProviderService] = None,
     payment_cache_service: FromDishka[PaymentCacheService] = None,
     order_cache_service: FromDishka[OrderCacheService] = None,
+    order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
+    notification_repository: FromDishka[NotificationRepository] = None,
+    web_push_service: FromDishka[WebPushService] = None,
+    push_subscription_repository: FromDishka[PushSubscriptionRepository] = None,
 ) -> PaymentCancelResponse:
     if payment_id <= 0:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверный payment_id")
     try:
         return await payment_service.cancel_payment(
+            order_status_history_repository=order_status_history_repository,
+            notification_repository=notification_repository,
+            web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository,
             session=session,
             commiter=commiter,
             redis_service=redis_service,
@@ -373,6 +381,7 @@ async def refund_payment(
             user=current_user,
             payment_id=payment_id,
             amount=body.amount,
+            expected_available=body.expected_available,
             reason=body.reason,
             payment_repository=payment_repository,
             refund_repository=refund_repository,
@@ -389,12 +398,14 @@ async def refund_payment(
         )
     except PaymentNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Платёж не найден") from error
+    except PaymentAccessDeniedError as error:
+        raise HTTPException(status_code=403, detail="Нет доступа к платежу") from error
     except PaymentNotPaidError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Платёж не оплачен") from error
     except InvalidRefundAmountError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Неверная сумма возврата") from error
     except RefundAmountExceedsAvailableError as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Сумма возврата превышает доступную") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Проверьте сумму возврата. Доступный остаток изменился или сумма его превышает.") from error
     except PaymentProviderRefundError as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Не удалось оформить возврат у провайдера") from error
 
@@ -490,6 +501,8 @@ async def process_payment_webhook(
         )
         if robokassa_params is not None:
             return PlainTextResponse("OK" + robokassa_params["InvId"])
+        if result.message == "OK":
+            return PlainTextResponse("OK")
         return result
     except InvalidPaymentWebhookSignatureError as error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверная подпись webhook") from error

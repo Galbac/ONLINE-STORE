@@ -75,7 +75,11 @@ async def test_parallel_payment_creation_reuses_existing_authorization(address_d
             assert payments[0].provider_payment_id == remote["id"]
             assert payments[0].status == payment_status
         assert [body["id"] for _, body in responses] == [payment.id, payment.id]
-        assert all(body["payment_url"] == payment.payment_url for _, body in responses)
+        expected_url = remote["confirmation"]["confirmation_url"] if payment_status == "pending" else None
+        for _, body in responses:
+            assert body["order_id"] == order.id
+            assert body["status"] == payment_status
+            assert body["payment_url"] == expected_url
     finally:
         async with factory() as session:
             await session.execute(delete(Order).where(Order.user_id == owner_id))

@@ -1,6 +1,6 @@
 from datetime import datetime, time
 
-from sqlalchemy import delete, desc, func, or_, select
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.category import Category
@@ -234,6 +234,13 @@ class PromoCodeUsageRepository:
         await session.flush()
         await session.refresh(usage)
         return usage
+
+    async def confirm_by_order_id(self, *, session: AsyncSession, order_id: int) -> None:
+        await session.execute(
+            update(PromoCodeUsage)
+            .where(PromoCodeUsage.order_id == order_id, PromoCodeUsage.status == "reserved")
+            .values(status="confirmed"),
+        )
 
     async def cancel_by_order_id(self, *, session: AsyncSession, order_id: int) -> None:
         result = await session.execute(select(PromoCodeUsage).where(PromoCodeUsage.order_id == order_id))

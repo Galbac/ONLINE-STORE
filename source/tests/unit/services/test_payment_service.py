@@ -13,8 +13,11 @@ from source.errors.auth import (
     OrderPaymentMethodNotOnlineError,
     PaymentAlreadyConfirmedError,
     PaymentAlreadyPaidError,
+    PaymentCancellationStatusNotAllowedError,
     PaymentAccessDeniedError,
     PaymentConfirmationNotSupportedError,
+    PaymentConfirmationStatusNotAllowedError,
+    PaymentConfirmationAmountMismatchError,
     PaymentNotFoundError,
     PaymentProviderCancelError,
     PaymentProviderCreateError,
@@ -73,6 +76,9 @@ class FakePaymentRepository:
 
     async def get_active_by_order_id(self, *, session, order_id: int):
         return self.active_payment
+
+    async def get_by_order_id(self, *, session, order_id: int):
+        return self.payment if self.payment and self.payment.order_id == order_id else None
 
     async def get_by_id(self, *, session, payment_id: int):
         return self.payment if self.payment is not None and self.payment.id == payment_id else None
@@ -362,7 +368,7 @@ async def execute_get_payment_detail(*, order=None, payment="default", provider_
 
 
 async def execute_confirm_payment(*, order=None, payment=None, provider_status="paid", confirm_supported=True, amount=None, history_repository=None, commiter=None, **notification_dependencies):
-    order = build_order() if order is None else order
+    order = build_order(payment_status="waiting_for_capture") if order is None else order
     payment = build_payment(status="waiting_for_capture") if payment is None else payment
     payment_repository = FakePaymentRepository(payment=payment)
     order_repository = FakeOrderRepository(order)
@@ -398,7 +404,10 @@ async def execute_confirm_payment(*, order=None, payment=None, provider_status="
     )
 
 
-async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=False, role=None, payment_cache_service=None):
+async def execute_cancel_payment(
+    *, order=None, payment="default", cancel_fail=False, role=None, payment_cache_service=None, assigned_store=None,
+    **notification_dependencies,
+):
     order = build_order() if order is None else order
     payment = build_payment(status="pending") if payment == "default" else payment
     payment_repository = FakePaymentRepository(payment=payment)
@@ -408,10 +417,11 @@ async def execute_cancel_payment(*, order=None, payment="default", cancel_fail=F
     order_cache_service = FakeOrderCacheService()
     commiter = FakeCommiter()
     response = await PaymentService().cancel_payment(
+        **notification_dependencies,
         session=AsyncMock(),
         commiter=commiter,
         redis_service=None,
-        user=SimpleNamespace(id=1, is_active=True, is_deleted=False, role=role),
+        user=SimpleNamespace(id=1, is_active=True, is_deleted=False, role=role, assigned_pickup_point_id=assigned_store),
         payment_id=500,
         reason="Передумал оплачивать онлайн",
         payment_repository=payment_repository,
@@ -456,7 +466,9 @@ class FakeRefundRepository:
         return self.created
 
 
-async def execute_refund_payment(*, amount=None, refunded=Decimal("0"), payment=None, refund_fail=False):
+async def execute_refund_payment(
+    *, amount=None, refunded=Decimal("0"), payment=None, refund_fail=False, expected_available=None, assigned_store=None,
+):
     payment = build_payment(status="paid") if payment is None else payment
     refund_repository = FakeRefundRepository(refunded=refunded)
     payment_repository = FakePaymentRepository(payment=payment)
@@ -466,9 +478,10 @@ async def execute_refund_payment(*, amount=None, refunded=Decimal("0"), payment=
         session=AsyncMock(),
         commiter=FakeCommiter(),
         redis_service=None,
-        user=SimpleNamespace(id=7, role=UserRole.ADMIN),
+        user=SimpleNamespace(id=7, role=UserRole.ADMIN, assigned_pickup_point_id=assigned_store),
         payment_id=500,
         amount=amount,
+        expected_available=expected_available,
         reason="Отмена заказа клиентом",
         payment_repository=payment_repository,
         refund_repository=refund_repository,
@@ -504,7 +517,10 @@ def build_webhook_body(*, event="payment.succeeded", event_id="evt-1", provider_
     ).encode("utf-8")
 
 
-async def execute_webhook(*, body=None, payment="default", order=None, log_repository=None, history_repository=None, commiter=None):
+async def execute_webhook(
+    *, body=None, payment="default", order=None, log_repository=None, history_repository=None, commiter=None,
+    session=None, notices=None, web_push=None,
+):
     body = build_webhook_body() if body is None else body
     payment = build_payment() if payment == "default" else payment
     order = build_order() if order is None else order
@@ -526,9 +542,12 @@ async def execute_webhook(*, body=None, payment="default", order=None, log_repos
         order_status_history_repository=history_repository,
         raw_body=body,
         signature=signature,
-        session=AsyncMock(),
+        session=session or AsyncMock(),
         commiter=commiter,
-        redis_service=None,
+        redis_service=AsyncMock() if notices else None,
+        notification_repository=notices,
+        web_push_service=web_push,
+        push_subscription_repository=AsyncMock() if web_push else None,
         payment_provider_service=provider,
         payment_repository=payment_repository,
         payment_webhook_log_repository=log_repository,
@@ -727,6 +746,42 @@ async def test_confirm_payment_success(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changes", [
+    {"status": "cancelled"}, {"status": "completed"}, {"payment_method": "on_delivery"},
+    {"payment_status": "paid"}, {"payment_status": "refunded"}, {"payment_status": "pending"},
+])
+async def test_confirmation_requires_an_order_waiting_for_this_payment(monkeypatch, changes):
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    order = build_order(**{"payment_status": "waiting_for_capture", **changes})
+    with pytest.raises(PaymentConfirmationStatusNotAllowedError):
+        await execute_confirm_payment(order=order)
+
+
+@pytest.mark.asyncio
+async def test_cannot_confirm_an_older_hold_or_changed_amount(monkeypatch):
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    payment = build_payment(status="waiting_for_capture")
+    payment.amount += Decimal("0.01")
+    with pytest.raises(PaymentConfirmationAmountMismatchError):
+        await execute_confirm_payment(payment=payment)
+    newer = build_payment(status="pending")
+    newer.id += 1
+    monkeypatch.setattr(FakePaymentRepository, "get_by_order_id", AsyncMock(return_value=newer))
+    with pytest.raises(PaymentConfirmationStatusNotAllowedError):
+        await execute_confirm_payment()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, provider", [("automatic", "yookassa"), ("manual", "robokassa")])
+async def test_confirmation_not_available_for_other_payment_flows(monkeypatch, mode, provider):
+    monkeypatch.setattr(settings.payments, "capture_mode", mode)
+    payment = build_payment(status="waiting_for_capture")
+    payment.provider = provider
+    with pytest.raises(PaymentConfirmationNotSupportedError):
+        await execute_confirm_payment(payment=payment)
+
+
+@pytest.mark.asyncio
 async def test_confirm_payment_rejects_foreign_payment(monkeypatch):
     monkeypatch.setattr("source.services.payment.settings.payments.capture_mode", "manual")
 
@@ -850,6 +905,30 @@ async def test_webhook_invalidates_redis_cache(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_admin_cancellation_sends_the_status_only_to_the_buyer(monkeypatch, enabled):
+    config = SimpleNamespace(notify_customer_payment=enabled)
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=config))
+    notices = AsyncMock()
+    notices.create.return_value = SimpleNamespace(id=183)
+    push = AsyncMock()
+    await execute_cancel_payment(
+        role=UserRole.ADMIN, order=build_order(user_id=7), notification_repository=notices,
+        web_push_service=push, push_subscription_repository=AsyncMock(),
+    )
+    if not enabled:
+        notices.create.assert_not_awaited()
+        push.send_to_user.assert_not_awaited()
+        return
+    notices.create.assert_awaited_once()
+    push.send_to_user.assert_awaited_once()
+    assert notices.create.await_args.kwargs["user_id"] == 7
+    data = push.send_to_user.await_args.kwargs
+    assert data["user_id"] == 7 and data["url"] == "/profile/orders/101?notice=183"
+    assert "отменён" in data["title"]
+
+
+@pytest.mark.asyncio
 async def test_cancel_payment_success():
     result = await execute_cancel_payment()
 
@@ -860,6 +939,45 @@ async def test_cancel_payment_success():
     assert result.payment_cache_service.values == {}
     assert result.order_cache_service.invalidated == [(1, 101)]
     assert result.commiter.committed is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["newer", "paid", "collected", "unknown", "robokassa", "wrong_method"])
+async def test_cancel_only_current_open_payment(monkeypatch, case):
+    order = build_order(payment_status="pending")
+    payment = build_payment()
+    if case == "newer":
+        newer = build_payment()
+        newer.id += 1
+        monkeypatch.setattr(FakePaymentRepository, "get_by_order_id", AsyncMock(return_value=newer))
+    elif case == "paid":
+        order.payment_status = "paid"
+    elif case == "collected":
+        order.status = "assembled"
+    elif case == "wrong_method":
+        order.payment_method = "on_delivery"
+    else:
+        payment.provider = case
+    void = AsyncMock(return_value=ProviderPaymentStatus(status="cancelled"))
+    monkeypatch.setattr(FakeProviderService, "cancel_payment", void)
+    with pytest.raises(PaymentCancellationStatusNotAllowedError):
+        await execute_cancel_payment(order=order, payment=payment)
+    void.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["paid", "pending", "waiting_for_capture"])
+async def test_cancel_requires_bank_confirmation(monkeypatch, status):
+    payment = build_payment(status="waiting_for_capture")
+    order = build_order(payment_status="authorized")
+    monkeypatch.setattr(
+        FakeProviderService, "cancel_payment", AsyncMock(return_value=ProviderPaymentStatus(status=status)),
+    )
+    with pytest.raises(PaymentProviderCancelError):
+        await execute_cancel_payment(order=order, payment=payment)
+    assert order.payment_status == "authorized"
+    assert payment.status == "waiting_for_capture"
+    assert payment.cancelled_at is None
 
 
 @pytest.mark.asyncio
@@ -974,7 +1092,17 @@ async def test_successful_payment_history_only_records_actual_order_transition(m
     monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
     for execute, actor in [(execute_confirm_payment, 1), (execute_webhook, None), (execute_get_payment_detail, None)]:
         kwargs = {"provider_status": "paid"} if execute is execute_get_payment_detail else {}
-        result = await execute(order=build_order(status=status), **kwargs)
+        order = build_order(status=status)
+        if execute is execute_confirm_payment:
+            order.payment_status = "waiting_for_capture"
+            if status not in {"pending_payment", "new"}:
+                history = AsyncMock()
+                with pytest.raises(PaymentConfirmationStatusNotAllowedError):
+                    await execute(order=order, history_repository=history)
+                history.create.assert_not_awaited()
+                assert order.status == status
+                continue
+        result = await execute(order=order, **kwargs)
         if status == "pending_payment":
             result.history_repository.create.assert_awaited_once()
             entry = result.history_repository.create.await_args.kwargs
@@ -1088,3 +1216,113 @@ async def test_successful_settlement_survives_external_notification_failure(monk
     assert saved["type"] == "payment"
     assert result.order_repository.order.order_number in saved["message"]
     assert "Оплата получена" in saved["title"] and result.order_repository.order.order_number in saved["title"]
+
+
+@pytest.mark.asyncio
+async def test_another_operator_has_already_refunded_part_of_the_payment():
+    with pytest.raises(RefundAmountExceedsAvailableError):
+        await execute_refund_payment(
+            amount=Decimal("100.00"), refunded=Decimal("200.00"), expected_available=Decimal("2650.00"),
+        )
+    result = await execute_refund_payment(
+        amount=Decimal("100.00"), refunded=Decimal("200.00"), expected_available=Decimal("2450.00"),
+    )
+    assert result.response.refund.amount == Decimal("100.00")
+
+
+@pytest.mark.asyncio
+async def test_manager_can_only_manage_payments_for_their_assigned_store():
+    order = build_order(user_id=3)
+    order.fulfilling_store_id = 1
+    with pytest.raises(PaymentAccessDeniedError):
+        await execute_cancel_payment(order=order, role=UserRole.MANAGER, assigned_store=2)
+    with pytest.raises(PaymentAccessDeniedError):
+        await execute_refund_payment(assigned_store=2)
+    result = await execute_cancel_payment(order=order, role=UserRole.MANAGER, assigned_store=1)
+    assert result.response.payment.status == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_payment_cancellation_links_to_the_notice_and_order(monkeypatch):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
+    notices = AsyncMock()
+    notices.create.return_value = SimpleNamespace(id=27)
+    push = AsyncMock()
+    await execute_webhook(body=build_webhook_body(event="payment.canceled"), notices=notices, web_push=push)
+    notice = notices.create.await_args.kwargs
+    data = push.send_to_user.await_args.kwargs
+    assert data["url"] == "/profile/orders/101?notice=27"
+    assert data["body"] == notice["message"]
+    assert data["title"] == "Платёж отменён · ORD-000101"
+    assert "2650,00 ₽" in data["body"] and "оплатить снова" in data["body"]
+    assert len(data["body"]) <= 70
+
+
+@pytest.mark.asyncio
+async def test_cancelled_order_notification_does_not_ask_to_pay_again(monkeypatch):
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
+    notices = AsyncMock()
+    await execute_webhook(
+        body=build_webhook_body(event="payment.canceled"),
+        order=build_order(status="cancelled"),
+        notices=notices,
+    )
+    message = notices.create.await_args.kwargs["message"]
+    assert "2650,00 ₽" in message and "Заказ отменён" in message
+    assert "оплатить" not in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_succeeded", [False, True])
+async def test_provider_refund_notification_shows_the_amount_once(monkeypatch, already_succeeded):
+    monkeypatch.setattr("source.services.payment_webhook.customer_notification_enabled", AsyncMock(return_value=True))
+    notices = AsyncMock()
+    notices.create.return_value = SimpleNamespace(id=28)
+    push = AsyncMock()
+    session = AsyncMock()
+    refund = SimpleNamespace(
+        payment_id=500, amount=Decimal("215.50"), status="succeeded" if already_succeeded else "pending",
+    )
+    session.scalar.side_effect = [refund, Decimal("315.50")]
+    payment = build_payment(status="paid")
+    payment.refund_status = "partial_refunded"
+    body = json.dumps({"event": "refund.succeeded", "object": {
+        "id": "refund-55", "payment_id": payment.provider_payment_id, "status": "succeeded",
+        "amount": {"value": "215.50", "currency": "RUB"},
+    }}).encode()
+    await execute_webhook(body=body, session=session, payment=payment, order=build_order(payment_status="paid"),
+                          notices=notices, web_push=push)
+    if already_succeeded:
+        notices.create.assert_not_awaited()
+        push.send_to_user.assert_not_awaited()
+        return
+    assert refund.status == "succeeded"
+    notice = notices.create.await_args.kwargs
+    data = push.send_to_user.await_args.kwargs
+    assert data["url"] == "/profile/orders/101?notice=28"
+    assert data["body"] == notice["message"]
+    assert "215,50 ₽" in data["body"] and "315,50 ₽" in data["body"]
+    assert "ORD-000101" in data["title"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settlement", ["confirm", "poll"])
+async def test_settled_order_links_to_its_existing_payment_notice(monkeypatch, settlement):
+    from source.services.notifications import NotificationService
+
+    monkeypatch.setattr("source.repositories.notification.NotificationSettingsRepository.get", AsyncMock(return_value=None))
+    monkeypatch.setattr(settings.payments, "capture_mode", "manual")
+    monkeypatch.setattr(settings.payments, "status_sync_enabled", True)
+    notices = AsyncMock()
+    notices.create.return_value = SimpleNamespace(id=16)
+    push = AsyncMock()
+    order = build_order(payment_status="waiting_for_capture")
+    order.customer_email = None
+    execute = execute_confirm_payment if settlement == "confirm" else execute_get_payment_detail
+    await execute(
+        provider_status="paid", order=order, notification_repository=notices, notification_service=NotificationService(),
+        web_push_service=push, push_subscription_repository=AsyncMock(), telegram_service=AsyncMock(),
+    )
+    notices.create.assert_awaited_once()
+    push.send_to_user.assert_awaited_once()
+    assert push.send_to_user.await_args.kwargs["url"] == "/profile/orders/101?notice=16"

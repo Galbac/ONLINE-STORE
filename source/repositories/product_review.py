@@ -1,9 +1,11 @@
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from source.db.models.product import Product
 from source.db.models.product_review import ProductReview
 from source.db.models.user import User
+from source.utils.search import text_matches
 
 
 class ProductReviewRepository:
@@ -15,12 +17,25 @@ class ProductReviewRepository:
         limit: int,
         product_id: int | None = None,
         is_approved: bool | None = None,
+        q: str | None = None,
+        review_id: int | None = None,
     ) -> tuple[list[ProductReview], int, float]:
         conditions = []
         if product_id is not None:
             conditions.append(ProductReview.product_id == product_id)
         if is_approved is not None:
             conditions.append(ProductReview.is_approved.is_(is_approved))
+        if review_id is not None:
+            conditions.append(ProductReview.id == review_id)
+        if term := (q or "").strip():
+            conditions.append(or_(
+                ProductReview.product.has(or_(
+                    text_matches(Product.name, term), text_matches(Product.article, term),
+                )),
+                text_matches(ProductReview.text, term),
+                text_matches(ProductReview.pros, term),
+                text_matches(ProductReview.cons, term),
+            ))
         stats = await session.execute(
             select(func.count(ProductReview.id), func.avg(ProductReview.rating)).where(*conditions)
         )
@@ -33,6 +48,10 @@ class ProductReviewRepository:
             .offset((page - 1) * limit)
             .limit(limit)
         )
+        if product_id is None:
+            stmt = stmt.options(joinedload(ProductReview.product).load_only(
+                Product.name, Product.article, Product.preview_image_url,
+            ))
         result = await session.execute(stmt)
         return list(result.scalars().all()), total, round(float(average), 1) if total else 5.0
 

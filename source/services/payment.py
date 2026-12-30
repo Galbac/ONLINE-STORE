@@ -12,10 +12,14 @@ from uuid import uuid5, NAMESPACE_URL
 from source.repositories.settings import SettingsRepository
 from source.services.notification_cache import NotificationCacheService
 from source.services.one_c import OneCIntegrationService
+from source.services import tbank
 from source.config.logging import logger
-from source.services.notifications import customer_notification_enabled, order_notice
+from source.services.notifications import (
+    customer_notification_enabled, order_notice, push_payment_update, record_payment_update,
+)
 
 from source.config.settings import settings
+from source.utils.order import RESERVED_PAYMENT_STATUSES, can_cancel_order_payment, can_confirm_order_payment
 from source.utils.validation import validate_no_null_characters
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
@@ -185,10 +189,17 @@ class PaymentProviderService:
         yookassa_shop_id: str | None = None,
         yookassa_secret_key: str | None = None,
         payment_id: int | None = None,
+        sbp: bool = False,
     ) -> ProviderPayment:
         selected_provider = (
             provider or settings.payments.provider or "yookassa"
         ).lower()
+        if selected_provider == "tbank":
+            remote_id, url = await tbank.initiate(
+                payment_id=payment_id, amount=amount, currency=currency, description=description,
+                return_url=return_url, webhook_url=webhook_url, sbp=sbp,
+            )
+            return ProviderPayment(provider_payment_id=remote_id, payment_url=url, status="pending")
         if selected_provider not in ("yookassa", "robokassa"):
             raise PaymentProviderCreateError
 
@@ -452,6 +463,8 @@ class PaymentProviderService:
 
         if not isinstance(payload, dict):
             raise InvalidPaymentWebhookPayloadError
+        if "TerminalKey" in payload:
+            return ProviderWebhookEvent(**tbank.notification(payload))
         event_type = payload.get("event")
         event_object = payload.get("object")
         if not isinstance(event_type, str) or not event_type or len(event_type) > 100 or not isinstance(event_object, dict):
@@ -489,13 +502,14 @@ class PaymentProviderService:
 
 class PaymentService:
     async def _dispatch_payment_success(self, *, session, commiter, order, notification_service,
-        email_service, telegram_service, web_push_service, push_subscription_repository) -> None:
+        email_service, telegram_service, web_push_service, push_subscription_repository, notice) -> None:
         if notification_service is None:
             return
         try:
             await notification_service.notify_payment_success(
                 session=session, order=order, email_service=email_service, telegram_service=telegram_service,
                 web_push_service=web_push_service, push_subscription_repository=push_subscription_repository,
+                notice=notice,
             )
             await commiter.commit()
         except Exception as error:
@@ -549,6 +563,8 @@ class PaymentService:
                 if getattr(store_settings, "yookassa_secret_key", None):
                     yookassa_secret_key = store_settings.yookassa_secret_key
 
+        if provider == "tbank" and not tbank.available_for_store(getattr(order, "fulfilling_store_id", None)):
+            raise PaymentProviderCreateError
         if commiter is None:
             await payment_repository.create(
                 session=session,
@@ -573,6 +589,11 @@ class PaymentService:
                 and active_payment.provider_payment_id
                 and (active_payment.payment_url or active_payment.status in {"waiting_for_capture", "authorized"})
             ):
+                if active_payment.provider == "tbank" and (
+                    provider != "tbank" or not active_payment.provider_payment_id.startswith(tbank.provider_prefix())
+                    or active_payment.amount != order.final_price
+                ):
+                    raise PaymentProviderCreateError
                 return self._build_response(order=order, payment=active_payment)
             payment = active_payment or await payment_repository.create(
                 session=session,
@@ -583,7 +604,11 @@ class PaymentService:
                 provider=provider,
                 payment_url=None,
             )
+            if provider == "tbank":
+                payment.amount = order.final_price
+                payment.currency = settings.payments.currency
             provider_payment = await payment_provider_service.create_payment(
+                **({"sbp": order.payment_method == "sbp"} if provider == "tbank" else {}),
                 amount=order.final_price,
                 currency=settings.payments.currency,
                 order_number=order.order_number,
@@ -614,6 +639,7 @@ class PaymentService:
                     order=order,
                     payment_status=provider_payment.status,
                 )
+            notice = None
             if provider_payment.status == "paid":
                 payment.paid_at = getattr(provider_payment, "paid_at", None)
                 if order.status == "pending_payment":
@@ -625,7 +651,7 @@ class PaymentService:
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                     title, message = order_notice(order, "paid")
-                    await notification_repository.create(
+                    notice = await notification_repository.create(
                         session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                         title=title, message=message,
                     )
@@ -643,11 +669,21 @@ class PaymentService:
         )
         if provider_payment.status == "paid":
             await self._dispatch_payment_success(
+                notice=notice,
                 session=session, commiter=commiter, order=order, notification_service=notification_service,
                 email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
                 push_subscription_repository=push_subscription_repository,
             )
         return self._build_response(order=order, payment=payment)
+
+    async def _refund(self, *, provider, payment, already_refunded, **kwargs):
+        if getattr(payment, "provider", None) == "tbank":
+            try:
+                remote_id = await tbank.refund(payment, kwargs["amount"], already_refunded)
+                return ProviderRefund(provider_refund_id=remote_id, status="succeeded")
+            except PaymentProviderCreateError as error:
+                raise PaymentProviderRefundError from error
+        return await provider.refund_payment(provider_payment_id=payment.provider_payment_id, **kwargs)
 
     async def create_refund_request(self, *, order, session, payment) -> None:
         from source.repositories.refund import RefundRepository
@@ -658,8 +694,8 @@ class PaymentService:
         amount = payment.amount - refunded
         if amount <= 0:
             return
-        result = await PaymentProviderService().refund_payment(
-            provider_payment_id=payment.provider_payment_id,
+        result = await self._refund(
+            provider=PaymentProviderService(), payment=payment, already_refunded=refunded,
             amount=amount,
             currency=payment.currency,
             session=session,
@@ -756,19 +792,34 @@ class PaymentService:
             raise PaymentAccessDeniedError
 
         payment_settled = False
+        notice = None
+        update = None
         syncable_statuses = {"unpaid", "pending", "waiting_for_capture", "authorized"}
         if (
-            settings.payments.status_sync_enabled
+            (settings.payments.status_sync_enabled or payment.provider == "tbank")
             and payment.status in syncable_statuses
             and payment.provider_payment_id
             and payment.provider != "robokassa"
         ):
-            provider_status = await payment_provider_service.get_payment_status(
-                provider_payment_id=payment.provider_payment_id,
-                session=session,
-            )
+            if payment.provider == "tbank":
+                data = await tbank.state(payment)
+                current = tbank.STATUSES.get(data["Status"], payment.status)
+                if current in {"paid", "waiting_for_capture"} and data.get("Amount") != tbank.kopecks(payment.amount):
+                    raise PaymentProviderCreateError
+                provider_status = ProviderPaymentStatus(
+                    status=current, paid_at=datetime.now(settings.tz) if current == "paid" else None,
+                )
+            else:
+                provider_status = await payment_provider_service.get_payment_status(
+                    provider_payment_id=payment.provider_payment_id,
+                    session=session,
+                )
             await session.refresh(order, with_for_update=True)
             await session.refresh(payment, with_for_update=True)
+            if payment.provider == "tbank":
+                latest = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+                if latest is None or latest.id != payment.id or order.status == "cancelled":
+                    raise PaymentProviderCreateError
             if provider_status.status != payment.status and payment.status in syncable_statuses:
                 try:
                     payment = await payment_repository.update_status(
@@ -776,12 +827,18 @@ class PaymentService:
                         payment=payment,
                         status=provider_status.status,
                         paid_at=provider_status.paid_at,
+                        cancelled_at=datetime.now(settings.tz) if provider_status.status == "cancelled" else None,
                     )
                     await order_repository.update_payment_status(
                         session=session,
                         order=order,
-                        payment_status=provider_status.status,
+                        payment_status="unpaid" if payment.provider == "tbank" and provider_status.status == "cancelled"
+                        else provider_status.status,
                     )
+                    if payment.provider == "tbank" and provider_status.status in {"failed", "cancelled"}:
+                        await tbank.reset_failed_order(order, payment, session, order_status_history_repository)
+                    if payment.provider == "tbank" and provider_status.status == "waiting_for_capture":
+                        await tbank.open_reserved_order(order, session, order_status_history_repository)
                     if provider_status.status == "paid" and order.status == "pending_payment":
                         await order_repository.update_status(
                             session=session, order=order, status="new"
@@ -798,11 +855,15 @@ class PaymentService:
                         await OneCIntegrationService().mark_order_pending_sync(order=order)
                         if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                             title, message = order_notice(order, "paid")
-                            await notification_repository.create(
+                            notice = await notification_repository.create(
                                 session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                                 title=title, message=message,
                             )
                         payment_settled = True
+                    else:
+                        update = await record_payment_update(
+                            session=session, notification_repository=notification_repository, order=order, payment=payment,
+                        )
                     await commiter.commit()
                 except Exception:
                     await commiter.rollback()
@@ -813,14 +874,21 @@ class PaymentService:
                     order_id=order.id,
                 )
 
+        await push_payment_update(
+            session=session, web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository, update=update,
+        )
         if payment_settled:
             await self._dispatch_payment_success(
+                notice=notice,
                 session=session, commiter=commiter, order=order, notification_service=notification_service,
                 email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
                 push_subscription_repository=push_subscription_repository,
             )
 
         response = self._build_detail_response(order=order, payment=payment)
+        if payment.provider == "tbank" and payment.status in syncable_statuses:
+            return response
         await payment_cache_service.set_detail(
             redis_service=redis_service,
             user_id=user.id,
@@ -871,13 +939,19 @@ class PaymentService:
         await session.refresh(payment, with_for_update=True)
         if payment.status == "paid":
             raise PaymentAlreadyConfirmedError
-        if payment.status not in {"waiting_for_capture", "authorized"}:
+        if payment.status not in RESERVED_PAYMENT_STATUSES:
             raise PaymentConfirmationStatusNotAllowedError
-        if settings.payments.capture_mode != "manual":
+        if settings.payments.capture_mode != "manual" or payment.provider != "yookassa":
             raise PaymentConfirmationNotSupportedError
-
-        if amount is not None and amount != payment.amount:
+        if payment.amount != order.final_price or (amount is not None and amount != payment.amount):
             raise PaymentConfirmationAmountMismatchError
+        if not can_confirm_order_payment(
+            order=order, payment=payment, capture_mode=settings.payments.capture_mode,
+        ):
+            raise PaymentConfirmationStatusNotAllowedError
+        latest = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        if latest is None or latest.id != payment.id:
+            raise PaymentConfirmationStatusNotAllowedError
 
         try:
             provider_status = await payment_provider_service.confirm_payment(
@@ -897,6 +971,7 @@ class PaymentService:
                 status=normalized_status,
                 paid_at=provider_status.paid_at,
             )
+            notice = None
             if normalized_status == "paid":
                 await order_repository.update_payment_status(
                     session=session,
@@ -920,7 +995,7 @@ class PaymentService:
                 await OneCIntegrationService().mark_order_pending_sync(order=order)
                 if notification_repository is not None and await customer_notification_enabled(session=session, event="payment"):
                     title, message = order_notice(order, "paid")
-                    await notification_repository.create(
+                    notice = await notification_repository.create(
                         session=session, user_id=order.user_id, order_id=getattr(order, "id", None), type="payment",
                         title=title, message=message,
                     )
@@ -947,6 +1022,7 @@ class PaymentService:
         )
         if normalized_status == "paid":
             await self._dispatch_payment_success(
+                notice=notice,
                 session=session, commiter=commiter, order=order, notification_service=notification_service,
                 email_service=email_service, telegram_service=telegram_service, web_push_service=web_push_service,
                 push_subscription_repository=push_subscription_repository,
@@ -974,6 +1050,10 @@ class PaymentService:
         payment_provider_service: PaymentProviderService,
         payment_cache_service,
         order_cache_service,
+        order_status_history_repository=None,
+        notification_repository=None,
+        web_push_service=None,
+        push_subscription_repository=None,
     ) -> PaymentCancelResponse:
         if not user.is_active or user.is_deleted:
             raise InactiveUserError
@@ -992,27 +1072,48 @@ class PaymentService:
             raise PaymentAccessDeniedError
         await session.refresh(order, with_for_update=True)
         await session.refresh(payment, with_for_update=True)
+        if getattr(user, "assigned_pickup_point_id", None) not in (None, getattr(order, "fulfilling_store_id", None)):
+            raise PaymentAccessDeniedError
         if payment.status == "paid":
             raise PaymentAlreadyPaidError
-        if payment.status not in {"pending", "waiting_for_capture", "authorized"}:
+        if not can_cancel_order_payment(order=order, payment=payment):
+            raise PaymentCancellationStatusNotAllowedError
+        latest = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+        if latest is None or latest.id != payment.id:
             raise PaymentCancellationStatusNotAllowedError
 
         try:
-            provider_status = await payment_provider_service.cancel_payment(
-                provider_payment_id=payment.provider_payment_id,
-                session=session,
-                reason=reason,
-            )
+            if payment.provider == "tbank":
+                try:
+                    await tbank.cancel(payment)
+                except PaymentProviderCreateError as error:
+                    raise PaymentProviderCancelError from error
+                provider_status = ProviderPaymentStatus(status="cancelled")
+            else:
+                provider_status = await payment_provider_service.cancel_payment(
+                    provider_payment_id=payment.provider_payment_id,
+                    session=session,
+                    reason=reason,
+                )
+                if provider_status.status != "cancelled":
+                    raise PaymentProviderCancelError
             payment = await payment_repository.update_status(
                 session=session,
                 payment=payment,
                 status=provider_status.status,
                 cancelled_at=datetime.now(settings.tz),
             )
+            if payment.provider == "tbank":
+                await tbank.reset_failed_order(
+                    order, payment, session, order_status_history_repository, changed_by=user.id,
+                )
             await order_repository.update_payment_status(
                 session=session,
                 order=order,
                 payment_status="unpaid",
+            )
+            update = await record_payment_update(
+                session=session, notification_repository=notification_repository, order=order, payment=payment,
             )
             await commiter.commit()
         except PaymentProviderCancelError:
@@ -1031,6 +1132,10 @@ class PaymentService:
             redis_service=redis_service,
             user_id=order.user_id,
             payment_id=payment.id,
+        )
+        await push_payment_update(
+            session=session, web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository, update=update,
         )
         return PaymentCancelResponse(
             message="Платёж отменён",
@@ -1053,6 +1158,7 @@ class PaymentService:
         user,
         payment_id: int,
         amount: Decimal | None,
+        expected_available: Decimal | None = None,
         reason: str | None,
         payment_repository,
         refund_repository,
@@ -1080,6 +1186,8 @@ class PaymentService:
 
         await session.refresh(order, with_for_update=True)
         await session.refresh(payment, with_for_update=True)
+        if getattr(user, "assigned_pickup_point_id", None) not in (None, getattr(order, "fulfilling_store_id", None)):
+            raise PaymentAccessDeniedError
         if payment.status != "paid":
             raise PaymentNotPaidError
 
@@ -1088,6 +1196,8 @@ class PaymentService:
             payment_id=payment.id,
         )
         available_amount = payment.amount - already_refunded
+        if (expected_available is not None or getattr(payment, "provider", None) == "tbank") and expected_available != available_amount:
+            raise RefundAmountExceedsAvailableError
         refund_amount = available_amount if amount is None else amount
         if refund_amount <= 0:
             raise InvalidRefundAmountError
@@ -1095,8 +1205,8 @@ class PaymentService:
             raise RefundAmountExceedsAvailableError
 
         try:
-            provider_refund = await payment_provider_service.refund_payment(
-                provider_payment_id=payment.provider_payment_id,
+            provider_refund = await self._refund(
+                provider=payment_provider_service, payment=payment, already_refunded=already_refunded,
                 session=session,
                 amount=refund_amount,
                 currency=payment.currency,
@@ -1132,6 +1242,8 @@ class PaymentService:
                     order=order,
                     payment_status=refund_status,
                 )
+                if getattr(payment, "provider", None) == "tbank" and order.status != "cancelled":
+                    await OneCIntegrationService().mark_order_pending_sync(order=order)
             await commiter.commit()
         except PaymentProviderRefundError:
             await commiter.rollback()
@@ -1151,6 +1263,8 @@ class PaymentService:
             order_id=order.id,
         )
         await notification_service.notify_refund_created(
+            refund_amount=refund_amount,
+            refund_status=provider_refund.status,
             email_service=email_service,
             telegram_service=telegram_service,
             order=order,
@@ -1185,7 +1299,7 @@ class PaymentService:
             currency=payment.currency,
             status=payment.status,
             provider=payment.provider or settings.payments.provider,
-            payment_url=payment.payment_url if payment.status not in {"paid", "cancelled", "failed"} else None,
+            payment_url=tbank.pending_url(payment),
             created_at=payment.created_date,
         )
 
@@ -1198,7 +1312,7 @@ class PaymentService:
             currency=payment.currency,
             status=payment.status,
             provider=payment.provider or settings.payments.provider,
-            payment_url=payment.payment_url if payment.status == "pending" else None,
+            payment_url=tbank.pending_url(payment),
             paid_at=payment.paid_at,
             created_at=payment.created_date,
             updated_at=payment.updated_date,

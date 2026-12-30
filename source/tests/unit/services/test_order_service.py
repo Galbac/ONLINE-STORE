@@ -1309,6 +1309,22 @@ def test_active_statuses_cover_checkout_and_fulfillment_until_handover() -> None
 
 
 @pytest.mark.asyncio
+async def test_order_cancellation_is_final_if_notification_delivery_fails(monkeypatch) -> None:
+    dispatch = AsyncMock(side_effect=TimeoutError("push unavailable"))
+    monkeypatch.setattr(FakeNotificationService, "notify_order_cancelled", dispatch)
+    order = build_order_detail()
+    order.status = "new"
+    result = await execute_cancel_order(order=order)
+
+    dispatch.assert_awaited_once()
+    assert result.response.order.status == "cancelled"
+    assert result.commiter.committed and not result.commiter.rolled_back
+    assert result.order_cache_service.invalidated
+    assert result.product_cache_service.invalidated
+    assert result.profile_cache_service.orders_invalidated
+
+
+@pytest.mark.asyncio
 async def test_cancel_order_invalidates_cache(monkeypatch) -> None:
     order = build_order_detail()
     order.status = "new"
@@ -1496,6 +1512,20 @@ async def test_repeat_order_unavailable_product_goes_to_warnings() -> None:
     result = await execute_repeat_order(order_items=order_items, products=products)
     assert [item.product_id for item in result.response.cart.items] == [55]
     assert result.response.warnings[0].product_id == 77
+
+
+@pytest.mark.asyncio
+async def test_repeat_weighed_order_explains_rounding_without_claiming_a_shortage():
+    item = build_order_item()
+    item.quantity = Decimal("1.450")
+    product = build_product(stock_quantity=Decimal("7.075"), quantity_step=Decimal("0.100"))
+    product.min_quantity = Decimal("0.500")
+    result = await execute_repeat_order(order_items=[item], products=[product])
+    warning = result.response.warnings[0]
+    assert result.response.cart.items[0].quantity == warning.added_quantity == Decimal("1.4")
+    assert warning.requested_quantity == Decimal("1.45")
+    assert warning.reason == "Шаг заказа — 0,1 кг"
+    assert warning.unit == "кг"
 
 
 @pytest.mark.asyncio

@@ -492,27 +492,9 @@ class ProductService:
             if category is None:
                 raise CategoryNotFoundError
             category_id = category.id
-        elif category_id is not None:
-            category = await category_repository.get_active_by_id(session=session, category_id=category_id)
-            if category is None:
-                raise CategoryNotFoundError
-
-        if category_id is None:
-            return None
-
-        categories = await category_repository.get_active_all(session=session)
-        category_ids = {category_id}
-        pending_ids = [category_id]
-        while pending_ids:
-            parent_id = pending_ids.pop()
-            child_ids = [
-                category.id
-                for category in categories
-                if category.parent_id == parent_id and category.id not in category_ids
-            ]
-            category_ids.update(child_ids)
-            pending_ids.extend(child_ids)
-        return category_ids
+        return await self._resolve_category_ids_by_id(
+            session=session, category_repository=category_repository, category_id=category_id,
+        )
 
     async def _resolve_category_ids_by_id(
         self,
@@ -524,23 +506,10 @@ class ProductService:
         if category_id is None:
             return None
 
-        category = await category_repository.get_active_by_id(session=session, category_id=category_id)
-        if category is None:
+        ids = await category_repository.get_active_subtree_ids(session=session, category_id=category_id)
+        if not ids:
             raise CategoryNotFoundError
-
-        categories = await category_repository.get_active_all(session=session)
-        category_ids = {category_id}
-        pending_ids = [category_id]
-        while pending_ids:
-            parent_id = pending_ids.pop()
-            child_ids = [
-                category.id
-                for category in categories
-                if category.parent_id == parent_id and category.id not in category_ids
-            ]
-            category_ids.update(child_ids)
-            pending_ids.extend(child_ids)
-        return category_ids
+        return ids
 
     async def _build_product_detail_response(
         self,

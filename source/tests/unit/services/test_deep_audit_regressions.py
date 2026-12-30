@@ -147,15 +147,45 @@ async def test_pickup_calculation_needs_no_delivery_address_and_costs_zero():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("actor, viewer, title", [
+    ("admin", 3, "Магазин отменил заказ"),
+    ("customer", 3, "Вы отменили заказ"),
+    ("customer", 7, "Покупатель отменил заказ"),
+    (None, 3, "Заказ отменён"),
+])
+async def test_tracking_cancellation_explains_who_cancelled(actor, viewer, title):
+    from datetime import datetime, UTC
+    from source.services.order_tracking import OrderTrackingService
+
+    orders = AsyncMock()
+    now = datetime.now(UTC)
+    orders.get_by_id.return_value = SimpleNamespace(
+        id=1, user_id=3, status="cancelled", delivery_type="pickup", order_number="AUDIT",
+        payment_status="unpaid", created_date=now, cancelled_at=now, cancelled_by=actor,
+        cancel_reason="Не получится забрать", updated_date=now,
+    )
+    history = AsyncMock()
+    history.get_by_order_id.return_value = []
+    tracking = await OrderTrackingService().get_tracking(
+        session=AsyncMock(), order_repository=orders, order_status_history_repository=history,
+        user=SimpleNamespace(id=viewer, role="admin" if viewer != 3 else "customer"), order_id=1,
+    )
+    step = next(s for s in tracking.steps if s.is_current)
+    assert (step.title, step.description, step.timestamp) == (title, "Не получится забрать", now)
+    assert not tracking.cancel_allowed_by_status
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('delivery_type,status,current', [
     ('delivery','delivering','delivering'),('delivery','in_delivery','delivering'),
-    ('delivery','completed','delivered'),('pickup','assembled','ready_for_pickup'),
+    ('delivery','completed','delivered'),('pickup','assembled','assembled'),
+    ('pickup','ready_for_pickup','ready_for_pickup'),
     ('pickup','completed','completed'),
     ('pickup','awaiting_confirmation','awaiting_confirmation'),
     ('delivery','pending_payment','pending_payment'),
 ])
 async def test_tracking_uses_real_fulfillment_steps(delivery_type,status,current):
-    from datetime import datetime, UTC
+    from datetime import datetime, timedelta, UTC
     from source.services.order_tracking import OrderTrackingService
     orders = AsyncMock()
     orders.get_by_id.return_value = SimpleNamespace(
@@ -163,11 +193,16 @@ async def test_tracking_uses_real_fulfillment_steps(delivery_type,status,current
         payment_status='paid',created_date=datetime.now(UTC),
     )
     history = AsyncMock()
-    history.get_by_order_id.return_value = []
+    packed_at = orders.get_by_id.return_value.created_date + timedelta(minutes=11)
+    history.get_by_order_id.return_value = [SimpleNamespace(status="new", created_date=packed_at)] + (
+        [SimpleNamespace(status="assembled", created_date=packed_at)]
+        if status in {"assembled", "ready_for_pickup"} else []
+    )
     tracking = await OrderTrackingService().get_tracking(
         session=AsyncMock(),order_repository=orders,order_status_history_repository=history,
         user=SimpleNamespace(id=3,role='customer'),order_id=1,
     )
+    assert tracking.steps[0].timestamp == orders.get_by_id.return_value.created_date
     assert next(s.step_key for s in tracking.steps if s.is_current) == current
     if status in {"awaiting_confirmation", "pending_payment"}:
         assert not next(s for s in tracking.steps if s.step_key == "confirmed").is_completed
@@ -176,6 +211,12 @@ async def test_tracking_uses_real_fulfillment_steps(delivery_type,status,current
         assert not tracking.cancel_allowed_by_status
     if delivery_type == 'pickup':
         assert all('курьер' not in s.title.lower() for s in tracking.steps)
+        if status in {"assembled", "ready_for_pickup"}:
+            steps = {step.step_key: step for step in tracking.steps}
+            assert steps["assembled"].timestamp == packed_at
+            assert "дождитесь" in steps["assembled"].description.lower()
+            assert steps["ready_for_pickup"].timestamp is None
+            assert steps["ready_for_pickup"].is_completed == (status == "ready_for_pickup")
     assert tracking.estimated_delivery is None
 
 

@@ -160,10 +160,12 @@ def build_user(
     password_hash: str = "secret-hash",
     is_active: bool = True,
     is_blocked: bool = False,
+    assigned_pickup_point_id: int | None = None,
 ):
     return SimpleNamespace(
         id=user_id,
         name=name,
+        assigned_pickup_point_id=assigned_pickup_point_id,
         email=email,
         phone=phone,
         password_hash=password_hash,

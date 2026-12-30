@@ -32,6 +32,7 @@ async def test_analytics_calendar_boundaries_and_refunds_match_real_database(add
         (datetime(2050, 2, 1, 20, 59, 59, tzinfo=UTC), "refunded", "500.50", "500.50", "completed"),
         (datetime(2050, 2, 1, 21, 0, tzinfo=UTC), "unpaid", "9999.99", None, "new"),
         (datetime(2050, 2, 1, 12, 0, tzinfo=UTC), "paid", "80.00", None, "cancelled"),
+        (datetime(2050, 2, 3, 10, 0, tzinfo=UTC), "paid", "978.62", "101.24", "completed"),
     ]
     try:
         async with factory() as session:
@@ -44,7 +45,9 @@ async def test_analytics_calendar_boundaries_and_refunds_match_real_database(add
                 await session.flush()
                 order_ids.append(order.id)
                 if refund:
-                    payment = Payment(order_id=order.id, amount=Decimal(amount), status="succeeded", provider="yookassa",
+                    reweighed = payment_status == "paid"
+                    payment = Payment(order_id=order.id, amount=Decimal("1079.86" if reweighed else amount),
+                        status="paid" if reweighed else "succeeded", provider="tbank" if reweighed else "yookassa",
                         provider_payment_id="calendar-" + uuid4().hex, created_date=created)
                     session.add(payment)
                     await session.flush()
@@ -59,6 +62,7 @@ async def test_analytics_calendar_boundaries_and_refunds_match_real_database(add
             ("2050-01-31", "2050-01-31", 1, "100.10", "0", "100.10"),
             ("2050-02-01", "2050-02-01", 3, "830.75", "550.55", "280.20"),
             ("2050-02-02", "2050-02-02", 1, "0", "0", "0"),
+            ("2050-02-03", "2050-02-03", 1, "1079.86", "101.24", "978.62"),
             ("2050-01-31", "2050-02-02", 5, "930.85", "550.55", "380.30"),
         ]:
             status, report = await asyncio.to_thread(send, api,
@@ -67,6 +71,10 @@ async def test_analytics_calendar_boundaries_and_refunds_match_real_database(add
             assert status == 200, report
             financial = report["financial"]
             assert financial["orders_count"] == count
+            if date_from == "2050-02-03":
+                assert Decimal(financial["gmv"]) == Decimal("978.62")
+                assert Decimal(financial["average_order_value"]) == Decimal(gross)
+                assert Decimal(financial["aov_pickup"]) == Decimal(gross)
             for field, expected in [("total_revenue", gross), ("refunds_amount", refunds), ("net_revenue", net)]:
                 assert Decimal(financial[field]) == Decimal(expected), (date_from, date_to, field)
             assert sum(Decimal(item["amount"]) for item in report["sales_timeline"]) == Decimal(net)

@@ -8,9 +8,13 @@ from source.db.models.refund import Refund
 from sqlalchemy import text
 from source.errors.auth import InvalidPaymentWebhookPayloadError
 from source.config.settings import settings
+from source.services import tbank
+from source.repositories.refund import RefundRepository
 from source.schemas.pydantic.payment import PaymentWebhookResponse
 from source.services.notification_cache import NotificationCacheService
-from source.services.notifications import customer_notification_enabled
+from source.services.notifications import (
+    customer_notification_enabled, order_notice_url, push_payment_update, record_payment_update,
+)
 
 
 class PaymentWebhookService:
@@ -53,7 +57,13 @@ class PaymentWebhookService:
                 robokassa_pwd_2 = store_settings.robokassa_password_2
 
         event = payment_provider_service.parse_webhook_event(raw_body=raw_body)
-        if "OutSum" in event.payload:
+        is_tbank = event.provider_event_id.startswith("tbank:")
+        ack = PaymentWebhookResponse(message="OK" if is_tbank else "Webhook processed")
+        if is_tbank:
+            # Проверка подписи выполнена до удаления платёжных реквизитов из события.
+            if event.event_type == "ignored":
+                return ack
+        elif "OutSum" in event.payload:
             if not payment_provider_service.verify_webhook_signature(
                 raw_body=raw_body,
                 signature=signature,
@@ -104,7 +114,7 @@ class PaymentWebhookService:
             session=session,
             provider_event_id=event.provider_event_id,
         ):
-            return PaymentWebhookResponse(message="Webhook processed")
+            return ack
 
         payment = None
         if event.provider_payment_id is not None:
@@ -122,7 +132,8 @@ class PaymentWebhookService:
             raise RuntimeError("Payment not committed yet; retry webhook")
 
         is_robokassa = "OutSum" in event.payload
-        if payment.provider != ("robokassa" if is_robokassa else "yookassa"):
+        expected_provider = "tbank" if is_tbank else ("robokassa" if is_robokassa else "yookassa")
+        if payment.provider != expected_provider:
             raise InvalidPaymentWebhookPayloadError
         if event.payment_id is not None and event.payment_id != payment.id:
             raise InvalidPaymentWebhookPayloadError
@@ -136,7 +147,7 @@ class PaymentWebhookService:
             )
         if not provider_id_matches:
             raise InvalidPaymentWebhookPayloadError
-        if event.event_type.startswith("payment."):
+        if not is_tbank and event.event_type.startswith("payment."):
             amount_data = event.payload.get("object", {}).get("amount", {})
             if not isinstance(amount_data, dict):
                 raise InvalidPaymentWebhookPayloadError
@@ -170,14 +181,45 @@ class PaymentWebhookService:
                 error_message="Order not found",
             )
             await commiter.commit()
-            return PaymentWebhookResponse(message="Webhook processed")
+            return ack
 
         await session.refresh(order, with_for_update=True)
         await session.refresh(payment, with_for_update=True)
         if is_robokassa and event.payload.get("Shp_order_number", order.order_number) != order.order_number:
             raise InvalidPaymentWebhookPayloadError
 
+        if is_tbank:
+            latest = await payment_repository.get_by_order_id(session=session, order_id=order.id)
+            if latest is None or latest.id != payment.id:
+                return ack
+            if payment.currency != "RUB":
+                raise InvalidPaymentWebhookPayloadError
+            if event.status in {"CONFIRMED", "AUTHORIZED"} and payment.status != "paid":
+                if event.payload["Amount"] != tbank.kopecks(payment.amount):
+                    raise InvalidPaymentWebhookPayloadError
+            if event.event_type == "refund.succeeded":
+                if payment.status != "paid":
+                    raise InvalidPaymentWebhookPayloadError
+                # Остаток из GetState защищает от повторных и переставленных уведомлений.
+                state = await tbank.state(payment)
+                if state["Status"] not in {"REFUNDED", "PARTIAL_REFUNDED"} or type(state.get("Amount")) is not int:
+                    raise InvalidPaymentWebhookPayloadError
+                balance = state["Amount"]
+                if not 0 <= balance < tbank.kopecks(payment.amount):
+                    raise InvalidPaymentWebhookPayloadError
+                refunded = await RefundRepository().sum_succeeded_by_payment_id(session=session, payment_id=payment.id)
+                delta = payment.amount - Decimal(balance) / 100 - refunded
+                if delta <= 0:
+                    return ack
+                event.payload["object"] = {
+                    "id": f"{payment.provider_payment_id}:balance:{balance}",
+                    "amount": {"currency": "RUB", "value": str(delta)},
+                }
+
         ignore_event = (
+            (is_tbank and payment.status in {"cancelled", "failed"})
+            or (is_tbank and event.status == "AUTHORIZED" and payment.status == "waiting_for_capture")
+            or
             (
                 event.event_type in {"payment.failed", "payment.canceled"}
                 and (
@@ -207,7 +249,7 @@ class PaymentWebhookService:
             )
             if ignore_event:
                 await commiter.commit()
-                return PaymentWebhookResponse(message="Webhook processed")
+                return ack
             payment_succeeded = event.event_type == "payment.succeeded"
             if payment_succeeded:
                 await payment_repository.update_status(
@@ -234,7 +276,7 @@ class PaymentWebhookService:
                 await one_c_integration_service.mark_order_pending_sync(order=order)
             elif event.event_type == "payment.canceled":
                 await payment_repository.update_status(
-                    session=session, payment=payment, status="cancelled"
+                    session=session, payment=payment, status="cancelled", cancelled_at=datetime.now(settings.tz),
                 )
                 await order_repository.update_payment_status(
                     session=session, order=order, payment_status="unpaid"
@@ -246,6 +288,8 @@ class PaymentWebhookService:
                 await order_repository.update_payment_status(
                     session=session, order=order, payment_status="waiting_for_capture"
                 )
+                if is_tbank:
+                    await tbank.open_reserved_order(order, session, order_status_history_repository)
             elif event.event_type == "payment.failed":
                 await payment_repository.update_status(
                     session=session, payment=payment, status="failed"
@@ -281,6 +325,10 @@ class PaymentWebhookService:
                     session.add(refund)
                 elif refund.payment_id != payment.id or refund.amount != amount:
                     raise InvalidPaymentWebhookPayloadError
+                elif refund.status == "succeeded":
+                    # The operator already received the final state from the provider.
+                    await commiter.commit()
+                    return ack
                 else:
                     refund.status = "succeeded"
                 await session.flush()
@@ -294,6 +342,15 @@ class PaymentWebhookService:
                 )
                 await order_repository.update_payment_status(
                     session=session, order=order, payment_status=payment.refund_status
+                )
+            if is_tbank and order.status != "cancelled":
+                if event.event_type in {"payment.canceled", "payment.failed"}:
+                    await tbank.reset_failed_order(order, payment, session, order_status_history_repository)
+                await one_c_integration_service.mark_order_pending_sync(order=order)
+            update = None
+            if event.event_type in {"payment.failed", "payment.canceled", "payment.waiting_for_capture"}:
+                update = await record_payment_update(
+                    session=session, notification_repository=notification_repository, order=order, payment=payment,
                 )
             await commiter.commit()
         except Exception:
@@ -327,57 +384,27 @@ class PaymentWebhookService:
             )
             await commiter.commit()
         elif (
-            event.event_type in {"payment.failed", "payment.canceled"}
-            and notification_repository is not None
-            and await customer_notification_enabled(session=session, event="payment")
-        ):
-            await notification_repository.create(
-                session=session,
-                user_id=order.user_id,
-                order_id=getattr(order, "id", None),
-                type="payment",
-                title=f"Не удалось оплатить заказ {order.order_number}",
-                message="Платёж не прошёл или был отменён. Откройте заказ, чтобы проверить статус и выбрать способ оплаты.",
-            )
-            await commiter.commit()
-            if (
-                web_push_service is not None
-                and push_subscription_repository is not None
-            ):
-                await web_push_service.send_to_user(
-                    session=session,
-                    push_subscription_repository=push_subscription_repository,
-                    user_id=order.user_id,
-                    title=f"Не удалось оплатить заказ {order.order_number}",
-                    body="Платёж не прошёл или был отменён. Откройте заказ, чтобы проверить статус.",
-                    url=f"/profile/orders/{order.id}",
-                )
-        elif (
             event.event_type == "refund.succeeded"
             and notification_repository is not None
             and await customer_notification_enabled(session=session, event="payment")
         ):
-            await notification_repository.create(
-                session=session,
-                user_id=order.user_id,
-                order_id=getattr(order, "id", None),
-                type="payment",
-                title=f"Возврат по заказу {order.order_number} выполнен",
-                message="Платёжная система подтвердила возврат средств.",
+            title = f"Возврат по заказу {order.order_number} выполнен"
+            value = f"{amount:.2f} ₽".replace(".", ",")
+            message = f"Банк подтвердил возврат {value}."
+            if total > amount:
+                returned = f"{total:.2f} ₽".replace(".", ",")
+                message += f" Всего по заказу возвращено {returned}."
+            message += " Срок зачисления зависит от вашего банка."
+            notice = await notification_repository.create(
+                session=session, user_id=order.user_id, order_id=getattr(order, "id", None),
+                type="payment", title=title, message=message,
             )
             await commiter.commit()
-            if (
-                web_push_service is not None
-                and push_subscription_repository is not None
-            ):
-                await web_push_service.send_to_user(
-                    session=session,
-                    push_subscription_repository=push_subscription_repository,
-                    user_id=order.user_id,
-                    title=f"Возврат по заказу {order.order_number} выполнен",
-                    body="Платёжная система подтвердила возврат средств.",
-                    url=f"/profile/orders/{order.id}",
-                )
+            update = {"user_id": order.user_id, "title": title, "body": message, "url": order_notice_url(order, notice)}
+        await push_payment_update(
+            session=session, web_push_service=web_push_service,
+            push_subscription_repository=push_subscription_repository, update=update,
+        )
         if notification_repository is not None:
             await NotificationCacheService().invalidate_user(redis_service=redis_service, user_id=order.user_id)
-        return PaymentWebhookResponse(message="Webhook processed")
+        return ack

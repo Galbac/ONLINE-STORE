@@ -26,6 +26,7 @@ async def test_category_suggestions_require_available_stock_before_limit(store_i
             CREATE TABLE categories (id, name, sort_order, is_active, is_deleted);
             INSERT INTO categories VALUES (1,'Fish empty',1,1,0), (2,'Fish hidden',2,1,0),
                                           (3,'Fish A',3,1,0), (4,'Fish B',4,1,0);
+            ALTER TABLE categories ADD COLUMN parent_id;
             CREATE TABLE products (id, category_id, is_active, is_deleted, is_available, stock_quantity);
             INSERT INTO products VALUES (2,2,1,0,0,5), (3,3,1,0,1,5), (4,4,1,0,1,0);
             CREATE TABLE product_stocks (id, product_id, pickup_point_id, stock_quantity);

@@ -6,16 +6,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.db.models.banner import Banner
 from source.db.models.category import Category
+from source.db.models.notification import Notification
 from source.db.models.product import Product
 from source.db.models.product_image import ProductImage
 from source.db.models.upload import Upload
 
 
+def _media_matches(field, url):
+    # Copied links can include the site origin, query string and fragment.
+    link = func.regexp_replace(field, "[?#].*$", "")
+    return (link == url) | (func.regexp_replace(link, "^https?://[^/]+", "") == url)
+
+
 def _banner_matches(url):
-    # Local uploads store a path, while the copied banner link includes the site origin.
     def matches(field):
-        link = func.regexp_replace(field, "[?#].*$", "")
-        return (link == url) | (func.regexp_replace(link, "^https?://[^/]+", "") == url)
+        return _media_matches(field, url)
 
     frames = func.jsonb_array_elements(Banner.story_frames).table_valued(column("value", JSONB))
     frame = frames.c.value
@@ -34,11 +39,16 @@ def public_image_filters():
 class UploadRepository:
     async def list_images(
         self, *, session: AsyncSession, page: int, limit: int, entity_type: str | None, q: str | None,
+        kind: str | None = None, file_id: int | None = None,
     ) -> tuple[list[Upload], int]:
+        image = Upload.mime_type.like("image/%")
+        video = (Upload.entity_type == "banner") & (Upload.mime_type == "video/mp4")
         filters = [
             Upload.is_deleted.is_(False), Upload.is_public.is_(True),
-            Upload.mime_type.like("image/%") | ((Upload.entity_type == "banner") & (Upload.mime_type == "video/mp4")),
+            image if kind == "image" else video if kind == "video" else image | video,
         ]
+        if file_id is not None:
+            filters.append(Upload.id == file_id)
         if entity_type == "other":
             filters.append((Upload.entity_type == "other") | Upload.entity_type.is_(None))
         elif entity_type:
@@ -70,6 +80,19 @@ class UploadRepository:
 
     async def used_in_banner(self, *, session: AsyncSession, url: str) -> bool:
         return bool(await session.scalar(select(Banner.id).where(_banner_matches(url)).limit(1)))
+
+    async def campaign_image_ids(self, *, session: AsyncSession, file_ids: list[int]) -> set[int]:
+        if not file_ids:
+            return set()
+        # A campaign creates a separate inbox row per recipient.
+        photos = (
+            select(Notification.image_url)
+            .where(Notification.type == "campaign", Notification.image_url.is_not(None))
+            .distinct()
+            .subquery()
+        )
+        stmt = select(Upload.id).join(photos, _media_matches(photos.c.image_url, Upload.url)).where(Upload.id.in_(file_ids))
+        return set(await session.scalars(stmt))
 
     async def create(
         self,

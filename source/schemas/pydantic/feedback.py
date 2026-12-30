@@ -1,5 +1,7 @@
 from datetime import datetime
-from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator, model_validator
 from source.schemas.pydantic.constraints import DatabaseId, PaginationLimit, PaginationPage
 
 
@@ -40,6 +42,7 @@ class FeedbackReplyResponse(BaseModel):
     message: str
     from_support: bool
     created_date: datetime
+    attachments: list[FeedbackAttachmentResponse] = Field(default_factory=list)
 
 
 class FeedbackResponse(BaseModel):
@@ -50,6 +53,7 @@ class FeedbackResponse(BaseModel):
     subject: str
     message: str
     order_id: int | None = None
+    order_number: str | None = None
     status: str = "new"
     created_date: datetime
     attachments: list[FeedbackAttachmentResponse] = Field(default_factory=list)
@@ -77,11 +81,28 @@ class FeedbackStatusUpdateRequest(BaseModel):
 class FeedbackMessageRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    message: str = Field(min_length=2, max_length=5000)
+    attachments: list[FeedbackAttachmentRequest] = Field(default_factory=list, max_length=3)
+    message: str = Field(default="", max_length=5000, validate_default=True)
+    client_message_id: UUID | None = None
+
+    @field_validator("message")
+    @classmethod
+    def require_text_or_photos(cls, value: str, info: ValidationInfo) -> str:
+        if len(value) < 2 and not info.data.get("attachments"):
+            raise ValueError("Напишите сообщение или прикрепите фотографию")
+        return value
 
 
 class FeedbackReplyRequest(FeedbackMessageRequest):
     send_email: bool = True
+
+    @model_validator(mode="after")
+    def photos_stay_in_chat(self):
+        if self.attachments:
+            if self.send_email and "send_email" in self.model_fields_set:
+                raise ValueError("Фото можно отправить только в чат. Отключите копию на почту.")
+            self.send_email = False
+        return self
 
 
 class FeedbackFrame(BaseModel):

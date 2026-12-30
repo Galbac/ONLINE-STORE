@@ -1,8 +1,10 @@
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
+from source.db.models.product import Product
 from source.repositories.order import ACTIVE_ORDER_STATUSES
 
 
@@ -32,8 +34,14 @@ class OrderItemRepository:
         *,
         session: AsyncSession,
         order_id: int,
+        include_product: bool = False,
     ) -> list[OrderItem]:
-        result = await session.execute(select(OrderItem).where(OrderItem.order_id == order_id))
+        statement = select(OrderItem).where(OrderItem.order_id == order_id)
+        if include_product:
+            statement = statement.options(
+                joinedload(OrderItem.product).load_only(Product.article, Product.preview_image_url),
+            ).order_by(OrderItem.id)
+        result = await session.execute(statement)
         return list(result.scalars().all())
 
     async def get_by_order_ids(

@@ -3,17 +3,28 @@ from datetime import datetime
 
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import undefer, with_expression
 
-from source.db.models.feedback import Feedback, FeedbackAttachment
+from source.db.models.feedback import Feedback, FeedbackAttachment, FeedbackReply
 from source.db.models.order import Order
 
 
 class FeedbackRepository:
-    async def get_attachment(self, *, session: AsyncSession, feedback_id: int, attachment_id: int) -> FeedbackAttachment | None:
-        return await session.scalar(select(FeedbackAttachment).where(
+    async def get_attachment(
+        self, *, session: AsyncSession, feedback_id: int, attachment_id: int, owner_id: int | None,
+        preview: bool = False,
+    ) -> FeedbackAttachment | None:
+        statement = select(FeedbackAttachment).where(
             FeedbackAttachment.feedback_id == feedback_id, FeedbackAttachment.id == attachment_id,
-        ).options(undefer(FeedbackAttachment.content)))
+        ).options(
+            with_expression(FeedbackAttachment.content, func.coalesce(FeedbackAttachment.preview, FeedbackAttachment.content))
+            if preview else undefer(FeedbackAttachment.content)
+        )
+        if owner_id is not None:
+            statement = statement.join(Feedback, Feedback.id == FeedbackAttachment.feedback_id).where(
+                Feedback.user_id == owner_id,
+            )
+        return await session.scalar(statement)
 
     async def order_exists(self, *, session: AsyncSession, order_id: int, user_id: int | None = None) -> bool:
         stmt = select(Order.id).where(Order.id == order_id)
@@ -56,11 +67,15 @@ class FeedbackRepository:
         if date_to:
             conditions.append(Feedback.created_date < date_to)
         if with_photos:
-            conditions.append(Feedback.attachments.any())
+            conditions.append(select(FeedbackAttachment.id).where(FeedbackAttachment.feedback_id == Feedback.id).exists())
         if query := (q or "").strip():
             fields = (Feedback.name, Feedback.email, Feedback.subject, Feedback.message)
             matches = [column.icontains(query, autoescape=True) for column in fields]
-            if ticket := re.fullmatch(r"#?(?:pob-)?(\d+)", query, flags=re.I):
+            matches.append(Feedback.replies.any(FeedbackReply.message.icontains(query, autoescape=True)))
+            reference = query.removeprefix("№").lstrip().removeprefix("#").lstrip()
+            if reference:
+                matches.append(func.lower(Feedback.order_number) == reference.casefold())
+            if ticket := re.fullmatch(r"(?:pob-)?(\d+)", reference, flags=re.I):
                 number = int(ticket[1])
                 if 0 < number < 2**63:
                     matches.append(Feedback.id == number)

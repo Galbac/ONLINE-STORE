@@ -397,6 +397,7 @@ class AdminAuthService:
                 email=user.email,
                 phone=user.phone,
                 role=user.role,
+                assigned_pickup_point_id=getattr(user, "assigned_pickup_point_id", None),
                 permissions=permissions,
             ),
             access_token=access_token,
@@ -511,6 +512,7 @@ class AdminAuthService:
             email=user.email,
             phone=user.phone,
             role=user.role,
+            assigned_pickup_point_id=getattr(user, "assigned_pickup_point_id", None),
             permissions=permission_service.get_user_permissions(role=user.role),
             is_active=user.is_active,
         )

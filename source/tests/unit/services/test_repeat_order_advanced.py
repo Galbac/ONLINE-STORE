@@ -353,6 +353,7 @@ async def test_repeat_order_all_unavailable_raises_error(base_user, base_order):
     out_of_stock_product = SimpleNamespace(
         id=300,
         name="Товар закончился",
+        unit="шт",
         price=Decimal("100.00"),
         stock_quantity=Decimal("0"),
         is_active=True,

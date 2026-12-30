@@ -7,7 +7,13 @@ from source.db.models.pickup_point import PickupPoint
 from source.schemas.pydantic.banner import BannerChannel
 
 
-_placements = {"hero": Banner.hero_enabled, "story": Banner.stories_enabled, "feed": Banner.feed_enabled, "push": Banner.push_sent}
+_placements = {
+    "web": Banner.web_enabled,
+    "hero": Banner.hero_enabled,
+    "story": Banner.stories_enabled,
+    "feed": Banner.feed_enabled,
+    "push": Banner.push_sent,
+}
 
 
 def _visible_in_store(session: AsyncSession):
@@ -69,9 +75,11 @@ class BannerRepository:
 
     async def get_all(
         self, *, session: AsyncSession, page: int, limit: int, q: str | None = None,
-        is_active: bool | None = None, has_image: bool | None = None,
+        is_active: bool | None = None, has_image: bool | None = None, banner_id: int | None = None,
     ) -> tuple[list[Banner], int]:
         filters = []
+        if banner_id is not None:
+            filters.append(Banner.id == banner_id)
         if is_active is not None:
             filters.append(Banner.is_active.is_(is_active))
         if has_image is not None:
@@ -85,9 +93,17 @@ class BannerRepository:
                 for field in (Banner.title, Banner.subtitle, Banner.badge, Banner.link)
             )))
         total = await session.scalar(select(func.count(Banner.id)).where(*filters)) or 0
-        stmt = select(Banner).where(*filters).order_by(Banner.sort_order.asc(), desc(Banner.id))
+        stmt = (
+            select(Banner, PickupPoint.city, PickupPoint.address, PickupPoint.name)
+            .outerjoin(PickupPoint, Banner.store_id == PickupPoint.id)
+            .where(*filters)
+            .order_by(Banner.sort_order.asc(), desc(Banner.id))
+        )
         result = await session.execute(stmt.offset((page - 1) * limit).limit(limit))
-        banners = list(result.scalars().all())
+        banners = []
+        for banner, city, address, name in result:
+            banner.store_title = ", ".join(filter(None, (city, address or name))) or None
+            banners.append(banner)
         if banners:
             stats = await self.click_stats(session, [banner.id for banner in banners])
             for banner in banners:
@@ -95,7 +111,7 @@ class BannerRepository:
         return banners, total
 
     async def get_by_id(self, *, session: AsyncSession, banner_id: int) -> Banner | None:
-        stmt = select(Banner).where(Banner.id == banner_id).with_for_update()
+        stmt = select(Banner).where(Banner.id == banner_id).with_for_update().execution_options(populate_existing=True)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 

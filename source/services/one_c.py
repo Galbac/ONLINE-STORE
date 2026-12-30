@@ -348,6 +348,12 @@ class OneCOrderPayloadBuilder:
             payment=OneCOrderPaymentResponse(
                 method=order.payment_method,
                 status=payment.status if payment is not None else order.payment_status,
+                **({
+                    "provider": "tbank",
+                    "provider_payment_id": (payment.provider_payment_id or "").rsplit("-", 1)[-1] or None,
+                    "amount": payment.amount,
+                    "refund_status": payment.refund_status,
+                } if getattr(payment, "provider", None) == "tbank" else {}),
             ),
             items=[
                 OneCOrderItemResponse(
@@ -1980,11 +1986,14 @@ class AdminOneCIntegrationService:
     def _build_log_message(self, *, log) -> str | None:
         if log.error_message:
             return self._sanitize_error_message(log.error_message)
-        if log.status in {"error", "partial"} and log.action in {"inbound_import", "manual_sync_finished"}:
-            return "Часть данных не обработана" if log.status == "partial" else "Данные не обработаны"
+        job = f" №{log.entity_id}" if getattr(log, "entity_id", None) else ""
+        if log.status in {"error", "failed", "partial"} and log.action in {"inbound_import", "manual_sync_finished"}:
+            stage = "Загрузка из 1С" if log.action == "inbound_import" else f"Итог обмена{job}"
+            result = "Часть данных не обработана" if log.status == "partial" else "Данные не обработаны"
+            return f"{stage} · {result}"
         action_messages = {
-            "manual_sync_started": "Синхронизация запущена",
-            "manual_sync_finished": "Синхронизация завершена",
+            "manual_sync_started": f"Обмен{job} начат",
+            "manual_sync_finished": f"Обмен{job} завершён",
             "manual_sync_order": "Заказ отправлен в 1С",
             "inbound_import": "Импорт из 1С",
             "sync_order": "Заказ отправлен в 1С",

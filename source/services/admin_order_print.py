@@ -1,9 +1,12 @@
+import json
 from decimal import Decimal
+from hashlib import sha256
 from html import escape
 
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OrderNotFoundError, OrderPrintFormatError
 from source.repositories.loyalty import LoyaltyRepository
+from source.repositories.payment import PaymentRepository
 from source.schemas.pydantic.order import AdminOrderPrintItemResponse, AdminOrderPrintResponse
 from source.services.admin_auth import STAFF_ROLES
 
@@ -40,7 +43,9 @@ class AdminOrderPrintService:
         if assigned_store is not None and order.fulfilling_store_id != assigned_store:
             raise OrderNotFoundError
 
-        order_items = await order_item_repository.get_by_order_id(session=session, order_id=order.id)
+        order_items = await order_item_repository.get_by_order_id(
+            session=session, order_id=order.id, include_product=True,
+        )
         address = None
         if order.delivery_type == "delivery" and order.address_id is not None:
             address = await address_repository.get_by_id(session=session, address_id=order.address_id)
@@ -51,7 +56,17 @@ class AdminOrderPrintService:
         slot_id = getattr(order, "delivery_time_slot_id", None)
         slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
         slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
+        picking_list = [
+            (line.id, line.product_id, line.product_name, str(line.quantity), line.unit)
+            for line in order_items
+        ]
+        revision = json.dumps([user.id, order.id, order.created_date.isoformat(), picking_list])
+        payment = None
+        if session is not None and getattr(order, "payment_method", None) in {"online", "sbp"}:
+            payment = await PaymentRepository().get_by_order_id(session=session, order_id=order.id)
         return AdminOrderPrintResponse(
+            payment_provider=payment.provider if payment else None,
+            picking_revision=sha256(revision.encode()).hexdigest(),
             order_number=order.order_number,
             created_at=order.created_date,
             customer_name=order.customer_name,
@@ -64,7 +79,11 @@ class AdminOrderPrintService:
             address=self._format_address(address=address, pickup_point=pickup_point, delivery_type=order.delivery_type),
             items=[
                 AdminOrderPrintItemResponse(
+                    id=item.id,
+                    product_type=getattr(item, "product_type", None),
                     name=item.product_name,
+                    article=item.product.article if getattr(item, "product", None) else None,
+                    preview_image_url=item.product.preview_image_url if getattr(item, "product", None) else None,
                     quantity=item.quantity,
                     unit=item.unit,
                     price=item.price,
@@ -115,7 +134,9 @@ class AdminOrderPrintService:
         comment_header = "<th>Комментарий</th>" if has_item_comments else ""
         items_html = "\n".join(
             "<tr>"
-            f"<td>{escape(item.name)}{item_price(item)}</td>"
+            f"<td>{escape(item.name)}"
+            + (f'<div class="price">Арт. {escape(item.article)}</div>' if item.article else "")
+            + f"{item_price(item)}</td>"
             f"<td>{escape(format(item.quantity.normalize(), 'f').replace('.', ','))}</td>"
             f"<td>{escape(item.unit)}</td>"
             + (f"<td>{escape(item.comment or '')}</td>" if has_item_comments else "")

@@ -80,6 +80,17 @@ class AddressRepository:
             for address in result.scalars().all()
         ]
 
+    async def get_entrance_photo(
+        self, *, session: AsyncSession, user_id: int, address_id: int,
+    ) -> bytes | None:
+        return await session.scalar(
+            select(Address.entrance_photo).where(
+                Address.id == address_id,
+                Address.user_id == user_id,
+                Address.is_deleted.is_(False),
+            ),
+        )
+
     async def get_by_id(
         self,
         *,

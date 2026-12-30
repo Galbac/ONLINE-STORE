@@ -71,6 +71,7 @@ class PaymentCancelResponse(BaseModel):
 
 
 class PaymentRefundRequest(BaseModel):
+    expected_available: MoneyAmount | None = Field(default=None, gt=0)
     amount: MoneyAmount | None = Field(default=None, gt=0)
     reason: str | None = Field(default=None, max_length=500)
 

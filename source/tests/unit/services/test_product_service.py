@@ -120,8 +120,13 @@ class FakeCategoryRepository:
                 )
         return None
 
-    async def get_active_all(self, *, session):
-        return self.categories
+    async def get_active_subtree_ids(self, *, session, category_id):
+        if not any(category.id == category_id for category in self.categories):
+            return set()
+        ids = {category_id}
+        while children := {category.id for category in self.categories if category.parent_id in ids} - ids:
+            ids.update(children)
+        return ids
 
 
 class FakeProductRepository:

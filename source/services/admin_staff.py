@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from source.config.settings import settings
+from source.errors.delivery import PickupPointAdminNotFoundError
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import (
     AdminAuthAccessDeniedError,
@@ -74,6 +75,20 @@ class AdminStaffService:
         if "admin:staff:change_role" not in permission_service.get_user_permissions(role=user.role):
             raise AdminAuthAccessDeniedError
 
+    @staticmethod
+    def _check_staff_scope(user, staff) -> None:
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        if store_id is not None and getattr(staff, "assigned_pickup_point_id", None) != store_id:
+            raise AdminStaffNotFoundError
+
+    @staticmethod
+    async def _validate_store(session, pickup_point_repository, store_id: int | None) -> None:
+        if store_id is None:
+            return
+        point = await pickup_point_repository.get_by_id(session=session, pickup_point_id=store_id)
+        if point is None or point.is_deleted or not point.is_active:
+            raise PickupPointAdminNotFoundError
+
     async def get_staff_list(
         self,
         *,
@@ -87,8 +102,15 @@ class AdminStaffService:
     ) -> AdminStaffListResponse:
         self._check_read_permission(user=user, permission_service=permission_service)
 
+        actor_store = getattr(user, "assigned_pickup_point_id", None)
+        if actor_store is not None and query.assigned_pickup_point_id not in (None, actor_store):
+            raise AdminAuthAccessDeniedError
+
         normalized_query = query.model_copy(
-            update={"q": normalize_search_query(query.q) if query.q is not None else None},
+            update={
+                "q": normalize_search_query(query.q) if query.q is not None else None,
+                "assigned_pickup_point_id": actor_store or query.assigned_pickup_point_id,
+            },
         )
         query_hash = build_query_hash(normalized_query.model_dump())
         cached_staff = await admin_staff_cache_service.get_list(
@@ -131,12 +153,14 @@ class AdminStaffService:
             redis_service=redis_service,
             staff_id=staff_id,
         )
-        if cached_staff is not None:
+        if cached_staff is not None and "assigned_pickup_point_id" in cached_staff.model_fields_set:
+            self._check_staff_scope(user, cached_staff)
             return cached_staff
 
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
         if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
+        self._check_staff_scope(user, staff)
 
         response = self._build_staff_detail_response(
             user=staff,
@@ -163,6 +187,7 @@ class AdminStaffService:
         password_service,
         admin_audit_log_repository,
         admin_staff_cache_service,
+        pickup_point_repository=None,
     ) -> AdminStaffDetailResponse:
         self._check_create_permission(user=user, permission_service=permission_service)
 
@@ -170,6 +195,14 @@ class AdminStaffService:
             raise AdminStaffInvalidRoleError
         if not permission_service.validate_role_assignable(actor_role=user.role, target_role=data.role):
             raise AdminStaffInvalidRoleError
+
+        actor_store = getattr(user, "assigned_pickup_point_id", None)
+        store_id = data.assigned_pickup_point_id
+        if actor_store is not None:
+            if "assigned_pickup_point_id" in data.model_fields_set and store_id != actor_store:
+                raise AdminAuthAccessDeniedError
+            store_id = actor_store
+        await self._validate_store(session, pickup_point_repository, store_id)
 
         existing_user = await user_repository.get_by_phone(session=session, phone=data.phone)
         if existing_user is not None:
@@ -186,6 +219,7 @@ class AdminStaffService:
             phone=data.phone,
             password_hash=password_service.hash_password(data.password),
             role=data.role,
+            assigned_pickup_point_id=store_id,
             is_active=data.is_active,
             is_blocked=False,
         )
@@ -198,6 +232,7 @@ class AdminStaffService:
             details={
                 "target_user_id": created_user.id,
                 "role": created_user.role.value,
+                **({"assigned_pickup_point_id": store_id} if store_id is not None else {}),
             },
         )
         await commiter.commit()
@@ -205,18 +240,9 @@ class AdminStaffService:
         await admin_staff_cache_service.invalidate_all(redis_service=redis_service)
         await redis_service.delete_by_pattern("admin:roles:*")
 
-        return AdminStaffDetailResponse(
-            id=created_user.id,
-            name=created_user.name,
-            email=created_user.email,
-            phone=created_user.phone,
-            role=created_user.role,
+        return self._build_staff_detail_response(
+            user=created_user,
             permissions=permission_service.get_user_permissions(role=created_user.role),
-            is_active=created_user.is_active,
-            is_blocked=created_user.is_blocked,
-            last_login_at=getattr(created_user, "last_login_at", None),
-            created_at=created_user.created_date,
-            updated_at=getattr(created_user, "updated_date", None),
         )
 
     async def update_staff(
@@ -234,6 +260,7 @@ class AdminStaffService:
         admin_audit_log_repository,
         admin_staff_cache_service,
         admin_auth_cache_service,
+        pickup_point_repository=None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> AdminStaffDetailResponse:
@@ -246,10 +273,17 @@ class AdminStaffService:
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
         if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
+        self._check_staff_scope(user, staff)
 
         if not permission_service.validate_role_assignable(actor_role=user.role, target_role=staff.role):
             raise AdminAuthAccessDeniedError
 
+        if "assigned_pickup_point_id" in update_fields:
+            store_id = update_fields["assigned_pickup_point_id"]
+            if store_id != staff.assigned_pickup_point_id:
+                if staff.id == user.id or getattr(user, "assigned_pickup_point_id", None) is not None:
+                    raise AdminAuthAccessDeniedError
+                await self._validate_store(session, pickup_point_repository, store_id)
         if "phone" in update_fields and update_fields["phone"] != staff.phone:
             existing_user = await user_repository.get_by_phone(session=session, phone=update_fields["phone"])
             if existing_user is not None and existing_user.id != staff.id:
@@ -337,6 +371,7 @@ class AdminStaffService:
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
         if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
+        self._check_staff_scope(user, staff)
         if staff.id == user.id:
             raise AdminStaffSelfDeleteError
         if staff.role == UserRole.ADMIN and staff.is_active:
@@ -405,6 +440,7 @@ class AdminStaffService:
         staff = await user_repository.get_by_id(session=session, user_id=staff_id)
         if staff is None or staff.role not in STAFF_ROLES or staff.is_deleted:
             raise AdminStaffNotFoundError
+        self._check_staff_scope(user, staff)
         if staff.id == user.id:
             raise AdminStaffSelfRoleChangeError
 
@@ -461,6 +497,7 @@ class AdminStaffService:
             email=user.email,
             phone=user.phone,
             role=user.role,
+            assigned_pickup_point_id=getattr(user, "assigned_pickup_point_id", None),
             is_active=user.is_active,
             is_blocked=user.is_blocked,
             created_at=user.created_date,
@@ -473,6 +510,7 @@ class AdminStaffService:
             email=user.email,
             phone=user.phone,
             role=user.role,
+            assigned_pickup_point_id=getattr(user, "assigned_pickup_point_id", None),
             permissions=permissions,
             is_active=user.is_active,
             is_blocked=user.is_blocked,

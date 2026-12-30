@@ -1,15 +1,17 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.cart import CartItemCreateRequest
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage
 from source.utils.order import normalize_phone
 from source.utils.delivery import validate_future_date
 
 
 class OrderCreateRequest(BaseModel):
+    expected_items: list[CartItemCreateRequest] | None = Field(default=None, min_length=1, max_length=1000)
     expected_cart_total: MoneyAmount | None = Field(default=None, ge=0)
     expected_delivery_price: MoneyAmount | None = Field(default=None, ge=0)
     delivery_type: str = Field(pattern="^(delivery|pickup)$")
@@ -143,9 +145,7 @@ class OrderMyListResponse(BaseModel):
         )
 
 
-class AdminOrderListQueryParams(BaseModel):
-    page: PaginationPage = Field(default=1, ge=1)
-    limit: int = Field(default=50, ge=1, le=100)
+class AdminOrderFilters(BaseModel):
     q: str | None = Field(default=None, min_length=1, max_length=100)
     status: str | None = Field(default=None, max_length=50)
     payment_status: str | None = Field(default=None, max_length=50)
@@ -174,12 +174,17 @@ class AdminOrderListQueryParams(BaseModel):
         return normalized_value or None
 
     @model_validator(mode="after")
-    def validate_ranges(self) -> "AdminOrderListQueryParams":
+    def validate_ranges(self) -> "AdminOrderFilters":
         if self.date_from is not None and self.date_to is not None and self.date_from > self.date_to:
             raise ValueError("Начальная дата (date_from) должна быть меньше или равна конечной дате (date_to)")
         if self.min_amount is not None and self.max_amount is not None and self.min_amount > self.max_amount:
             raise ValueError("Минимальная сумма (min_amount) должна быть меньше или равна максимальной сумме (max_amount)")
         return self
+
+
+class AdminOrderListQueryParams(AdminOrderFilters):
+    page: PaginationPage = Field(default=1, ge=1)
+    limit: int = Field(default=50, ge=1, le=100)
 
     @computed_field
     @property
@@ -194,6 +199,9 @@ class AdminOrderListItemResponse(BaseModel):
     payment_method: str | None = None
     payment_status: str | None = None
     delivery_type: str
+    delivery_date: date | None = None
+    delivery_time_slot_label: str | None = None
+    items_count: int | None = None
     customer_name: str
     customer_phone: str
     final_price: Decimal
@@ -275,6 +283,8 @@ class AdminOrderPickupPointResponse(BaseModel):
 
 
 class AdminOrderItemResponse(BaseModel):
+    article: str | None = Field(default=None, description="Текущий артикул из каталога")
+    preview_image_url: str | None = None
     id: int
     product_id: int
     product_name: str
@@ -284,7 +294,16 @@ class AdminOrderItemResponse(BaseModel):
     final_price: Decimal
 
 
+class OrderRefundSummary(BaseModel):
+    id: int
+    amount: Decimal
+    status: str
+    created_at: datetime
+
+
 class AdminOrderPaymentResponse(BaseModel):
+    can_cancel: bool = False
+    refunds: list[OrderRefundSummary] = Field(default_factory=list)
     id: int
     amount: Decimal
     currency: str
@@ -325,6 +344,8 @@ class AdminOrderDetailResponse(BaseModel):
     comment: str | None = None
     internal_comment: str | None = None
     cancel_reason: str | None = None
+    cancelled_by: Literal["customer", "admin"] | None = None
+    cancelled_at: datetime | None = None
     subtotal: Decimal
     discount_amount: Decimal
     promo_discount_amount: Decimal
@@ -340,6 +361,10 @@ class AdminOrderDetailResponse(BaseModel):
 
 
 class AdminOrderPrintItemResponse(BaseModel):
+    id: int | None = None
+    product_type: str | None = None
+    article: str | None = Field(default=None, description="Текущий артикул из каталога")
+    preview_image_url: str | None = None
     name: str
     quantity: Decimal
     unit: str
@@ -349,6 +374,10 @@ class AdminOrderPrintItemResponse(BaseModel):
 
 
 class AdminOrderPrintResponse(BaseModel):
+    payment_provider: str | None = None
+    picking_revision: str | None = Field(
+        default=None, description="Версия листа сборки для локальных отметок текущего сотрудника",
+    )
     order_number: str
     created_at: datetime
     customer_name: str
@@ -369,7 +398,13 @@ class AdminOrderPrintResponse(BaseModel):
     final_price: Decimal
 
 
-class AdminOrderStatusUpdateRequest(BaseModel):
+class AssemblyRequest(BaseModel):
+    weights: dict[DatabaseId, Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=3)]] = Field(
+        default_factory=dict, max_length=500, description="Фактический вес по ID строки заказа",
+    )
+
+
+class AdminOrderStatusUpdateRequest(AssemblyRequest):
     status: str = Field(min_length=1, max_length=50)
     comment: str | None = Field(default=None, max_length=500)
     notify_customer: bool = False
@@ -509,6 +544,10 @@ class OrderCreateResponse(BaseModel):
     created_at: datetime
 
 
+class OrderSubmissionResponse(BaseModel):
+    order: OrderCreateResponse | None
+
+
 class OrderAddressResponse(BaseModel):
     id: int
     city: str
@@ -530,10 +569,14 @@ class OrderPickupPointResponse(BaseModel):
 
 
 class OrderPaymentResponse(BaseModel):
+    provider: str | None = None
+    refunds: list[OrderRefundSummary] = Field(default_factory=list)
     id: int
     amount: Decimal
     status: str
     payment_url: str | None = None
+    can_confirm: bool = False
+    can_cancel: bool = False
 
 
 class OrderDetailResponse(BaseModel):
@@ -614,6 +657,7 @@ class RepeatOrderWarningResponse(BaseModel):
     product_id: int
     product_name: str
     reason: str
+    unit: str | None = None
     requested_quantity: Decimal | None = None
     added_quantity: Decimal | None = None
 

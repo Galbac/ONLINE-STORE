@@ -1,10 +1,11 @@
+import base64
 from datetime import date
 from uuid import uuid4
 from pydantic import ValidationError
 from source.utils.validation import format_pydantic_validation_error
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.schemas.pydantic.constraints import DatabaseId
@@ -321,6 +322,27 @@ async def create_profile_address(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Пользователь заблокирован или удалён",
         ) from error
+
+
+@router.get(
+    "/profile/addresses/{address_id}/entrance-photo",
+    responses={404: {"description": "Фото недоступно"}},
+)
+@inject
+async def get_profile_entrance_photo(
+    address_id: DatabaseId,
+    response: Response,
+    session: FromDishka[AsyncSession],
+    address_repository: FromDishka[AddressRepository],
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    photo = await address_repository.get_entrance_photo(
+        session=session, user_id=current_user.id, address_id=address_id,
+    )
+    if not photo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Фото недоступно")
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"jpeg": base64.b64encode(photo).decode("ascii")}
 
 
 @router.delete(

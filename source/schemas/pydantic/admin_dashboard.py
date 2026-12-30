@@ -10,9 +10,14 @@ from source.utils.date_range import validate_date_range
 
 
 class AdminDashboardOrdersStats(BaseModel):
+    business_date: date = Field(default_factory=lambda: datetime.now(settings.tz).date(), description="Дата сводки по времени магазина")
+    store_address: str | None = None
+    store_id: DatabaseId | None = Field(default=None, description="Точка выполнения заказов. Без привязки показаны все точки")
     today_count: int
     new_count: int
     paid_today_count: int
+    assembly_count: int | None = Field(default=None, description="Заказы в очереди сборщика")
+    courier_count: int | None = Field(default=None, description="Заказы в очереди курьера")
 
 
 class AdminDashboardSalesStats(BaseModel):

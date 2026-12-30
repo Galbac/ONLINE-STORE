@@ -19,6 +19,10 @@ class BannerPublicationError(Exception):
     pass
 
 
+class BannerChangedError(Exception):
+    pass
+
+
 class BannerService:
     async def get_active_banners(
         self,
@@ -43,10 +47,11 @@ class BannerService:
         q: str | None = None,
         is_active: bool | None = None,
         has_image: bool | None = None,
+        banner_id: int | None = None,
     ) -> AdminBannerListResponse:
         banners, total = await banner_repository.get_all(
             session=session, page=page, limit=limit,
-            q=q, is_active=is_active, has_image=has_image,
+            q=q, is_active=is_active, has_image=has_image, banner_id=banner_id,
         )
         return AdminBannerListResponse(
             items=[AdminBannerResponse.model_validate(b) for b in banners],
@@ -82,7 +87,9 @@ class BannerService:
         banner = await banner_repository.get_by_id(session=session, banner_id=banner_id)
         if banner is None:
             return None
-        changes = data.model_dump(exclude_unset=True)
+        if "expected_updated_date" in data.model_fields_set and data.expected_updated_date != banner.updated_date:
+            raise BannerChangedError
+        changes = data.model_dump(exclude_unset=True, exclude={"expected_updated_date"})
         if data.store_id is not None and data.store_id != banner.store_id:
             if not await banner_repository.store_available(session, data.store_id):
                 raise BannerPublicationError("Магазин недоступен")

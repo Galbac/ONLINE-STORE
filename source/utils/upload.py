@@ -99,6 +99,8 @@ def convert_image_to_webp(
     original_content_type: str = "image/jpeg",
     quality: int = 82,
     max_dimension: int = 1920,
+    *,
+    method: int = 6,
 ) -> tuple[bytes, str, str]:
     """
     Конвертирует изображение в WebP с автоматическим сжатием и уменьшением разрешения.
@@ -122,12 +124,13 @@ def convert_image_to_webp(
         if getattr(image, "is_animated", False) and getattr(image, "n_frames", 1) > 1:
             return content, "image/gif", ".gif"
 
-        # Автоповорот фото со смартфонов по тегам ориентации EXIF
-        image = ImageOps.exif_transpose(image) or image
-
-        # Пропорциональный ресайз для слишком больших фото (> max_dimension)
+        # Пока JPEG ещё не декодирован, Pillow может сразу прочитать его в меньшем размере.
         if max_dimension and max(image.size) > max_dimension:
+            if image.format == "JPEG":
+                ratio = max_dimension / max(image.size)
+                image.draft(None, tuple(max(1, round(side * ratio)) for side in image.size))
             image.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
+        ImageOps.exif_transpose(image, in_place=True)
 
         # Обработка цветовых профилей и прозрачности
         if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
@@ -136,7 +139,7 @@ def convert_image_to_webp(
             image = image.convert("RGB")
 
         output = io.BytesIO()
-        image.save(output, format="WEBP", quality=quality, method=6)
+        image.save(output, format="WEBP", quality=quality, method=method)
         return output.getvalue(), "image/webp", ".webp"
     except Exception as error:
         raise UploadInvalidImageError from error

@@ -201,6 +201,8 @@ class AdminDeliveryZoneUpdateRequest(BaseModel):
 
 class AdminDeliveryZoneResponse(BaseModel):
     id: int
+    tariff_zone_id: int | None = Field(default=None, description="В списке зон — ID активной зоны, задающей тариф города")
+    tariff_zone_name: str | None = Field(default=None, description="В списке зон — название зоны, задающей тариф города")
     name: str
     city: str
     description: str | None = None

@@ -13,6 +13,7 @@ from source.db.models.pickup_point import PickupPoint
 from source.db.models.product import Product
 from source.db.models.product_image import ProductImage
 from source.db.models.product_stock import ProductStock
+from source.db.models.upload import Upload
 from source.tests.api.test_profile_address_concurrency import address_database
 from source.tests.api.test_staff_operation_boundaries import staff_api
 from source.tests.api.test_telegram_notification_channels import call
@@ -136,3 +137,47 @@ async def test_parallel_main_photo_uploads_keep_one_main_and_matching_preview(ad
         for upload_id in uploads:
             status, response = await call(api, f"/api/admin/uploads/{upload_id}", "DELETE", token=admin)
             assert status in {200, 404}, response
+
+
+@pytest.mark.asyncio
+async def test_media_picker_filters_before_pagination_and_only_shows_public_files(address_database, staff_api):
+    factory, _ = address_database
+    api, admin = staff_api
+    name = "picker-" + uuid4().hex
+    samples = [
+        ("photo.webp", "image/webp", True, False, "product"),
+        ("clip.mp4", "video/mp4", True, False, "banner"),
+        ("backup.mp4", "video/mp4", True, False, "other"),
+        ("hidden.webp", "image/webp", False, False, "banner"),
+        ("deleted.webp", "image/webp", True, True, "banner"),
+        ("private.mp4", "video/mp4", False, False, "banner"),
+    ]
+    async with factory() as session:
+        files = [
+            Upload(original_filename=f"{name}-{file}", stored_filename=f"{name}-{file}",
+                   url=f"/media/{name}-{file}", mime_type=mime, size=1296, storage_type="local",
+                   is_public=public, is_deleted=deleted, entity_type=entity)
+            for file, mime, public, deleted, entity in samples
+        ]
+        session.add_all(files)
+        await session.flush()
+        ids = [file.id for file in files]
+        await session.commit()
+    try:
+        for kind, expected in [("image", "photo.webp"), ("video", "clip.mp4")]:
+            status, result = await call(api, f"/api/admin/uploads?q={name}&kind={kind}&limit=1", "GET", token=admin)
+            assert status == 200
+            assert result["total"] == result["pages"] == 1
+            assert result["items"][0]["original_filename"] == f"{name}-{expected}"
+        status, result = await call(api, f"/api/admin/uploads?q={name}", "GET", token=admin)
+        assert status == 200 and result["total"] == 2
+        for index, file_id in enumerate(ids):
+            status, row = await call(api, f"/api/admin/uploads?file_id={file_id}", "GET", token=admin)
+            assert status == 200
+            assert [item["id"] for item in row["items"]] == ([file_id] if index < 2 else [])
+        status, _ = await call(api, f"/api/admin/uploads?q={name}&kind=all", "GET", token=admin)
+        assert status == 400
+    finally:
+        async with factory() as session:
+            await session.execute(delete(Upload).where(Upload.stored_filename.startswith(name)))
+            await session.commit()

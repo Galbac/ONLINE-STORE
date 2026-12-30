@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from source.schemas.pydantic.constraints import DatabaseId, MoneyAmount, PaginationPage, ProductQuantity
 from source.schemas.pydantic.product import FoodInfo, ProductType
+from source.schemas.pydantic.product_view import ProductViewPeriod
 
 
 AdminProductSort = Literal["newest", "name_asc", "price_asc", "stock_asc", "views_desc", "views_asc"]
@@ -37,11 +38,10 @@ class AdminProductStoreResponse(BaseModel):
     price: Decimal
     old_price: Decimal | None
     uses_base_price: bool
+    customer_price: Decimal
 
 
-class AdminProductListQueryParams(BaseModel):
-    page: PaginationPage = Field(default=1, ge=1)
-    limit: int = Field(default=50, ge=1, le=100)
+class AdminProductFilters(BaseModel):
     q: str | None = Field(default=None, min_length=1, max_length=100)
     category_id: DatabaseId | None = Field(default=None, ge=1)
     is_active: bool | None = None
@@ -57,7 +57,7 @@ class AdminProductListQueryParams(BaseModel):
     has_image: bool | None = None
 
     @model_validator(mode="after")
-    def normalize_strings(self) -> "AdminProductListQueryParams":
+    def normalize_strings(self) -> "AdminProductFilters":
         if self.q is not None:
             self.q = self.q.strip()
             if not self.q:
@@ -74,6 +74,16 @@ class AdminProductListQueryParams(BaseModel):
             self.views_from is not None or self.views_to is not None
             or self.has_views is not None or self.sort in ("views_desc", "views_asc")
         )
+
+
+class AdminProductExportQueryParams(AdminProductFilters):
+    views_period: ProductViewPeriod | None = None
+    sort: AdminProductSort = "name_asc"
+
+
+class AdminProductListQueryParams(AdminProductFilters):
+    page: PaginationPage = Field(default=1, ge=1)
+    limit: int = Field(default=50, ge=1, le=100)
 
     @property
     def offset(self) -> int:

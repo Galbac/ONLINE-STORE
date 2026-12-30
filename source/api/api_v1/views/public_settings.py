@@ -3,6 +3,7 @@ from fastapi import APIRouter, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
+from source.services import tbank
 from source.repositories.promo_code import PromoCodeRepository
 from source.repositories.settings import SettingsRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
@@ -52,6 +53,10 @@ async def get_public_store_settings(
     home = mobile_home_settings(store_settings)
     if not (settings.delivery_pickup_points.brouter_url and home.store_map_enabled and home.nearby_stores_enabled):
         home.store_routes_enabled = False
+    online = store_settings.online_payment_enabled is None or bool(store_settings.online_payment_enabled)
+    if (getattr(store_settings, "payment_provider", None) or settings.payments.provider) == "tbank":
+        store_id = (getattr(session, "info", None) or {}).get("store_id")
+        online = online and (tbank.available_for_store(store_id) if store_id else tbank.ready())
     return PublicStoreSettingsResponse(
         phone_verification_method=getattr(store_settings, "phone_verification_method", None) or "sms",
         mobile_home=home,
@@ -70,7 +75,12 @@ async def get_public_store_settings(
         is_open_now=is_open_now,
         current_status_text=current_status_text,
         default_city=delivery_settings.default_city if delivery_settings else None,
-        online_payment_enabled=bool(store_settings.online_payment_enabled) if store_settings.online_payment_enabled is not None else True,
+        min_order_amount=(
+            delivery_settings.min_order_amount
+            if delivery_settings and (delivery_settings.delivery_enabled or delivery_settings.pickup_enabled)
+            else None
+        ),
+        online_payment_enabled=online,
         pay_on_delivery_enabled=bool(store_settings.pay_on_delivery_enabled) if store_settings.pay_on_delivery_enabled is not None else True,
         maintenance_mode=bool(store_settings.maintenance_mode) if store_settings.maintenance_mode is not None else False,
         promo_codes_enabled=store_settings.promo_codes_enabled is not False and await PromoCodeRepository().has_current(session=session),

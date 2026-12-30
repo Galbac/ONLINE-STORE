@@ -75,7 +75,7 @@ class BannerPublication(BaseModel):
 
 class BannerClickRequest(BaseModel):
     visitor_id: UUID
-    placement: Literal["hero", "story", "feed", "push"]
+    placement: Literal["web", "hero", "story", "feed", "push"]
 
 
 class BannerResponse(BannerPublication, BannerStory):
@@ -109,6 +109,8 @@ class BannerPush(BaseModel):
 
 
 class AdminBannerResponse(BannerResponse):
+    updated_date: datetime | None = None
+    store_title: str | None = None
     store_id: DatabaseId | None = None
     push_title: str | None = None
     push_body: str | None = None
@@ -134,6 +136,7 @@ class BannerCreateRequest(BannerPublication, BannerStory, BannerPush):
 
 
 class BannerUpdateRequest(BannerStory, BannerPush):
+    expected_updated_date: AwareDatetime | None = None
     store_id: DatabaseId | None = None
     model_config = ConfigDict(str_strip_whitespace=True)
     validate_urls = field_validator("link", "image_url", "mobile_image_url")(validate_public_link)

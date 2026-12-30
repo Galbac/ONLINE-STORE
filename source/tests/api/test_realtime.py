@@ -1,9 +1,12 @@
 import asyncio
+import base64
+import io
 import json
 from uuid import uuid4
 
 import pytest
 import websockets
+from PIL import Image
 from sqlalchemy import delete
 
 from source.db.models import Feedback, FeedbackReply, Notification, Order, User
@@ -172,6 +175,31 @@ async def test_support_commands_stay_private(address_database, staff_api):
             reply = await command(customer, "reply", ticket, message="Спасибо")
             assert [r["from_support"] for r in reply["data"]["replies"]] == [True, False]
             assert (await command(staff, "staff_list"))["data"]["items"][0]["replies"][1]["message"] == "Спасибо"
+
+            png = io.BytesIO()
+            Image.new("RGB", (48, 36), (8, 120, 75)).save(png, format="PNG")
+            photo = {"filename": "товар.png", "mime_type": "image/png",
+                     "content_base64": base64.b64encode(png.getvalue()).decode()}
+            bad = dict(photo, content_base64="broken")
+            assert (await command(customer, "reply", ticket, attachments=[photo, bad]))["status"] == 400
+            assert (await command(customer, "reply", ticket, attachments=[photo] * 4))["status"] == 422
+            message_id = str(uuid4())
+            for _ in range(2):
+                sent = await command(customer, "reply", ticket, client_message_id=message_id, attachments=[photo] * 3)
+                assert len(sent["data"]["replies"]) == 3
+                assert not sent["data"]["attachments"]
+                last = sent["data"]["replies"][-1]
+                assert last["message"] == "" and not last["from_support"]
+                assert len({item["id"] for item in last["attachments"]}) == 3
+                assert all(item["mime_type"] == "image/webp" and "content_base64" not in item for item in last["attachments"])
+            answered = await command(staff, "staff_reply", ticket, message="Проверьте фото", attachments=[photo], send_email=False)
+            assert answered["data"]["status"] == "resolved"
+            assert answered["data"]["replies"][-1]["attachments"][0]["filename"] == "товар.webp"
+            assert (await command(customer, "thread", ticket))["data"]["replies"] == answered["data"]["replies"]
+            retried = await command(customer, "reply", ticket, client_message_id=message_id, attachments=[photo] * 3)
+            assert retried["data"]["status"] == "resolved" and len(retried["data"]["replies"]) == 4
+            results = await command(staff, "staff_list", with_photos=True, feedback_id=ticket)
+            assert results["data"]["total"] == 1
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(guest.recv(), 0.4)
     finally:

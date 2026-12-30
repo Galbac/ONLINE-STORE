@@ -94,6 +94,9 @@ class FakeUploadRepository:
     async def used_in_banner(self, *, session, url: str) -> bool:
         return False
 
+    async def campaign_image_ids(self, *, session, file_ids):
+        return set()
+
     async def soft_delete(self, *, session, upload, deleted_by: int, deleted_at: datetime):
         upload.is_deleted = True
         upload.deleted_by = deleted_by

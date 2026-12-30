@@ -18,12 +18,15 @@ from source.tests.api.test_telegram_notification_channels import call
 @pytest.mark.asyncio
 async def test_parallel_review_retries_keep_one_rating_and_respect_moderation(address_database, staff_api):
     factory, user_id = address_database
-    api, _ = staff_api
+    api, admin = staff_api
     marker = uuid4().hex[:12]
     async with factory() as session:
         owner = await session.get(User, user_id)
         token = AuthService().create_access_token(user_id=user_id, role=owner.role)
-        product = Product(name=marker, slug=marker, price=100, unit="шт", stock_quantity=4)
+        product = Product(
+            name=marker, slug=marker, price=100, unit="шт", stock_quantity=4,
+            article="AA-" + marker, preview_image_url="/media/peach.jpg",
+        )
         order = Order(
             user_id=user_id, order_number="REVIEW-" + marker, status="delivered", payment_method="on_delivery",
             payment_status="paid", delivery_type="pickup", customer_name=owner.name, customer_phone=owner.phone,
@@ -48,6 +51,21 @@ async def test_parallel_review_retries_keep_one_rating_and_respect_moderation(ad
         assert first[1]["id"] == second[1]["id"]
         status, public = await call(api, path)
         assert status == 200 and public["total"] == 1 and public["average_rating"] == 4
+        assert "product_article" not in public["items"][0]
+        query = "/api/admin/reviews?q=aa-" + marker
+        status, result = await call(api, query, token=admin)
+        assert status == 200 and result["total"] == result["pages"] == 1
+        assert result["items"][0]["product_name"] == marker
+        assert result["items"][0]["product_article"] == "AA-" + marker
+        assert result["items"][0]["product_image_url"] == product.preview_image_url
+        _, denied = await call(api, query + "&is_approved=false", token=admin)
+        assert denied["items"] == [] and denied["total"] == 0
+        _, empty = await call(api, query + "x", token=admin)
+        assert empty["items"] == [] and empty["total"] == 0
+        item_path = "/api/admin/reviews?review_id=" + str(first[1]["id"])
+        assert (await call(api, item_path, token=token))[0] == 403
+        assert (await call(api, item_path, token=admin))[1]["items"] == result["items"]
+        assert (await call(api, item_path + "0", token=admin))[1]["items"] == []
 
         async with factory() as session:
             await session.execute(update(ProductReview).where(

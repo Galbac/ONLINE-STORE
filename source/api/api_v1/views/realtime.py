@@ -22,6 +22,8 @@ from source.services.realtime import PUBLIC, Audience, RealtimeHub, Subscriber
 from source.services.redis import RedisService
 
 router = APIRouter(prefix=settings.api.prefix)
+ORDER_TOPICS = frozenset({"orders", "staff-orders"})
+ORDER_UPDATE_INTERVAL = 2.0
 
 
 async def identify(token, redis):
@@ -39,8 +41,12 @@ def socket_closed(ws: WebSocket) -> bool:
 
 async def publish(ws, client, token, redis, expiry):
     verified = time.monotonic()
+    next_order_update = 0.0
+    deferred_orders: set[str] = set()
     while True:
         wait = 20 if not expiry else min(20, max(0, expiry - time.time()))
+        if deferred_orders:
+            wait = min(wait, max(0, next_order_update - time.monotonic()))
         try:
             await asyncio.wait_for(client.changed.wait(), timeout=wait)
             await asyncio.sleep(0.25)
@@ -49,7 +55,7 @@ async def publish(ws, client, token, redis, expiry):
         # The reader can finish before asyncio.wait cancels the writer.
         if socket_closed(ws):
             return
-        topics = sorted(client.pending)
+        topics = client.pending | deferred_orders
         client.pending.clear()
         client.changed.clear()
         if "disconnect" in topics:
@@ -58,7 +64,19 @@ async def publish(ws, client, token, redis, expiry):
         if expiry and expiry <= time.time():
             await ws.close(4401)
             return
-        if token and (time.monotonic() - verified >= 20 or not set(topics).issubset(PUBLIC)):
+        # Order topics invalidate every open order. Keep the first update fast
+        # and flush the last one even if the burst stops before the deadline.
+        now = time.monotonic()
+        deferred_orders.clear()
+        if topics & ORDER_TOPICS:
+            if now < next_order_update:
+                deferred_orders = topics & ORDER_TOPICS
+                topics -= deferred_orders
+                if not topics:
+                    continue
+            else:
+                next_order_update = now + ORDER_UPDATE_INTERVAL
+        if token and (now - verified >= 20 or not topics.issubset(PUBLIC)):
             audience, _ = await identify(token, redis)
             if socket_closed(ws):
                 return
@@ -66,7 +84,7 @@ async def publish(ws, client, token, redis, expiry):
             if audience != client.audience:
                 await ws.close(4401)
                 return
-        await asyncio.wait_for(ws.send_json({"topics": topics}), timeout=5)
+        await asyncio.wait_for(ws.send_json({"topics": sorted(topics)}), timeout=5)
 
 
 def allowed_origin(ws: WebSocket) -> bool:

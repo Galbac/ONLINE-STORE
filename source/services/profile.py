@@ -43,7 +43,7 @@ from source.services.cart import CartService
 from source.services.cart_cache import CartCacheService
 from source.services.profile_cache import ProfileCacheService
 from source.services.redis import RedisService
-from source.utils.cart import validate_product_quantity
+from source.utils.cart import repeat_quantity_change, validate_product_quantity
 from source.utils.query_hash import build_query_hash
 
 
@@ -141,29 +141,23 @@ class ProfileService:
                 min_quantity=product.min_quantity,
             )
             quantity_to_add = max(Decimal("0"), target_quantity - current_quantity)
-            if quantity_to_add <= 0:
-                warnings.append(
-                    RepeatOrderWarningResponse(
-                        product_id=product.id,
-                        product_name=product_name,
-                        reason="Товара нет в наличии",
-                        requested_quantity=order_item.quantity,
-                        added_quantity=Decimal("0"),
-                    ),
-                )
-                continue
             if quantity_to_add < order_item.quantity:
-                allow_partial = settings.orders.repeat_add_available_partial_quantity
+                if not settings.orders.repeat_add_available_partial_quantity:
+                    quantity_to_add = Decimal("0")
+                reason, unit = repeat_quantity_change(
+                    product=product, requested_total=current_quantity + order_item.quantity, added=quantity_to_add,
+                )
                 warnings.append(
                     RepeatOrderWarningResponse(
                         product_id=product.id,
-                        product_name=product_name,
-                        reason="Недостаточно остатка, добавлено доступное количество" if allow_partial else "Недостаточно остатка",
+                        product_name=product.name,
+                        reason=reason,
+                        unit=unit,
                         requested_quantity=order_item.quantity,
-                        added_quantity=quantity_to_add if allow_partial else Decimal("0"),
+                        added_quantity=quantity_to_add,
                     ),
                 )
-                if not allow_partial:
+                if quantity_to_add <= 0:
                     continue
 
             additions[product.id] = additions.get(product.id, Decimal("0")) + quantity_to_add

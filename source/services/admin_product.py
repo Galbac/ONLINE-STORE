@@ -2,6 +2,7 @@ from decimal import Decimal
 from datetime import datetime
 
 from sqlalchemy import select, func
+from source.db.models.product import Product
 from source.db.models.product_stock import ProductStock
 from source.db.models.pickup_point import PickupPoint
 from source.schemas.pydantic.admin_product import AdminProductStoreResponse, AdminProductStoreUpdateRequest
@@ -48,12 +49,18 @@ class AdminProductService:
         product = await product_repository.get_by_id(session=session, product_id=product_id)
         if product is None or product.is_deleted:
             raise ProductNotFoundError
-        result = await session.execute(select(PickupPoint, ProductStock).outerjoin(
-            ProductStock, (ProductStock.pickup_point_id == PickupPoint.id) & (ProductStock.product_id == product_id),
-        ).where(PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False)).order_by(PickupPoint.sort_order, PickupPoint.id))
-        return [self._store_response(product, point, stock) for point, stock in result.all()]
+        customer_price, _, _ = product_repository.branch_prices()
+        result = await session.execute(
+            select(PickupPoint, ProductStock, customer_price)
+            .select_from(PickupPoint)
+            .join(Product, Product.id == product_id)
+            .outerjoin(ProductStock, (ProductStock.pickup_point_id == PickupPoint.id) & (ProductStock.product_id == Product.id))
+            .where(PickupPoint.is_active.is_(True), PickupPoint.is_deleted.is_(False))
+            .order_by(PickupPoint.sort_order, PickupPoint.id)
+        )
+        return [self._store_response(product, point, stock, price) for point, stock, price in result.all()]
 
-    def _store_response(self, product, point, stock):
+    def _store_response(self, product, point, stock, customer_price):
         custom_price = stock is not None and stock.price is not None
         return AdminProductStoreResponse(
             store_id=point.id, store_name=point.name, address=point.address,
@@ -62,6 +69,7 @@ class AdminProductService:
             price=stock.price if custom_price else product.price,
             old_price=stock.old_price if custom_price else product.old_price,
             uses_base_price=not custom_price,
+            customer_price=customer_price,
         )
 
     async def update_store_product(self, *, session, user, permission_service, product_repository,
@@ -111,7 +119,10 @@ class AdminProductService:
             event="admin_store_product_update", status="success",
             details={"product_id": product_id, "store_id": store_id, "before": previous, "update": data.model_dump(mode="json", exclude_unset=True)},
         )
-        response = self._store_response(product, point, stock)
+        prices = await product_repository.get_public_prices(
+            session=session, product_ids=[product_id], store_id=store_id,
+        )
+        response = self._store_response(product, point, stock, prices[product_id][0])
         await commiter.commit()
         await product_cache_service.invalidate_all(redis_service=redis_service)
         await cart_cache_service.invalidate_all(redis_service=redis_service)

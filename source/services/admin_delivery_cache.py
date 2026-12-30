@@ -6,7 +6,7 @@ class AdminDeliveryCacheService:
     _settings_key = "admin:delivery:settings"
 
     def _zones_key(self, *, query_hash: str) -> str:
-        return f"admin:delivery:zones:v2:{query_hash}"
+        return f"admin:delivery:zones:v3:{query_hash}"
 
     def _pickup_points_key(self, *, query_hash: str) -> str:
         return f"admin:delivery:pickup_points:v2:{query_hash}"

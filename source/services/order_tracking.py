@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.config.settings import settings
-from source.utils.order import is_order_cancel_allowed
+from source.utils.order import RESERVED_PAYMENT_STATUSES, is_order_cancel_allowed
 
 from source.db.models.order import Order
 from source.db.models.user import User
@@ -41,7 +41,7 @@ class OrderTrackingService:
             "in_progress": "assembling", "processing": "assembling", "in_delivery": "delivering",
             "done": "completed" if is_pickup else "delivered",
         }
-        aliases.update({"assembled": "ready_for_pickup", "delivered": "completed"} if is_pickup else {"completed": "delivered"})
+        aliases.update({"delivered": "completed"} if is_pickup else {"completed": "delivered"})
         history_map = {aliases.get(h.status, h.status): h.created_date for h in history}
         all_steps = [
             ("created", "Заказ оформлен", "Мы получили ваш заказ и проверяем позиции"),
@@ -49,10 +49,14 @@ class OrderTrackingService:
             ("assembling", "Сборка заказа", "Сборщик комплектует заказ"),
         ]
         if order.status == "pending_payment":
-            all_steps.insert(1, ("pending_payment", "Ожидает оплаты", "Завершите оплату заказа"))
+            if order.payment_status in RESERVED_PAYMENT_STATUSES:
+                all_steps.insert(1, ("pending_payment", "Сумма зарезервирована", "Повторная оплата не нужна"))
+            else:
+                all_steps.insert(1, ("pending_payment", "Ожидает оплаты", "Завершите оплату заказа"))
         elif order.status == "awaiting_confirmation":
             all_steps.insert(1, ("awaiting_confirmation", "Ожидает подтверждения", "Магазин проверяет заказ"))
         all_steps += [
+            ("assembled", "Собран", "Готовим заказ к выдаче. Дождитесь сообщения о готовности"),
             ("ready_for_pickup", "Готов к выдаче", "Заказ можно забрать в выбранном магазине"),
             ("completed", "Получен", "Заказ выдан покупателю"),
         ] if is_pickup else [
@@ -65,6 +69,10 @@ class OrderTrackingService:
 
         steps: list[OrderTrackingStep] = []
         if is_cancelled:
+            cancelled_title = {
+                "admin": "Магазин отменил заказ",
+                "customer": "Вы отменили заказ" if order.user_id == user.id else "Покупатель отменил заказ",
+            }.get(getattr(order, "cancelled_by", None), "Заказ отменён")
             steps.append(
                 OrderTrackingStep(
                     step_key="created",
@@ -78,8 +86,8 @@ class OrderTrackingService:
             steps.append(
                 OrderTrackingStep(
                     step_key="cancelled",
-                    title="Заказ отменен",
-                    description=order.cancel_reason or "Заказ был отменен",
+                    title=cancelled_title,
+                    description=order.cancel_reason or "Причина не указана",
                     timestamp=order.cancelled_at or order.updated_date,
                     is_completed=True,
                     is_current=True,
@@ -89,9 +97,7 @@ class OrderTrackingService:
             for i, (key, title, desc) in enumerate(all_steps):
                 is_completed = i <= current_idx
                 is_current = i == current_idx
-                step_timestamp = history_map.get(key)
-                if i == 0 and not step_timestamp:
-                    step_timestamp = order.created_date
+                step_timestamp = order.created_date if key == "created" else history_map.get(key)
 
                 steps.append(
                     OrderTrackingStep(

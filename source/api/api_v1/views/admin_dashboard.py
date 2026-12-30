@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Path, Query, Request, Response, UploadFile, status
 from source.config.settings import settings
+from source.services import tbank
 from source.repositories.product_view import ProductViewRepository
 from source.schemas.pydantic.product_view import ProductViewPeriod, ProductViewStats
 from source.services.product_view import product_view_dates
@@ -86,7 +87,7 @@ from source.errors.promo_code import (
     PromoCodeNotFoundError,
     PromoCodeUsageLimitExceededError,
 )
-from source.errors.settings import EmptyAdminSettingsUpdateError
+from source.errors.settings import AdminSettingsChangedError, EmptyAdminSettingsUpdateError
 from source.errors.upload import UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadNotFoundError, UploadStorageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError
 from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.repositories.address import AddressRepository
@@ -356,11 +357,14 @@ async def update_admin_settings(
     if token_payload.get("token_type") != "access":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован")
     try:
+        payload = AdminSettingsUpdateRequest.model_validate(payload)
+        if payload.payment_provider == "tbank" and not tbank.ready():
+            raise HTTPException(status_code=409, detail="Сначала настройте терминал Т-Банка на сервере")
         return await admin_settings_service.update_settings(
             session=session,
             redis_service=redis_service,
             user=current_user,
-            data=AdminSettingsUpdateRequest.model_validate(payload),
+            data=payload,
             commiter=commiter,
             permission_service=permission_service,
             settings_repository=settings_repository,
@@ -377,9 +381,17 @@ async def update_admin_settings(
         await commiter.rollback()
         detail = format_pydantic_validation_error(error)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from error
+    except HTTPException:
+        raise
     except InvalidFreeDeliveryThresholdError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except AdminSettingsChangedError as error:
+        await commiter.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Настройки изменились на другом устройстве. Обновите данные перед сохранением.",
+        ) from error
     except EmptyAdminSettingsUpdateError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Не передано ни одного поля для обновления") from error
@@ -1816,6 +1828,7 @@ async def get_admin_staff(
     limit: str = Query(default="50"),
     q: str | None = Query(default=None),
     role: str | None = Query(default=None),
+    assigned_pickup_point_id: int | None = Query(default=None, gt=0, le=2**63-1),
     is_active: str | None = Query(default=None),
     is_blocked: str | None = Query(default=None),
     session: FromDishka[AsyncSession] = None,
@@ -1833,6 +1846,7 @@ async def get_admin_staff(
             limit=limit,
             q=q,
             role=role,
+            assigned_pickup_point_id=assigned_pickup_point_id,
             is_active=is_active,
             is_blocked=is_blocked,
         )
@@ -1873,6 +1887,7 @@ async def create_admin_staff(
     admin_staff_cache_service: FromDishka[AdminStaffCacheService] = None,
     permission_service: FromDishka[PermissionService] = None,
     user_repository: FromDishka[UserRepository] = None,
+    pickup_point_repository: FromDishka[PickupPointRepository] = None,
     password_service: FromDishka[PasswordService] = None,
     admin_audit_log_repository: FromDishka[AdminAuditLogRepository] = None,
 ) -> AdminStaffDetailResponse:
@@ -1887,6 +1902,7 @@ async def create_admin_staff(
             commiter=commiter,
             permission_service=permission_service,
             user_repository=user_repository,
+            pickup_point_repository=pickup_point_repository,
             password_service=password_service,
             admin_audit_log_repository=admin_audit_log_repository,
             admin_staff_cache_service=admin_staff_cache_service,
@@ -1896,6 +1912,9 @@ async def create_admin_staff(
     except InvalidCredentialsError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован") from error
+    except PickupPointAdminNotFoundError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выбранный магазин недоступен") from error
     except AdminAuthAccessDeniedError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
@@ -1980,6 +1999,7 @@ async def update_admin_staff(
     admin_auth_cache_service: FromDishka[AdminAuthCacheService] = None,
     permission_service: FromDishka[PermissionService] = None,
     user_repository: FromDishka[UserRepository] = None,
+    pickup_point_repository: FromDishka[PickupPointRepository] = None,
     audit_log_service: FromDishka[AuditLogService] = None,
     admin_audit_log_repository: FromDishka[AdminAuditLogRepository] = None,
 ) -> AdminStaffDetailResponse:
@@ -1995,6 +2015,7 @@ async def update_admin_staff(
             commiter=commiter,
             permission_service=permission_service,
             user_repository=user_repository,
+            pickup_point_repository=pickup_point_repository,
             audit_log_service=audit_log_service,
             admin_audit_log_repository=admin_audit_log_repository,
             admin_staff_cache_service=admin_staff_cache_service,
@@ -2010,6 +2031,9 @@ async def update_admin_staff(
     except InvalidCredentialsError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Пользователь не авторизован") from error
+    except PickupPointAdminNotFoundError as error:
+        await commiter.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Выбранный магазин недоступен") from error
     except AdminAuthAccessDeniedError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недостаточно прав") from error
@@ -3424,6 +3448,7 @@ async def update_admin_order_status(
     admin_order_service: FromDishka[AdminOrderService] = None,
     permission_service: FromDishka[PermissionService] = None,
     order_repository: FromDishka[OrderRepository] = None,
+    promo_code_usage_repository: FromDishka[PromoCodeUsageRepository] = None,
     order_status_history_repository: FromDishka[OrderStatusHistoryRepository] = None,
     order_status_service: FromDishka[OrderStatusService] = None,
     notification_service: FromDishka[NotificationService] = None,
@@ -3452,6 +3477,7 @@ async def update_admin_order_status(
             data=AdminOrderStatusUpdateRequest.model_validate(payload),
             permission_service=permission_service,
             order_repository=order_repository,
+            promo_code_usage_repository=promo_code_usage_repository,
             order_status_history_repository=order_status_history_repository,
             order_status_service=order_status_service,
             notification_service=notification_service,

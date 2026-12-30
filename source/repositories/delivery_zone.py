@@ -1,13 +1,21 @@
-import re
 from datetime import datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql import ColumnElement, SQLColumnExpression
 
 from source.config.settings import settings
 from source.db.models.delivery_zone import DeliveryZone
 from source.schemas.pydantic.delivery import AdminDeliveryZoneCreateRequest, AdminDeliveryZoneListQueryParams
 from source.utils.search import search_lower, text_matches
+
+
+def _city_key(value: SQLColumnExpression[str]) -> ColumnElement[str]:
+    city = func.replace(search_lower(value), "ё", "е")
+    city = func.btrim(func.regexp_replace(city, r"\s+", " ", "g"))
+    # Сокращение отделяется пробелом или точкой, чтобы не менять названия вроде Грозный и Городец.
+    return func.regexp_replace(city, r"^((г|пгт|пос)(\. ?| )|(город|поселок) )| (г\.?|город)$", "", "g")
 
 
 class DeliveryZoneRepository:
@@ -121,14 +129,26 @@ class DeliveryZoneRepository:
         *,
         session: AsyncSession,
         query: AdminDeliveryZoneListQueryParams,
-    ) -> list[DeliveryZone]:
+    ) -> list[tuple[DeliveryZone, DeliveryZone | None]]:
+        # Тариф определяется среди всех активных зон до фильтрации и пагинации страницы.
+        city = _city_key(DeliveryZone.city)
+        tariffs = (
+            select(city.label("city_key"), func.min(DeliveryZone.id).label("zone_id"))
+            .where(DeliveryZone.is_active.is_(True), DeliveryZone.is_deleted.is_(False))
+            .group_by(city)
+            .subquery()
+        )
+        tariff = aliased(DeliveryZone)
         result = await session.execute(
             self._admin_statement(query=query)
-            .order_by(DeliveryZone.sort_order.asc(), DeliveryZone.name.asc())
+            .outerjoin(tariffs, tariffs.c.city_key == city)
+            .outerjoin(tariff, tariff.id == tariffs.c.zone_id)
+            .add_columns(tariff)
+            .order_by(DeliveryZone.sort_order.asc(), DeliveryZone.name.asc(), DeliveryZone.id.asc())
             .limit(query.limit)
             .offset(query.offset),
         )
-        return list(result.scalars().all())
+        return [(zone, applied) for zone, applied in result]
 
     async def count(
         self,
@@ -146,22 +166,10 @@ class DeliveryZoneRepository:
         session: AsyncSession,
         city: str,
     ) -> DeliveryZone | None:
-        normalized_city = city.strip().lower()
-        clean_city = re.sub(r"^(?:г|город|пгт|пос|поселок)\.?\s*", "", normalized_city, flags=re.IGNORECASE).strip()
-        clean_city = re.sub(r"\s*(?:г|город)\.?$", "", clean_city, flags=re.IGNORECASE).strip()
-
-        conditions = [
-            search_lower(DeliveryZone.city) == normalized_city,
-            search_lower(DeliveryZone.city) == clean_city,
-            func.strpos(normalized_city, search_lower(DeliveryZone.city)) > 0,
-        ]
-        if len(clean_city) >= 3:
-            conditions.append(search_lower(DeliveryZone.city).contains(clean_city, autoescape=True))
-
         result = await session.execute(
             select(DeliveryZone)
             .where(
-                or_(*conditions),
+                _city_key(DeliveryZone.city) == _city_key(literal(city)),
                 DeliveryZone.is_active.is_(True),
                 DeliveryZone.is_deleted.is_(False),
             )

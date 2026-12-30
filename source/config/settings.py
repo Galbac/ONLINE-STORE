@@ -145,7 +145,7 @@ class MiddlewareSettings(BaseModel):
         default_factory=lambda: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     )
     allow_headers: list[str] = Field(
-        default_factory=lambda: ["Authorization", "Content-Type", "X-Telegram-Init-Data", "X-Store-ID"],
+        default_factory=lambda: ["Authorization", "Content-Type", "X-Telegram-Init-Data", "X-Store-ID", "Idempotency-Key"],
     )
 
 
@@ -428,6 +428,11 @@ class OneCSettings(BaseSettings):
 
 
 class PaymentsSettings(BaseSettings):
+    tbank_mode: Literal["disabled", "sandbox", "demo", "live"] = Field(default="disabled", alias="TBANK_MODE")
+    tbank_terminal_key: str = Field(default="", alias="TBANK_TERMINAL_KEY")
+    tbank_password: str = Field(default="", repr=False, exclude=True, alias="TBANK_PASSWORD")
+    tbank_capture_mode: Literal["manual", "automatic"] = Field(default="manual", alias="TBANK_CAPTURE_MODE")
+    tbank_store_id: int | None = Field(default=None, gt=0, alias="TBANK_STORE_ID")
     auto_refund_enabled: bool = Field(default=False, alias="AUTO_REFUND_ENABLED")
     provider: str = Field(default="yookassa", alias="PAYMENT_PROVIDER")
     currency: str = Field(default="RUB", alias="PAYMENT_CURRENCY")

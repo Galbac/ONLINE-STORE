@@ -116,14 +116,24 @@ async def follow_up_feedback(
     return await _follow_up_feedback(feedback_id, body, current_user, session, feedback_repository, feedback_service, commiter)
 
 
+_ATTACHMENT_ERRORS = (
+    UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError,
+    UploadUnsupportedExtensionError, UploadUnsupportedFormatError,
+)
+_INVALID_ATTACHMENT = "Не удалось прочитать фото. Выберите JPG, PNG или WebP до 5 МБ."
+
+
 async def _follow_up_feedback(
     feedback_id: int, body: FeedbackMessageRequest, current_user: User, session: AsyncSession,
     feedback_repository: FeedbackRepository, feedback_service: FeedbackService, commiter: Commiter,
 ) -> FeedbackResponse:
-    updated = await feedback_service.update_status(
-        session=session, feedback_repository=feedback_repository, commiter=commiter,
-        feedback_id=feedback_id, status="new", message=body.message, owner_id=current_user.id,
-    )
+    try:
+        updated = await feedback_service.update_status(
+            session=session, feedback_repository=feedback_repository, commiter=commiter,
+            feedback_id=feedback_id, status="new", reply=body, owner_id=current_user.id,
+        )
+    except _ATTACHMENT_ERRORS as error:
+        raise HTTPException(status_code=400, detail=_INVALID_ATTACHMENT) from error
     if updated is None:
         raise HTTPException(status_code=404, detail="Обращение не найдено")
     return updated
@@ -143,17 +153,37 @@ async def _submit(
         )
     except OrderNotFoundError as error:
         raise HTTPException(status_code=400, detail="Заказ с указанным номером не найден") from error
-    except (UploadFileMissingError, UploadFileTooLargeError, UploadInvalidImageError, UploadUnsupportedExtensionError, UploadUnsupportedFormatError) as error:
-        raise HTTPException(status_code=400, detail="Некорректное вложение: допустимы JPG, PNG и WebP до 5 МБ") from error
+    except _ATTACHMENT_ERRORS as error:
+        raise HTTPException(status_code=400, detail=_INVALID_ATTACHMENT) from error
+
+
+_attachment_responses = {
+    200: {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}},
+    404: {"description": "Вложение не найдено"},
+}
+
+
+@router.get(
+    "/profile/feedback/{feedback_id}/attachments/{attachment_id}",
+    response_class=Response, responses=_attachment_responses,
+)
+@inject
+async def get_profile_feedback_attachment(
+    feedback_id: DatabaseId,
+    attachment_id: DatabaseId,
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    feedback_repository: FromDishka[FeedbackRepository] = None,
+    preview: bool = False,
+) -> Response:
+    return await _attachment_response(
+        feedback_id, attachment_id, session, feedback_repository, owner_id=current_user.id, preview=preview,
+    )
 
 
 @router.get(
     "/admin/feedback/{feedback_id}/attachments/{attachment_id}",
-    response_class=Response,
-    responses={
-        200: {"content": {"image/webp": {"schema": {"type": "string", "format": "binary"}}}},
-        404: {"description": "Вложение не найдено"},
-    },
+    response_class=Response, responses=_attachment_responses,
 )
 @inject
 async def get_feedback_attachment(
@@ -162,8 +192,20 @@ async def get_feedback_attachment(
     current_user: User = Depends(require_admin_or_manager),
     session: FromDishka[AsyncSession] = None,
     feedback_repository: FromDishka[FeedbackRepository] = None,
+    preview: bool = False,
 ) -> Response:
-    attachment = await feedback_repository.get_attachment(session=session, feedback_id=feedback_id, attachment_id=attachment_id)
+    return await _attachment_response(
+        feedback_id, attachment_id, session, feedback_repository, owner_id=None, preview=preview,
+    )
+
+
+async def _attachment_response(
+    feedback_id: int, attachment_id: int, session: AsyncSession, feedback_repository: FeedbackRepository,
+    *, owner_id: int | None, preview: bool,
+) -> Response:
+    attachment = await feedback_repository.get_attachment(
+        session=session, feedback_id=feedback_id, attachment_id=attachment_id, owner_id=owner_id, preview=preview,
+    )
     if attachment is None:
         raise HTTPException(status_code=404, detail="Вложение не найдено")
     return Response(content=attachment.content, media_type=attachment.mime_type, headers={
@@ -272,6 +314,10 @@ async def _reply_to_feedback(
     if body.send_email and not feedback.email:
         raise HTTPException(status_code=400, detail="У обращения не указан email для ответа")
     try:
+        if body.send_email and body.client_message_id and any(
+            item.client_message_id == body.client_message_id and item.from_support for item in feedback.replies
+        ):
+            return FeedbackResponse.model_validate(feedback)
         if body.send_email:
             await email_service.send_email(
                 email=feedback.email,
@@ -281,14 +327,13 @@ async def _reply_to_feedback(
     except (NotificationEmailDisabledError, NotificationSendError, SMTPException, OSError) as error:
         raise HTTPException(status_code=503, detail="Не удалось отправить ответ по email. Попробуйте позже") from error
 
-    updated = await feedback_service.update_status(
-        session=session,
-        feedback_repository=feedback_repository,
-        commiter=commiter,
-        feedback_id=feedback_id,
-        status="resolved",
-        message=body.message,
-    )
+    try:
+        updated = await feedback_service.update_status(
+            session=session, feedback_repository=feedback_repository, commiter=commiter,
+            feedback_id=feedback_id, status="resolved", reply=body, locked_feedback=feedback,
+        )
+    except _ATTACHMENT_ERRORS as error:
+        raise HTTPException(status_code=400, detail=_INVALID_ATTACHMENT) from error
     if updated is None:
         raise HTTPException(status_code=404, detail="Обращение не найдено")
     return updated

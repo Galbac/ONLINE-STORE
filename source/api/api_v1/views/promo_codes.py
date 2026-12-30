@@ -100,7 +100,7 @@ async def check_promo_code(
     except CartPromoCodeExpiredError as error:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Срок действия промокода истёк") from error
     except CartPromoCodeLimitExceededError as error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Лимит использования промокода исчерпан") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     except HTTPException:
         raise
     except Exception as error:
@@ -180,7 +180,7 @@ async def apply_promo_code(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Срок действия промокода истёк") from error
     except CartPromoCodeLimitExceededError as error:
         await commiter.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Лимит использования промокода исчерпан") from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
     except CartPromoCodeAlreadyAppliedError as error:
         await commiter.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Промокод уже применён") from error

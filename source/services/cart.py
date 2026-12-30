@@ -735,6 +735,7 @@ class CartService:
         )
         cart_discounts = await DiscountRepository().get_cart_discounts(session=session) if cart_items else []
         promo_code = None
+        promo_issue = None
         promo_discount_amount = Decimal("0")
         if cart.promo_code_id is not None:
             promo_code = await promo_code_repository.get_by_id(
@@ -762,8 +763,14 @@ class CartService:
                         total_usage_count=total_usage_count,
                         user_usage_count=user_usage_count,
                     )
-                except (CartPromoCodeInactiveError, CartPromoCodeExpiredError, CartPromoCodeLimitExceededError, CartPromoCodeMinAmountError, CartPromoCodeNotApplicableError):
+                except CartPromoCodeInactiveError:
                     promo_code = None
+                except CartPromoCodeExpiredError:
+                    promo_issue = "Срок действия промокода истёк."
+                except (CartPromoCodeLimitExceededError, CartPromoCodeMinAmountError) as error:
+                    promo_issue = str(error)
+                except CartPromoCodeNotApplicableError:
+                    promo_issue = "Промокод нельзя применить к этим товарам."
                 else:
                     promo_discount_amount = service.calculate_discount(
                         promo_code=promo_code,
@@ -775,8 +782,9 @@ class CartService:
             cart_id=cart.id,
             cart_items=cart_items,
             products_by_id={product.id: product for product in products},
-            promo_code=promo_code,
+            promo_code=promo_code if promo_issue is None else None,
             promo_discount_amount=promo_discount_amount,
         )
-        response.promo_code_invalid = cart.promo_code_id is not None and promo_code is None
+        response.promo_code_invalid = cart.promo_code_id is not None and response.promo_code is None
+        response.promo_code_issue = promo_issue
         return response

@@ -1,4 +1,5 @@
 import logging
+from collections import Counter
 from decimal import Decimal
 from datetime import datetime
 
@@ -6,12 +7,14 @@ logger = logging.getLogger(__name__)
 
 from source.errors.auth import OrderDeliveryPriceChangedError, OrderPriceChangedError
 from source.utils.money import validate_calculated_amount
+from source.services import tbank
 from source.services.store_catalog import StoreCatalogService
 from source.repositories.discount import DiscountRepository
 from source.repositories.loyalty import LoyaltyRepository
+from source.repositories.refund import RefundRepository
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.notification_cache import NotificationCacheService
-from source.services.notifications import customer_notification_enabled
+from source.services.notifications import customer_notification_enabled, record_order_cancellation, send_cancellation_after_commit
 from source.errors.notification import NotificationTelegramDisabledError
 from source.config.settings import settings
 from source.errors.auth import (
@@ -24,6 +27,7 @@ from source.errors.auth import (
     InactiveUserError,
     OrderAddressAccessDeniedError,
     OrderAddressNotFoundError,
+    OrderCartItemsChangedError,
     OrderCartNotFoundError,
     OrderAccessDeniedError,
     OrderAlreadyCancelledError,
@@ -73,14 +77,17 @@ from source.schemas.pydantic.order import (
 from source.db.models.choises.enum import UserRole
 from source.utils.query_hash import build_query_hash
 from source.utils.order import (
+    RESERVED_PAYMENT_STATUSES,
     build_order_next_action,
+    can_cancel_order_payment,
+    can_confirm_order_payment,
     calculate_order_totals,
     generate_order_number,
     get_order_status_label,
     get_payment_status_label,
     is_order_cancel_allowed,
 )
-from source.utils.cart import validate_product_quantity
+from source.utils.cart import repeat_quantity_change, validate_product_quantity
 
 
 class OrderService:
@@ -185,38 +192,24 @@ class OrderService:
             quantity_to_add = max(Decimal("0"), target_quantity - current_quantity)
             if product.product_type == "piece":
                 quantity_to_add = quantity_to_add.to_integral_value()
-            if quantity_to_add <= 0:
-                warnings.append(
-                    RepeatOrderWarningResponse(
-                        product_id=product.id,
-                        product_name=product.name,
-                        reason="Товара нет в наличии",
-                        requested_quantity=order_item.quantity,
-                        added_quantity=Decimal("0"),
-                    ),
-                )
-                continue
             if quantity_to_add < order_item.quantity:
                 if not settings.orders.repeat_add_available_partial_quantity:
-                    warnings.append(
-                        RepeatOrderWarningResponse(
-                            product_id=product.id,
-                            product_name=product.name,
-                            reason="Недостаточно остатка",
-                            requested_quantity=order_item.quantity,
-                            added_quantity=Decimal("0"),
-                        ),
-                    )
-                    continue
+                    quantity_to_add = Decimal("0")
+                reason, unit = repeat_quantity_change(
+                    product=product, requested_total=current_quantity + order_item.quantity, added=quantity_to_add,
+                )
                 warnings.append(
                     RepeatOrderWarningResponse(
                         product_id=product.id,
                         product_name=product.name,
-                        reason="Недостаточно остатка, добавлено доступное количество",
+                        reason=reason,
+                        unit=unit,
                         requested_quantity=order_item.quantity,
                         added_quantity=quantity_to_add,
                     ),
                 )
+                if quantity_to_add <= 0:
+                    continue
 
             additions[product.id] = additions.get(product.id, Decimal("0")) + quantity_to_add
             current_cart_quantities[product.id] = current_quantity + quantity_to_add
@@ -391,6 +384,9 @@ class OrderService:
                 comment=data.reason,
                 changed_by=user.id,
             )
+            notice = await record_order_cancellation(
+                session=session, order=order, notification_repository=notification_repository,
+            )
             await commiter.commit()
         except Exception:
             await commiter.rollback()
@@ -407,17 +403,16 @@ class OrderService:
         await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user.id)
         await product_cache_service.invalidate_by_stock_changes(redis_service=redis_service, products=released_products)
         await cart_cache_service.invalidate_summary(redis_service=redis_service, user_id=user.id)
-        await notification_service.notify_order_cancelled(
+        await send_cancellation_after_commit(
+            notification_service=notification_service,
             email_service=email_service,
             telegram_service=telegram_service,
             order=order,
             session=session,
-            notification_repository=notification_repository,
+            notice=notice,
             web_push_service=web_push_service,
             push_subscription_repository=push_subscription_repository,
         )
-        if notification_repository is not None:
-            await commiter.commit()
         return OrderCancelResponse(
             message="Заказ отменён",
             order=OrderShortStatusResponse(
@@ -456,6 +451,8 @@ class OrderService:
         )
         if (
             cached_order is not None
+            and cached_order.payment_status not in RESERVED_PAYMENT_STATUSES
+            and not (cached_order.payment and cached_order.payment.provider == "tbank" and cached_order.payment.status == "pending")
             and {"delivery_date", "delivery_time_slot_label", "points_spent"}.issubset(cached_order.model_fields_set)
             and (cached_order.pickup_point is None or {"city", "address"}.issubset(cached_order.pickup_point.model_fields_set))
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom"}.issubset(cached_order.address.model_fields_set))
@@ -508,11 +505,19 @@ class OrderService:
         payment_record = await payment_repository.get_by_order_id(session=session, order_id=order.id)
         payment = None
         if payment_record is not None:
+            provider = getattr(payment_record, "provider", None)
             payment = OrderPaymentResponse(
+                provider=provider,
+                refunds=await RefundRepository().history(session=session, payment_id=payment_record.id)
+                if getattr(payment_record, "refund_status", None) else [],
                 id=payment_record.id,
                 amount=payment_record.amount,
                 status=payment_record.status,
-                payment_url=payment_record.payment_url if payment_record.status == "pending" else None,
+                payment_url=tbank.pending_url(payment_record),
+                can_cancel=can_cancel_order_payment(order=order, payment=payment_record),
+                can_confirm=can_confirm_order_payment(
+                    order=order, payment=payment_record, capture_mode=settings.payments.capture_mode,
+                ),
             )
 
         slot_id = getattr(order, "delivery_time_slot_id", None)
@@ -700,6 +705,11 @@ class OrderService:
         cart_items = await cart_item_repository.get_by_cart_id(session=session, cart_id=cart.id)
         if not cart_items:
             raise CartEmptyError
+        if data.expected_items is not None:
+            expected = Counter((item.product_id, item.quantity) for item in data.expected_items)
+            actual = Counter((item.product_id, item.quantity) for item in cart_items)
+            if actual != expected:
+                raise OrderCartItemsChangedError
 
         products = await product_repository.get_by_ids(
             session=session,
@@ -736,6 +746,12 @@ class OrderService:
             fulfilling_store_id = getattr(user, "assigned_pickup_point_id", None)
         if fulfilling_store_id is None:
             raise OrderPickupPointNotFoundError
+        if (
+            data.payment_method in {"online", "sbp"}
+            and (getattr(store_settings, "payment_provider", None) or settings.payments.provider) == "tbank"
+            and not tbank.available_for_store(fulfilling_store_id)
+        ):
+            raise OrderPaymentMethodUnavailableError
         fulfillment_point = await pickup_point_repository.get_by_id(
             session=session, pickup_point_id=fulfilling_store_id,
         )

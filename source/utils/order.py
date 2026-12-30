@@ -112,6 +112,37 @@ def get_payment_status_label(status: str | None) -> str | None:
     return labels.get(status, status)
 
 
+RESERVED_PAYMENT_STATUSES = frozenset({"authorized", "waiting_for_capture"})
+
+
+def can_cancel_order_payment(*, order, payment) -> bool:
+    return (
+        order.status in {"pending_payment", "new", "confirmed", "awaiting_confirmation"}
+        and order.payment_method in {"online", "sbp"}
+        and order.payment_status in {"unpaid", "pending", *RESERVED_PAYMENT_STATUSES}
+        and payment.status in {"pending", *RESERVED_PAYMENT_STATUSES}
+        and payment.provider in {"yookassa", "tbank"}
+        and bool(payment.provider_payment_id)
+        and payment.order_id == order.id
+        and payment.amount > 0
+    )
+
+
+def can_confirm_order_payment(*, order, payment, capture_mode: str) -> bool:
+    return (
+        capture_mode == "manual"
+        and order.status in {"pending_payment", "new"}
+        and order.payment_method in {"online", "sbp"}
+        and order.payment_status in RESERVED_PAYMENT_STATUSES
+        and payment.status in RESERVED_PAYMENT_STATUSES
+        and payment.order_id == order.id
+        and payment.provider == "yookassa"
+        and bool(payment.provider_payment_id)
+        and payment.amount == order.final_price
+        and payment.amount > 0
+    )
+
+
 def build_order_next_action(*, status: str, payment_status: str | None):
     from source.schemas.pydantic.order import OrderNextActionResponse
 

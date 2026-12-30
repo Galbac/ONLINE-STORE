@@ -309,6 +309,10 @@ class OneCOrderDeliveryResponse(BaseModel):
 
 
 class OneCOrderPaymentResponse(BaseModel):
+    provider: str | None = None
+    provider_payment_id: str | None = None
+    amount: Decimal | None = None
+    refund_status: str | None = None
     method: str | None = None
     status: str | None = None
 
