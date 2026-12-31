@@ -139,10 +139,13 @@ class ProductService:
         category_id: int | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        new_only: bool = False,
         q: str | None = None,
         include_unavailable: bool = False,
     ) -> ProductFacetsResponse:
         query_dict = {"category_id": category_id, "store_id": store_id}
+        if new_only:
+            query_dict["new_only"] = True
         if has_discount:
             query_dict["has_discount"] = True
         if q is not None:
@@ -169,6 +172,7 @@ class ProductService:
             session=session,
             category_ids=category_ids,
             has_discount=has_discount,
+            new_only=new_only,
             store_id=store_id,
             q=q,
             include_unavailable=include_unavailable,

@@ -15,7 +15,7 @@ from source.schemas.pydantic.category import (
     CategoryShortResponse,
 )
 from source.schemas.pydantic.admin_category import AdminCategoryCreateRequest, AdminCategoryListQueryParams
-from source.utils.search import catalog_matches, text_matches
+from source.utils.search import catalog_matches, text_matches, typo_matches
 
 
 def active_category_paths(*root_filters):
@@ -489,7 +489,8 @@ class CategoryRepository:
         query: str,
         limit: int = 4,
     ) -> list[Category]:
-        paths = active_category_paths(catalog_matches(Category.name, query))
+        exact = catalog_matches(Category.name, query)
+        paths = active_category_paths(exact | typo_matches(Category.name, query))
         stocked = (
             select(paths.c.root_id)
             .join(Product, Product.category_id == paths.c.category_id)
@@ -498,7 +499,7 @@ class CategoryRepository:
         stmt = (
             select(Category)
             .where(Category.id.in_(stocked))
-            .order_by(Category.sort_order.asc(), Category.name.asc())
+            .order_by(exact.desc(), Category.sort_order.asc(), Category.name.asc())
             .limit(limit)
         )
         result = await session.execute(stmt)

@@ -286,6 +286,7 @@ class FakeProductRepository:
         category_ids: set[int] | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        new_only: bool = False,
         q: str | None = None,
         include_unavailable: bool = False,
     ):

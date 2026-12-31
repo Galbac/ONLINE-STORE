@@ -25,6 +25,7 @@ class ProductListQueryParams(BaseModel):
     min_price: PriceFilter | None = Field(default=None, ge=0)
     max_price: PriceFilter | None = Field(default=None, ge=0)
     has_discount: bool | None = None
+    new_only: bool = False
     product_type: ProductType | None = None
     tag: str | None = None
     article: str | None = Field(default=None, max_length=100)
@@ -59,6 +60,7 @@ class ProductSearchQueryParams(BaseModel):
     min_price: PriceFilter | None = Field(default=None, ge=0)
     max_price: PriceFilter | None = Field(default=None, ge=0)
     has_discount: bool | None = None
+    new_only: bool = False
     product_type: ProductType | None = None
     tag: str | None = None
     article: str | None = Field(default=None, max_length=100)

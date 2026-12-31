@@ -41,7 +41,7 @@ from source.schemas.pydantic.admin_dashboard import (
 )
 from source.schemas.pydantic.discount import DiscountProductsQueryParams
 from source.utils.product import build_detailed_stock_display, build_stock_display, calculate_discount_percent, public_old_price
-from source.utils.search import catalog_matches, text_matches
+from source.utils.search import catalog_matches, search_lower, text_matches, typo_matches
 
 
 def _search_product_id(value: str) -> int | None:
@@ -368,6 +368,10 @@ class ProductRepository:
     ) -> list[Product]:
         return await self.bulk_update(session=session, products=products)
 
+    @staticmethod
+    def _recent_product():
+        return Product.created_date >= func.now() - timedelta(days=settings.products.new_default_days)
+
     async def get_facets(
         self,
         *,
@@ -375,6 +379,7 @@ class ProductRepository:
         category_ids: set[int] | None = None,
         store_id: int | None = None,
         has_discount: bool = False,
+        new_only: bool = False,
         q: str | None = None,
         include_unavailable: bool = False,
     ) -> ProductFacetsResponse:
@@ -394,6 +399,7 @@ class ProductRepository:
                     store_id=store_id,
                     in_stock=None if include_unavailable else True,
                     has_discount=True if has_discount else None,
+                    new_only=new_only,
                 ),
                 category_ids=category_ids,
             ).with_only_columns(*columns)
@@ -406,6 +412,8 @@ class ProductRepository:
                 statement = self._store_assortment(statement, store_id)
             else:
                 statement = statement.where(self._in_stock(store_id))
+            if new_only:
+                statement = statement.where(self._recent_product())
             if has_discount:
                 statement = statement.where(old_price.is_not(None), old_price > price)
             if category_ids is not None:
@@ -453,6 +461,8 @@ class ProductRepository:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
             statement = statement.where(price <= query.max_price)
+        if query.new_only:
+            statement = statement.where(self._recent_product())
         if query.has_discount is True:
             statement = statement.where(
                 old_price.is_not(None),
@@ -523,6 +533,9 @@ class ProductRepository:
             text_matches(Product.article, query.q),
             text_matches(Product.barcode, query.q),
             catalog_matches(Product.search_keywords, query.q),
+            typo_matches(func.concat_ws(
+                " ", Product.name, Category.name, Product.food_info["brand"].as_string(), Product.search_keywords,
+            ), query.q),
         ]
         if clean_q and clean_q != query.q:
             search_conditions.append(text_matches(Product.article, clean_q))
@@ -556,6 +569,8 @@ class ProductRepository:
             statement = statement.where(price >= query.min_price)
         if query.max_price is not None:
             statement = statement.where(price <= query.max_price)
+        if query.new_only:
+            statement = statement.where(self._recent_product())
         if query.has_discount is True:
             statement = statement.where(old_price.is_not(None), old_price > price)
         elif query.has_discount is False:
@@ -600,21 +615,28 @@ class ProductRepository:
                 clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", query.q, flags=re.IGNORECASE).strip()
                 relevance_cases = [
                     (Product.article == query.q, 0),
+                    (Product.barcode == query.q, 0),
                 ]
                 if clean_q and clean_q != query.q:
                     relevance_cases.append((Product.article == clean_q, 0))
                 if (product_id := _search_product_id(clean_q)) is not None:
                     relevance_cases.append((Product.id == product_id, 0))
                 relevance_cases.extend([
-                    (text_matches(Product.article, query.q, prefix=True), 1),
-                    (catalog_matches(Product.name, query.q), 2),
-                    (catalog_matches(Product.search_keywords, query.q), 3),
-                    (catalog_matches(Product.description, query.q), 4),
+                    (search_lower(Product.name) == query.q.lower(), 1),
+                    (text_matches(Product.name, query.q, prefix=True), 2),
+                    (text_matches(Product.article, query.q, prefix=True), 2),
+                    (catalog_matches(Product.name, query.q), 3),
+                    (catalog_matches(Product.food_info["brand"].as_string(), query.q), 4),
+                    (catalog_matches(Product.search_keywords, query.q), 4),
+                    (typo_matches(Product.name, query.q), 5),
+                    (catalog_matches(Category.name, query.q), 6),
+                    (catalog_matches(Product.description, query.q), 7),
                 ])
                 return statement.order_by(
-                    case(*relevance_cases, else_=5),
+                    case(*relevance_cases, else_=8),
                     Product.popularity.desc(),
                     Product.name.asc(),
+                    Product.id,
                 )
 
     def _popular_statement(self, *, query: ProductPopularQueryParams, category_ids: set[int] | None):

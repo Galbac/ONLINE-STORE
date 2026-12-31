@@ -1,15 +1,24 @@
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete
 
+from source.api.api_v1.views.products import get_search_suggestions
+from source.config.settings import settings
+from source.db.models.category import Category
 from source.db.models.choises.enum import UserRole
 from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.pickup_point import PickupPoint
+from source.db.models.product import Product
+from source.db.models.product_stock import ProductStock
 from source.db.models.user import User
+from source.repositories.category import CategoryRepository
 from source.repositories.delivery_zone import DeliveryZoneRepository
 from source.repositories.pickup_point import PickupPointRepository
+from source.repositories.product import ProductRepository
+from source.schemas.pydantic.product import ProductListQueryParams, ProductSearchQueryParams
 from source.tests.api.test_profile_address_concurrency import address_database
 from source.tests.api.test_staff_operation_boundaries import staff_api
 from source.tests.api.test_telegram_notification_channels import call
@@ -130,3 +139,92 @@ async def test_delivery_tariff_is_visible_even_outside_the_filtered_admin_page(a
         async with factory() as session:
             await session.execute(delete(DeliveryZone).where(DeliveryZone.id.in_([z.id for z in zones])))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_catalog_typos_respect_store_discount_and_new_products(address_database):
+    factory, _ = address_database
+    async with factory() as session:
+        category = Category(name="Овощи и фрукты", slug=uuid4().hex)
+        store, other = PickupPoint(name="Север"), PickupPoint(name="Юг")
+        session.add_all([category, store, other])
+        await session.flush()
+        session.info["store_id"] = store.id
+
+        async def add(name, point, price, old_price=None, days=0, category_id=category.id):
+            product = Product(
+                name=name, category_id=category_id, slug=uuid4().hex, price=price, unit="кг",
+                stock_quantity=5, created_date=datetime.now(settings.tz) - timedelta(days=days),
+            )
+            session.add(product)
+            await session.flush()
+            session.add(ProductStock(
+                pickup_point_id=point.id, product_id=product.id, stock_quantity=5, price=price, old_price=old_price,
+            ))
+            return product.id
+
+        sale = await add("Яблоки Гала", store, 80, 100, days=settings.products.new_default_days + 1)
+        recent = await add("Яблоки Голден", store, 130)
+        await add("Яблоки Гала", other, 50, 70)
+        await session.flush()
+
+        categories = await CategoryRepository().search_by_name(session=session, query="ОВАЩИ")
+        assert [row.id for row in categories] == [category.id]
+        repo = ProductRepository()
+
+        async def search(q, **filters):
+            query = ProductSearchQueryParams(q=q, store_id=store.id, sort="price_asc", **filters)
+            return [row.id for row in await repo.search_active(session=session, query=query)]
+
+        for q in ["оващи", "яблки", "яблокии", "ялбоки", "ялбоко", "яблоко"]:
+            assert await search(q) == [sale, recent]
+        assert await search("ялбако") == []
+        assert await search("ялбоки гала") == [sale]
+        assert await search("ябл.*") == []
+        assert await search("ялбоки", new_only=True, has_discount=True) == []
+        for filters, expected, price in [({"new_only": True}, recent, 130), ({"has_discount": True}, sale, 80)]:
+            assert await search("ялбоки", **filters) == [expected]
+            query = ProductListQueryParams(store_id=store.id, sort="price_asc", **filters)
+            assert [row.id for row in await repo.get_active_list(session=session, query=query)] == [expected]
+            params = ProductSearchQueryParams(q="ялбоки", store_id=store.id, **filters)
+            assert await repo.get_search_summary(session=session, query=params) == (1, {category.id: 1}, price)
+            for q in [None, "ялбоки"]:
+                facets = await repo.get_facets(session=session, store_id=store.id, q=q, **filters)
+                assert (facets.total_count, facets.min_price, facets.max_price) == (1, price, price)
+
+        meat = Category(name="Колбасы и сосиски", slug=uuid4().hex)
+        session.add(meat)
+        await session.flush()
+        sausage = await add("Колбаса копчёная", store, 220, category_id=meat.id)
+        await session.flush()
+        for q in ["калбаса", "сосикса"]:
+            assert await search(q) == [sausage]
+        for q, products, categories in [
+            ("калбаса", {sausage}, {meat.id}),
+            ("ялбоко", {sale, recent}, set()),
+        ]:
+            suggestions = await get_search_suggestions.__dishka_orig_func__(
+                q=q, session=session, product_repository=repo, category_repository=CategoryRepository(),
+            )
+            assert {p.id for p in suggestions.products} == products
+            assert {c.id for c in suggestions.categories} == categories
+
+        milk = await add("Молоко 3,2%", store, 90)
+        yogurt = await add("Йогурт греческий 150 г", store, 85)
+        await add("Йогурт питьевой 150 г", store, 75)
+        await add("Ветчина из индейки", store, 100, category_id=meat.id)
+        await session.flush()
+        for q in ["vjkjrj", "moloko", "мoлoкo", "молко 3.2%", "молко 3,2"]:
+            assert await search(q) == [milk], q
+        for q in ["йогурт греч", "греческий йогрт", "yogurt grecheskiy", "йогрт 150 греч"]:
+            assert await search(q) == [yogurt], q
+        assert await search("молко 3,5") == []
+        assert await search("йогрт 15") == []
+        assert await search("z,kjrj") == [sale, recent]
+        assert await search("ялбоко га", has_discount=True) == [sale]
+        assert await search("яблоки го", new_only=True) == [recent]
+        for q in ["калбаса", "калб", "колбаса", "rjk,fcf", "kolbasa"]:
+            suggestions = await get_search_suggestions.__dishka_orig_func__(
+                q=q, session=session, product_repository=repo, category_repository=CategoryRepository(),
+            )
+            assert suggestions.products[0].id == sausage, q

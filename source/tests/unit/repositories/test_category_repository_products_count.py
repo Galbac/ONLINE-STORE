@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from unittest.mock import AsyncMock, MagicMock
 from types import SimpleNamespace
@@ -15,13 +16,16 @@ from source.schemas.pydantic.category import CategoryListQueryParams
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("store_id", "expected"), [(None, [3]), (10, [4]), (20, [3]), (30, [])])
-async def test_category_suggestions_require_available_stock_before_limit(store_id, expected):
+@pytest.mark.parametrize("query", ["Fish", "Fsih"])
+async def test_category_suggestions_require_available_stock_before_limit(store_id, expected, query):
     session = AsyncMock(info={"store_id": store_id})
     session.execute.return_value = MagicMock()
-    await CategoryRepository().search_by_name(session=session, query="Fish", limit=1)
+    await CategoryRepository().search_by_name(session=session, query=query, limit=1)
     statement = session.execute.call_args.args[0].with_only_columns(Category.id)
     sql = str(statement.compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
     with sqlite3.connect(":memory:") as db:
+        db.create_function("translate", 3, lambda value, src, dst: value.translate(str.maketrans(src, dst)))
+        db.create_function("regexp", 2, lambda pattern, value: re.search(pattern, value) is not None)
         db.executescript("""
             CREATE TABLE categories (id, name, sort_order, is_active, is_deleted);
             INSERT INTO categories VALUES (1,'Fish empty',1,1,0), (2,'Fish hidden',2,1,0),
