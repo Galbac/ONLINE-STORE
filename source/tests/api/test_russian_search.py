@@ -209,12 +209,16 @@ async def test_catalog_typos_respect_store_discount_and_new_products(address_dat
             assert {p.id for p in suggestions.products} == products
             assert {c.id for c in suggestions.categories} == categories
 
-        milk = await add("Молоко 3,2%", store, 90)
-        yogurt = await add("Йогурт греческий 150 г", store, 85)
-        await add("Йогурт питьевой 150 г", store, 75)
+        dairy = Category(name="Молочные продукты и яйца", slug=uuid4().hex)
+        session.add(dairy)
+        await session.flush()
+        milk = await add("Молоко 3,2%", store, 90, category_id=dairy.id)
+        yogurt = await add("Йогурт греческий 150 г", store, 85, category_id=dairy.id)
+        await add("Йогурт питьевой 150 г", store, 75, category_id=dairy.id)
+        await add("Шоколад молочный", store, 100, category_id=category.id)
         await add("Ветчина из индейки", store, 100, category_id=meat.id)
         await session.flush()
-        for q in ["vjkjrj", "moloko", "мoлoкo", "молко 3.2%", "молко 3,2"]:
+        for q in ["молко", "vjkjrj", "moloko", "мoлoкo", "молко 3.2%", "молко 3,2"]:
             assert await search(q) == [milk], q
         for q in ["йогурт греч", "греческий йогрт", "yogurt grecheskiy", "йогрт 150 греч"]:
             assert await search(q) == [yogurt], q
@@ -223,6 +227,13 @@ async def test_catalog_typos_respect_store_discount_and_new_products(address_dat
         assert await search("z,kjrj") == [sale, recent]
         assert await search("ялбоко га", has_discount=True) == [sale]
         assert await search("яблоки го", new_only=True) == [recent]
+        carrot = await add("Морковь мытая", store, 30)
+        (await session.get(Product, carrot)).popularity = 100
+        await session.flush()
+        ranked = await repo.search_active(
+            session=session, query=ProductSearchQueryParams(q="молко", store_id=store.id),
+        )
+        assert ranked[0].id == milk
         for q in ["калбаса", "калб", "колбаса", "rjk,fcf", "kolbasa"]:
             suggestions = await get_search_suggestions.__dishka_orig_func__(
                 q=q, session=session, product_repository=repo, category_repository=CategoryRepository(),

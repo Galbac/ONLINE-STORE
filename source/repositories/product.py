@@ -628,12 +628,13 @@ class ProductRepository:
                     (catalog_matches(Product.name, query.q), 3),
                     (catalog_matches(Product.food_info["brand"].as_string(), query.q), 4),
                     (catalog_matches(Product.search_keywords, query.q), 4),
-                    (typo_matches(Product.name, query.q), 5),
-                    (catalog_matches(Category.name, query.q), 6),
-                    (catalog_matches(Product.description, query.q), 7),
+                    (typo_matches(Product.name, query.q, allow_prefix=False), 5),
+                    (typo_matches(Product.name, query.q), 6),
+                    (catalog_matches(Category.name, query.q), 7),
+                    (catalog_matches(Product.description, query.q), 8),
                 ])
                 return statement.order_by(
-                    case(*relevance_cases, else_=8),
+                    case(*relevance_cases, else_=9),
                     Product.popularity.desc(),
                     Product.name.asc(),
                     Product.id,
