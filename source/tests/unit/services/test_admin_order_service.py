@@ -322,11 +322,11 @@ def build_payment():
     )
 
 
-async def get_order_detail(*, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN,
+async def get_order_detail(*, session=None, orders=None, order_id: int = 101, redis_service=None, role=UserRole.ADMIN,
                            repository=None, time_slot=None, address=None, payment=None, reserved=Decimal("0")):
     repository = repository or FakeOrderRepository(orders or [build_order(order_id=order_id, order_number="ORD-000101")])
     return await AdminOrderService().get_order_detail(
-        session=None,
+        session=session,
         redis_service=redis_service or FakeRedisService(),
         user=build_user(role=role),
         order_id=order_id,
@@ -913,6 +913,27 @@ async def test_unavailable_refunds_show_zero_balance(status, provider_id):
     payment.provider_payment_id = provider_id
     detail = await get_order_detail(payment=payment)
     assert detail.payment.refundable_amount == 0
+
+
+@pytest.mark.asyncio
+async def test_missing_order_email_uses_verified_owner_without_caching_profile():
+    redis = FakeRedisService()
+    order = build_order(order_id=101, order_number="ORD-000101", customer_email=None)
+    owner = SimpleNamespace(is_active=True, is_deleted=False, phone=order.customer_phone,
+                            email="profile@example.com", is_email_verified=True)
+    session = AsyncMock()
+    session.get.return_value = owner
+    detail = await get_order_detail(session=session, orders=[order], redis_service=redis)
+    assert detail.customer.email == owner.email
+    assert order.customer_email is None
+    assert session.get.await_args.args[1] == order.user_id
+    owner.is_email_verified = False
+    cached = await get_order_detail(session=session, repository=FakeOrderRepository([]), redis_service=redis)
+    assert cached.customer.email is None
+    owner.is_email_verified = True
+    owner.is_deleted = True
+    cached = await get_order_detail(session=session, repository=FakeOrderRepository([]), redis_service=redis)
+    assert cached.customer.email is None
 
 
 @pytest.mark.asyncio

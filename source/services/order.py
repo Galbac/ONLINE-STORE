@@ -88,6 +88,7 @@ from source.utils.order import (
     get_order_status_label,
     get_payment_status_label,
     is_order_cancel_allowed,
+    verified_customer_email,
 )
 from source.utils.cart import repeat_quantity_change, validate_product_quantity
 
@@ -925,6 +926,11 @@ class OrderService:
             items_subtotal_after_promos = Decimal("0")
 
 
+        # Older app versions omit this field. Preserve an explicit opt-out from checkout.
+        customer_email = data.customer_email
+        if "customer_email" not in data.model_fields_set:
+            customer_email = verified_customer_email(user, data.customer_phone)
+
         try:
             order = await order_repository.create(
                 session=session,
@@ -948,7 +954,7 @@ class OrderService:
                 final_price=final_price,
                 customer_name=data.customer_name,
                 customer_phone=data.customer_phone,
-                customer_email=str(data.customer_email) if data.customer_email is not None else None,
+                customer_email=customer_email,
                 comment=data.comment,
                 leave_at_door=getattr(data, "leave_at_door", False),
                 dont_ring_doorbell=getattr(data, "dont_ring_doorbell", False),

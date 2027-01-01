@@ -5,6 +5,12 @@ from source.utils.user_profile import validate_phone
 from source.utils.money import validate_calculated_amount
 
 
+def verified_customer_email(user, phone: str) -> str | None:
+    if not user or not user.is_active or user.is_deleted or not getattr(user, "is_email_verified", False):
+        return None
+    return user.email if user.phone == phone else None
+
+
 def normalize_phone(phone: str) -> str:
     if not isinstance(phone, str):
         raise ValueError("Телефон должен быть строкой")

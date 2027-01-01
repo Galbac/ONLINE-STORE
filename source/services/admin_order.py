@@ -4,6 +4,7 @@ from decimal import Decimal
 from source.utils.schedule import preorder_label
 from source.repositories.address_review import delivery_completed
 from source.config.settings import settings
+from source.db.models.user import User
 from source.repositories.loyalty import LoyaltyRepository
 from source.services.delivery_cache import DeliveryCacheService
 from source.services import tbank
@@ -51,7 +52,7 @@ from source.schemas.pydantic.order import (
 from source.services.admin_auth import STAFF_ROLES
 from source.services.one_c import commit_one_c_changes, confirmed_order_id, one_c_error_message
 from source.services.redis import RedisService
-from source.utils.order import can_cancel_order_payment
+from source.utils.order import can_cancel_order_payment, verified_customer_email
 from source.utils.query_hash import build_query_hash
 from source.utils.search import normalize_search_query
 
@@ -196,6 +197,18 @@ class AdminOrderService:
         )
         return response
 
+    @staticmethod
+    async def _with_contact_email(session, detail: AdminOrderDetailResponse) -> AdminOrderDetailResponse:
+        if detail.customer.email:
+            return detail
+        # The profile address may change. Keep it out of the cached order snapshot.
+        owner = await session.get(User, detail.customer.id)
+        email = verified_customer_email(owner, detail.customer.phone)
+        if not email:
+            return detail
+        customer = detail.customer.model_copy(update={"email": email})
+        return detail.model_copy(update={"customer": customer})
+
     async def get_order_detail(
         self,
         *,
@@ -231,7 +244,7 @@ class AdminOrderService:
             and all({"article", "preview_image_url"}.issubset(item.model_fields_set) for item in cached_order.items)
             and (cached_order.address is None or {"building", "entrance", "floor", "intercom", "comment"}.issubset(cached_order.address.model_fields_set))
         ):
-            return cached_order
+            return await self._with_contact_email(session, cached_order)
 
         order = await order_repository.admin_get_by_id(session=session, order_id=order_id)
         self._check_store(user, order)
@@ -310,7 +323,7 @@ class AdminOrderService:
             response=response,
             ttl_seconds=settings.orders.admin_detail_cache_ttl_seconds,
         )
-        return response
+        return await self._with_contact_email(session, response)
 
     async def update_status(
         self,

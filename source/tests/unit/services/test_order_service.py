@@ -550,6 +550,7 @@ def build_order_item():
 
 async def execute_create_order(
     *,
+    contact=None,
     expected_delivery_price=None,
     delivery_type="delivery",
     payment_method="on_delivery",
@@ -613,7 +614,7 @@ async def execute_create_order(
             pickup_point_id=1 if delivery_type == "pickup" else None,
             customer_name="Иван Иванов",
             customer_phone="+79990000000",
-            customer_email="ivan@example.com",
+            **({"customer_email": "ivan@example.com"} if contact is None else contact),
             use_points=use_points,
         ),
         cart_repository=FakeCartRepository(cart),
@@ -857,6 +858,21 @@ async def test_order_checks_delivery_price_before_reservation(method, price):
     assert (product.stock_quantity, product.reserved_quantity) == stock
     result = await execute_create_order(product=product, delivery_type=method, expected_delivery_price=price)
     assert result.response.delivery_price == Decimal(price)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("contact,verified,phone,expected", [
+    ({}, True, "+79990000000", "profile@example.com"),
+    ({}, False, "+79990000000", None),
+    ({}, True, "+79990000001", None),
+    ({"customer_email": None}, True, "+79990000000", None),
+    ({"customer_email": "recipient@example.com"}, True, "+79990000000", "recipient@example.com"),
+])
+async def test_order_contact_preserves_checkout_choice(contact, verified, phone, expected):
+    user = SimpleNamespace(id=1, is_active=True, is_deleted=False, is_phone_verified=True,
+                           role=UserRole.CUSTOMER, email="profile@example.com", phone=phone, is_email_verified=verified)
+    result = await execute_create_order(user=user, contact=contact)
+    assert result.order_repository.order.customer_email == expected
 
 
 @pytest.mark.asyncio
