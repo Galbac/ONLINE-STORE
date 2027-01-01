@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -26,6 +27,8 @@ from source.schemas.pydantic.user import UserMeDeleteRequest, UserMeResponse, Us
 from source.services.auth_cache import AuthCacheService
 from source.services.auth import AuthService
 from source.services.profile_cache import ProfileCacheService
+from source.schemas.pydantic.customer_access import ProfileEmailStart
+from source.services.customer_access import CustomerAccessService
 from source.services.user import UserService
 from source.services.user_cache import UserCacheService
 
@@ -358,39 +361,104 @@ async def test_update_user_me_phone_success() -> None:
     assert session.executed_count == 2
 
 
+@pytest.mark.parametrize("code", ["12345", "1234567", "12345a", None])
+def test_profile_email_requires_six_digits(code) -> None:
+    with pytest.raises(ValidationError):
+        UserMeUpdateRequest(email="new@example.com", email_confirmation={"challenge_id": "x" * 43, "code": code})
+
+
 @pytest.mark.asyncio
-async def test_update_user_me_email_success() -> None:
+async def test_profile_email_duplicate_does_not_send_code() -> None:
+    mail = AsyncMock()
+    service = CustomerAccessService(FakeSession([build_user(user_id=2)]), AsyncMock(), AsyncMock())
+    with pytest.raises(HTTPException) as error:
+        await service.start_profile_email(
+            build_user(), ProfileEmailStart(email="other@example.com"), mail, "127.0.0.1",
+        )
+    assert error.value.status_code == 409
+    mail.send_register_otp_email.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_email_change_requires_proof_before_saving_profile() -> None:
     user = build_user()
-    session = FakeSession(execute_results=[user, None])
+    user.is_email_verified = True
+    with pytest.raises(HTTPException) as error:
+        await execute_update_current_user_profile(
+            session=FakeSession([user, None]), data=UserMeUpdateRequest(name="Новое имя", email="other@example.com"),
+        )
+    assert error.value.status_code == 409
+    assert user.email == "ivan@example.com" and user.is_email_verified
+    assert user.name == "Иван Иванов"
 
-    response = await execute_update_current_user_profile(
-        session=session,
-        data=UserMeUpdateRequest(email="IVAN.PETROV@example.com"),
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("previous", [None, "old@example.com", "ivan.petrov@example.com"])
+async def test_profile_email_confirmation(previous) -> None:
+    user = build_user()
+    user.email = previous
+    user.is_email_verified = previous == "old@example.com"
+    redis = FakeRedisService()
+    redis.incr = AsyncMock(return_value=1)
+    redis.expire = AsyncMock()
+    redis.set_if_not_exists = AsyncMock(return_value=True)
+    redis.set_many = AsyncMock(side_effect=lambda values, **kwargs: redis.values.update(values))
+    redis.verify_otp = AsyncMock(side_effect=[-1, 1])
+    mail = AsyncMock()
+    service = CustomerAccessService(FakeSession([None]), redis, AsyncMock())
+    service.policy = AsyncMock()
+    challenge = await service.start_profile_email(
+        user, ProfileEmailStart(email="IVAN.PETROV@example.com"), mail, "127.0.0.1",
     )
+    assert user.email == previous
+    assert mail.send_register_otp_email.await_args.kwargs["email"] == "ivan.petrov@example.com"
+    assert "access:challenge:" + challenge.challenge_id not in redis.values
 
-    assert response.email == "ivan.petrov@example.com"
-    assert user.email == "ivan.petrov@example.com"
-    assert response.is_verified is False
+    async def save(target="ivan.petrov@example.com", owner=user, code="000000"):
+        return await execute_update_current_user_profile(
+            session=FakeSession([owner, None]), redis_service=redis,
+            data=UserMeUpdateRequest(
+                name="Иван Петров", email=target,
+                email_confirmation={"challenge_id": challenge.challenge_id, "code": code},
+            ),
+        )
+
+    with pytest.raises(HTTPException):
+        await save("other@example.com")
+    with pytest.raises(HTTPException):
+        await save(owner=build_user(user_id=2))
+    redis.verify_otp.assert_not_awaited()
+    with pytest.raises(HTTPException) as error:
+        await save()
+    assert error.value.status_code == 400 and user.email == previous
+    code = mail.send_register_otp_email.await_args.kwargs["code"]
+    response = await save(code=code)
+    assert response.email == "ivan.petrov@example.com" and response.is_email_verified
+    assert response.name == "Иван Петров"
+    assert redis.verify_otp.await_args.kwargs["code"] == code
+    with pytest.raises(HTTPException) as error:
+        await save(code=code)
+    assert error.value.status_code == 410
 
 
 @pytest.mark.asyncio
 async def test_update_user_me_multiple_fields_success() -> None:
     user = build_user()
-    session = FakeSession(execute_results=[user, None, None])
+    session = FakeSession(execute_results=[user, None])
 
     response = await execute_update_current_user_profile(
         session=session,
         data=UserMeUpdateRequest(
             name="Иван Петров",
             phone="+79991112233",
-            email="ivan.petrov@example.com",
+            email="ivan@example.com",
         ),
     )
 
     assert response.name == "Иван Петров"
     assert response.phone == "+79991112233"
-    assert response.email == "ivan.petrov@example.com"
-    assert session.executed_count == 3
+    assert response.email == "ivan@example.com"
+    assert session.executed_count == 2
 
 
 @pytest.mark.asyncio

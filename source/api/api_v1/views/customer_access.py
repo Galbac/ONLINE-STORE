@@ -9,7 +9,7 @@ from source.db.models.user import User
 from source.schemas.pydantic.auth import AuthResponse, MessageResponse
 from source.schemas.pydantic.customer_access import (
     AccessChallenge, AccessComplete, AccessConfirm, AccessNext, AccessStart,
-    DeleteConfirmationStart, DeleteConfirmationChallenge,
+    DeleteConfirmationStart, DeleteConfirmationChallenge, ProfileEmailStart,
 )
 from source.services.customer_access import CustomerAccessService
 from source.services.notifications import EmailService
@@ -45,6 +45,15 @@ async def start_access(
     email: FromDishka[EmailService],
 ) -> AccessChallenge:
     return await service.start(body, email, request.client.host if request.client else "unknown")
+
+
+@router.post("/profile-email-start")
+@inject
+async def start_profile_email(
+    body: ProfileEmailStart, request: Request, service: FromDishka[CustomerAccessService],
+    email: FromDishka[EmailService], user: User = Depends(get_current_user),
+) -> AccessChallenge:
+    return await service.start_profile_email(user, body, email, request.client.host if request.client else "unknown")
 
 
 @router.post("/verify-email")

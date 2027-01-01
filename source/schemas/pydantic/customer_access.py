@@ -44,6 +44,15 @@ class AccessConfirm(BaseModel):
     code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
 
 
+class ProfileEmailStart(BaseModel):
+    email: EmailStr = Field(max_length=255)
+    channel: AuthChannel = "app"
+
+
+class ProfileEmailConfirmation(AccessConfirm):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
 class DeleteConfirmationStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     channel: AuthChannel = "app"

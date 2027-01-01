@@ -1,6 +1,7 @@
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.api.dependencies import get_current_user
@@ -117,7 +118,10 @@ async def get_user_me(
             "description": "Пользователь не найден.",
         },
         status.HTTP_409_CONFLICT: {
-            "description": "Телефон или email уже используются другим пользователем.",
+            "description": "Контакт уже используется или требуется подтверждение почты.",
+        },
+        status.HTTP_410_GONE: {
+            "description": "Срок действия кода истёк или исчерпаны попытки.",
         },
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "Внутренняя ошибка сервера.",
@@ -153,6 +157,11 @@ async def update_user_me(
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
         return response
+    except IntegrityError as error:
+        await commiter.rollback()
+        if getattr(error.orig, "sqlstate", None) != "23505":
+            raise
+        raise HTTPException(409, "Телефон или почта уже используются") from error
     except EmptyUserProfileUpdateError as error:
         await commiter.rollback()
         raise HTTPException(

@@ -83,7 +83,7 @@ class UserService:
         user_id: int,
         data: UserMeUpdateRequest,
     ) -> UserMeResponse:
-        update_data = data.model_dump(exclude_unset=True)
+        update_data = data.model_dump(exclude_unset=True, exclude={"email_confirmation"})
         if not update_data:
             raise EmptyUserProfileUpdateError
 
@@ -97,7 +97,8 @@ class UserService:
         if getattr(user, "password_hash", "") is None:
             keeps_phone = user.is_phone_verified and update_data.get("phone", user.phone) == user.phone
             keeps_email = user.is_email_verified and update_data.get("email", user.email) == user.email
-            if not (keeps_phone or keeps_email):
+            confirms_email = data.email_confirmation and update_data.get("phone", user.phone) == user.phone
+            if not (keeps_phone or keeps_email or confirms_email):
                 raise HTTPException(409, "Сначала задайте пароль в профиле, чтобы сохранить доступ к аккаунту.")
         phone = update_data.get("phone")
         if phone is not None and phone != user.phone:
@@ -107,21 +108,23 @@ class UserService:
             )
             if existing_user is not None and existing_user.id != user.id:
                 raise UserPhoneAlreadyExistsError
+
+        email = data.email
+        if "email" in update_data and (email != user.email or data.email_confirmation):
+            if email is not None:
+                existing_user = await user_repository.get_by_email(session=session, email=email)
+                if existing_user is not None and existing_user.id != user.id:
+                    raise UserEmailAlreadyExistsError
+                if not data.email_confirmation:
+                    raise HTTPException(409, "Подтвердите почту кодом из письма")
+                await CustomerAccessService.confirm_profile_email(redis_service, user, email, data.email_confirmation)
+            user.email = email
+            user.is_email_verified = email is not None
+
+        if phone is not None and phone != user.phone:
             user.phone = phone
             user.is_phone_verified = False
             user.phone_verified_at = None
-
-        email = update_data.get("email")
-        if "email" in update_data and email != user.email:
-            if email is not None:
-                existing_user = await user_repository.get_by_email(
-                    session=session,
-                    email=email,
-                )
-                if existing_user is not None and existing_user.id != user.id:
-                    raise UserEmailAlreadyExistsError
-            user.email = email
-            user.is_email_verified = False
 
         name = update_data.get("name")
         if name is not None:

@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator, model_validator
 
+from source.schemas.pydantic.customer_access import ProfileEmailConfirmation
 from source.schemas.pydantic.settings import PhoneMethod
 from source.schemas.pydantic.constraints import PaginationPage
 from source.db.models.choises.enum import UserRole
@@ -18,6 +19,7 @@ class UserMeUpdateRequest(BaseModel):
     city: str | None = Field(default=None, min_length=1, max_length=100)
     phone: str | None = Field(default=None, min_length=5, max_length=32)
     email: EmailStr | None = None
+    email_confirmation: ProfileEmailConfirmation | None = None
     marketing_consent: bool | None = None
 
     @field_validator("name", "surname", "city", "phone", mode="before")
@@ -43,6 +45,8 @@ class UserMeUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "UserMeUpdateRequest":
+        if self.email_confirmation and not self.email:
+            raise ValueError("Укажите подтверждаемый адрес почты")
         for field in ('name', 'phone', 'marketing_consent'):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} не может быть null")

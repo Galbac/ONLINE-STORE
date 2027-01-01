@@ -12,9 +12,11 @@ from source.db.models.user import User
 from source.errors.auth import PhoneNumberRejectedError, PhoneVerificationUnavailableError
 from source.errors.notification import NotificationSendError
 from source.repositories.settings import SettingsRepository
+from source.repositories.user import UserRepository
 from source.schemas.pydantic.auth import AuthResponse, MessageResponse
 from source.schemas.pydantic.customer_access import (
     AccessChallenge, AccessComplete, AccessConfirm, AccessNext, AccessStart, DeleteConfirmationChallenge,
+    ProfileEmailConfirmation, ProfileEmailStart,
 )
 from source.schemas.pydantic.settings import ChannelAuthSettings, customer_auth_settings
 from source.services.admin_dashboard_cache import AdminDashboardCacheService
@@ -39,7 +41,22 @@ class CustomerAccessService:
         store = await SettingsRepository().get(session=self.session)
         return getattr(customer_auth_settings(store), channel)
 
-    async def start(self, data: AccessStart, email: EmailService, ip: str, *, profile_id=None, deletion=False) -> AccessChallenge:
+    async def start_profile_email(
+        self, user: User, body: ProfileEmailStart, email: EmailService, ip: str,
+    ) -> AccessChallenge:
+        target = body.email.lower()
+        if user.email == target and user.is_email_verified:
+            raise HTTPException(409, "Почта уже подтверждена")
+        owner = await UserRepository().get_by_email(session=self.session, email=target)
+        if owner and owner.id != user.id:
+            raise HTTPException(409, "Пользователь с таким email уже существует")
+        data = AccessStart(channel=body.channel, purpose="access", method="email", login=target)
+        return await self.start(data, email, ip, profile_id=user.id, email_change=user)
+
+    async def start(
+        self, data: AccessStart, email: EmailService, ip: str, *, profile_id=None, deletion=False,
+        email_change: User | None = None,
+    ) -> AccessChallenge:
         policy = await self.policy(data.channel)
         methods = policy.recovery if data.purpose == "recovery" else policy.login + policy.registration
         if profile_id is None and data.method not in methods:
@@ -65,6 +82,9 @@ class CustomerAccessService:
         key = "access:challenge:" + challenge_id
         meta = data.model_dump()
         meta["profile_id"] = profile_id
+        if email_change is not None:
+            key = "profile:email:" + challenge_id
+            meta["previous_email"] = email_change.email
         if deletion:
             meta["purpose"] = "delete"
         values = {}
@@ -155,6 +175,30 @@ class CustomerAccessService:
         if not await redis.consume_if_equal(key, raw):
             raise HTTPException(410, "Подтверждение удаления уже использовано")
 
+    @staticmethod
+    async def _verify_code(redis: RedisService, key: str, code: str) -> None:
+        result = await redis.verify_otp(
+            code_key=key + ":code", attempts_key=key + ":attempts", code=code, max_attempts=5,
+        )
+        if result == -1:
+            raise HTTPException(400, "Неверный код")
+        if result != 1:
+            raise HTTPException(410, EXPIRED)
+
+    @staticmethod
+    async def confirm_profile_email(
+        redis: RedisService, user: User, target: str, confirmation: ProfileEmailConfirmation,
+    ) -> None:
+        key = "profile:email:" + confirmation.challenge_id
+        raw = await redis.get(key)
+        if not raw:
+            raise HTTPException(410, EXPIRED)
+        meta = json.loads(raw)
+        if meta["profile_id"] != user.id or meta["login"] != target or meta["previous_email"] != user.email:
+            raise HTTPException(409, "Адрес изменился. Запросите новый код.")
+        await CustomerAccessService._verify_code(redis, key, confirmation.code)
+        await redis.delete(key)
+
     async def _proof(self, data: AccessConfirm) -> dict:
         key = "access:challenge:" + data.challenge_id
         raw = await self.redis.get(key)
@@ -173,13 +217,7 @@ class CustomerAccessService:
             if status != "401":
                 return {}
         else:
-            result = await self.redis.verify_otp(
-                code_key=key + ":code", attempts_key=key + ":attempts", code=data.code or "", max_attempts=5,
-            )
-            if result == -1:
-                raise HTTPException(400, "Неверный код")
-            if result != 1:
-                raise HTTPException(410, EXPIRED)
+            await self._verify_code(self.redis, key, data.code or "")
         if not await self.redis.consume_if_equal(key, raw):
             raise HTTPException(410, EXPIRED)
         return meta
