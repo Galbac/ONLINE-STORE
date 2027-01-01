@@ -15,7 +15,7 @@ from source.db.models.user import User
 from source.repositories.admin_audit_log import AdminAuditLogRepository
 from source.repositories.delivery_settings import DeliverySettingsRepository
 from source.schemas.pydantic.address_search import (
-    CheckResult, SearchChange, SearchCheck, SearchOverview, SearchPreferences, SearchQuery, SearchResult,
+    CheckResult, ReversePoint, SearchChange, SearchCheck, SearchOverview, SearchPreferences, SearchQuery, SearchResult,
 )
 from source.services import address_search
 from source.services.admin_auth import AuditLogService
@@ -89,6 +89,19 @@ async def suggest_address(
 ) -> SearchResult:
     await limit_search(redis, user.id)
     return await suggest(session, redis, repository, payload, "website")
+
+
+@router.post("/profile/addresses/reverse")
+@inject
+async def reverse_address(
+    payload: ReversePoint,
+    session: FromDishka[AsyncSession],
+    redis: FromDishka[Redis],
+    repository: FromDishka[DeliverySettingsRepository],
+    user: User = Depends(get_current_user),
+) -> SearchResult:
+    await limit_search(redis, user.id)
+    return await address_search.search(payload, "website", await preferences(session, repository), redis)
 
 
 @router.post("/admin/delivery/address-search/suggest")

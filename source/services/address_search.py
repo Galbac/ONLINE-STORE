@@ -8,11 +8,11 @@ from redis.asyncio import Redis
 
 from source.config.settings import settings
 from source.schemas.pydantic.address_search import (
-    PROVIDERS, Channel, ChannelUsage, CheckResult, DailyUsage, Provider, ProviderState,
+    PROVIDERS, Channel, ChannelUsage, CheckResult, DailyUsage, Provider, ProviderState, ReversePoint,
     SearchCheck, SearchOverview, SearchPreferences, SearchQuery, SearchResult,
 )
 from source.services.address_quality import compare
-from source.services.address_providers import configured, lookup, prepare_request, requested_house
+from source.services.address_providers import configured, lookup, prepare_request, requested_house, reverse_lookup
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 HEDGE_SECONDS = 0.5
@@ -60,13 +60,18 @@ async def refresh_dadata_quota(redis: Redis) -> None:
         await pipe.execute()
 
 
-async def run_provider(client: aiohttp.ClientSession, provider: Provider, query: SearchQuery, redis: Redis) -> CheckResult:
+async def run_provider(
+    client: aiohttp.ClientSession, provider: Provider, query: SearchQuery | ReversePoint, redis: Redis,
+) -> CheckResult:
     start = monotonic()
     if not configured(provider):
         return CheckResult(provider=provider, status="unconfigured", elapsed_ms=0)
     items, candidates = [], []
     try:
-        items = await lookup(client, provider, query, candidates)
+        if isinstance(query, ReversePoint):
+            items = await reverse_lookup(client, provider, query)
+        else:
+            items = await lookup(client, provider, query, candidates)
         if items:
             status = "hint" if items[0].requires_confirmation else "ok"
         else:
@@ -85,13 +90,16 @@ async def run_provider(client: aiohttp.ClientSession, provider: Provider, query:
                        candidates=candidates if isinstance(query, SearchCheck) else [], elapsed_ms=elapsed)
 
 
-async def search(query: SearchQuery, channel: Channel, preferences: SearchPreferences, redis: Redis) -> SearchResult:
+async def search(
+    query: SearchQuery | ReversePoint, channel: Channel, preferences: SearchPreferences, redis: Redis,
+) -> SearchResult:
     start = monotonic()
-    query = prepare_request(query)
+    if isinstance(query, SearchQuery):
+        query = prepare_request(query)
     route = getattr(preferences, channel)
     remaining = [(i, p) for i, p in enumerate(route.chain()) if configured(p)]
     counts = {f"{channel}:searches": 1}
-    if query.kind == "address" and requested_house(query.query)[0]:
+    if isinstance(query, SearchQuery) and query.kind == "address" and requested_house(query.query)[0]:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as client:
             results = await asyncio.gather(*(run_provider(client, p, query, redis) for _, p in remaining))
         result = compare(results)

@@ -1072,7 +1072,7 @@ async def test_create_order_rolls_back_on_error() -> None:
             cart_item_repository=FakeCartItemRepository([build_cart_item()]),
             product_repository=FakeProductRepository([build_product()]),
             address_repository=FakeAddressRepository(SimpleNamespace(id=5, user_id=1, is_deleted=False)),
-            pickup_point_repository=FakePickupPointRepository(SimpleNamespace(id=1, is_active=True, is_deleted=False)),
+            pickup_point_repository=FakePickupPointRepository(SimpleNamespace(id=1, is_active=True, is_deleted=False, working_hours="24/7")),
             promo_code_repository=FakePromoCodeRepository(),
             promo_code_usage_repository=FakePromoCodeUsageRepository(),
             order_repository=FakeOrderRepository(fail_create=True),

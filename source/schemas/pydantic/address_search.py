@@ -32,6 +32,12 @@ class SearchPreferences(BaseModel):
     admin: ProviderRoute = Field(default_factory=ProviderRoute)
 
 
+class ReversePoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
 class SearchQuery(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     query: str = Field(min_length=3, max_length=200)

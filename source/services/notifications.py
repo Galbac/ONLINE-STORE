@@ -30,7 +30,7 @@ from source.schemas.pydantic.notifications import (
     TestTelegramRequest,
 )
 from source.utils.query_hash import build_query_hash
-from source.utils.order import get_order_status_label
+from source.utils.order import get_order_status_label, get_payment_status_label
 from source.repositories.delivery_time_slot import DeliveryTimeSlotRepository
 from source.repositories.notification import NotificationSettingsRepository
 from source.repositories.pickup_point import PickupPointRepository
@@ -431,7 +431,90 @@ class EmailService:
         await self.send_email(email=email, subject=f"По заказу {order_number} создан возврат",
             message=f"По заказу {order_number} создан возврат.", from_email=from_email, sender_name=sender_name)
 
-#TODO доделать отправку сообщения по телеграм
+def admin_order_messages(order, *, items=(), store=None, address=None, slot=None, points=0, promo=None):
+    def clean(value):
+        return " ".join(str(value or "").split())
+
+    def money(value):
+        return f"{value:.2f} ₽".replace(".", ",")
+
+    def timestamp(value):
+        local = value.astimezone(settings.tz) if value.tzinfo else value
+        return local.strftime("%d.%m.%Y, %H:%M")
+
+    lines = [f"Новый заказ {order.order_number}"]
+    if created := getattr(order, "created_date", None):
+        lines.append(timestamp(created))
+    if status := getattr(order, "status", None):
+        lines.append(get_order_status_label(status))
+    lines.extend(["", f"Покупатель · {clean(getattr(order, 'customer_name', ''))} (ID {order.user_id})"])
+    for field in ("customer_phone", "customer_email"):
+        if value := getattr(order, field, None):
+            lines.append(clean(value))
+
+    delivery = getattr(order, "delivery_type", None) == "delivery"
+    lines.extend(["", "Доставка" if delivery else "Самовывоз"])
+    if store:
+        location = ", ".join(dict.fromkeys(clean(getattr(store, k)) for k in ("name", "city", "address")
+                                           if getattr(store, k, None)))
+        lines.append(f"Магазин · {location}")
+    if delivery and address:
+        parts = [address.city, address.street, address.house]
+        for field, label in (("building", "корп."), ("apartment", "кв."), ("entrance", "подъезд"),
+                             ("floor", "этаж"), ("intercom", "домофон")):
+            if value := getattr(address, field, None):
+                parts.append(f"{label} {value}")
+        lines.append("Адрес · " + ", ".join(clean(part) for part in parts if part))
+        if getattr(address, "comment", None):
+            lines.append(f"Для курьера · {clean(address.comment)}")
+    if when := getattr(order, "preorder_at", None):
+        lines.append(f"Предзаказ · {timestamp(when)}")
+    elif day := getattr(order, "delivery_date", None):
+        interval = f" · {slot.start_time:%H:%M}–{slot.end_time:%H:%M}" if slot else ""
+        lines.append(f"{day:%d.%m.%Y}{interval}")
+    if getattr(order, "leave_at_door", False):
+        lines.append("Оставить у двери")
+    if getattr(order, "dont_ring_doorbell", False):
+        lines.append("Не звонить в дверь")
+    policy = {"call": "позвонить", "replace": "подобрать замену", "remove": "убрать из заказа"}
+    if choice := policy.get(getattr(order, "substitution_policy", None)):
+        lines.append(f"Если товара нет · {choice}")
+    if getattr(order, "comment", None):
+        lines.append(f"Комментарий · {clean(order.comment)}")
+
+    if items:
+        lines.extend(["", f"Состав заказа · {len(items)} поз."])
+        for index, item in enumerate(items, 1):
+            quantity = format(Decimal(str(item.quantity)).normalize(), "f").replace(".", ",")
+            lines.append(f"{index}. {clean(item.product_name)}\n"
+                         f"{quantity} {clean(item.unit)} × {money(item.price)} = {money(item.final_price)}")
+    lines.append("")
+    if getattr(order, "subtotal", None) is not None:
+        lines.append(f"Товары · {money(order.subtotal)}")
+    if getattr(order, "discount_amount", None):
+        lines.append(f"Скидка магазина · −{money(order.discount_amount)}")
+    if getattr(order, "promo_discount_amount", None):
+        lines.append(f"Промокод {clean(promo)} · −{money(order.promo_discount_amount)}")
+    if points:
+        lines.append(f"Бонусы · −{money(points)}")
+    if delivery:
+        lines.append(f"Доставка · {money(order.delivery_price)}")
+    lines.append(f"Итого · {money(order.final_price)}")
+    method = {"on_delivery": "При получении", "online": "Онлайн", "sbp": "СБП"}
+    if mode := getattr(order, "payment_method", None):
+        status = get_payment_status_label(order.payment_status)
+        lines.append(" · ".join(filter(None, (method.get(mode, mode), status))))
+
+    message = ""
+    for line in lines:
+        # Сохраняем позицию целиком, включая количество и стоимость.
+        if len((message + "\n" + line).encode("utf-16-le")) > 8000:
+            yield message.rstrip()
+            message = f"Заказ {order.order_number} · продолжение"
+        message = f"{message}\n{line}" if message else line
+    yield message
+
+
 class TelegramNotificationService:
     async def send_message(self, *, chat_id: str, message: str, session=None) -> None:
         if not settings.telegram.enabled:
@@ -446,7 +529,7 @@ class TelegramNotificationService:
         await asyncio.to_thread(self._send_telegram_message, chat_id, message)
 
     def _send_telegram_message(self, chat_id: str, message: str) -> None:
-        payload = urlencode({"chat_id": chat_id, "text": message}).encode("utf-8")
+        payload = urlencode({"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}).encode("utf-8")
         request = Request(
             f"https://api.telegram.org/bot{settings.telegram.bot_token}/sendMessage",
             data=payload,
@@ -472,8 +555,8 @@ class TelegramNotificationService:
             login,
         )
 
-    async def notify_admin_order_created(self, *, order_number: str, user_id: int, session=None) -> None:
-        logger.info("Order created: order_number=%s user_id=%s", order_number, user_id)
+    async def notify_admin_order_created(self, *, order, session=None, **details) -> None:
+        logger.info("Order created: order_number=%s user_id=%s", order.order_number, order.user_id)
         if not settings.telegram.enabled:
             return
         try:
@@ -482,7 +565,8 @@ class TelegramNotificationService:
                 return
             chat_id = (notification_settings.telegram_admin_chat_id if notification_settings is not None else None) or settings.telegram.admin_chat_id
             if chat_id:
-                await self.send_message(chat_id=chat_id, message=f"Новый заказ {order_number}", session=session)
+                for message in admin_order_messages(order, **details):
+                    await self.send_message(chat_id=chat_id, message=message, session=session)
         except Exception as error:
             logger.warning("Failed to notify admin about new order: %s", type(error).__name__)
 
@@ -706,9 +790,10 @@ class NotificationService:
         web_push_service=None,
         push_subscription_repository=None,
         notification_repository=None,
+        admin_details=None,
     ) -> None:
+        await telegram_service.notify_admin_order_created(order=order, session=session, **(admin_details or {}))
         if not await customer_notification_enabled(session=session, event="order_created"):
-            await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
             return
         title, message = order_notice(order, "created")
         notice = None
@@ -719,7 +804,6 @@ class NotificationService:
             )
         if order.customer_email:
             await self._send_email_safely(email_service.send_order_created_email, session=session, email=order.customer_email, order_number=order.order_number)
-        await telegram_service.notify_admin_order_created(order_number=order.order_number, user_id=order.user_id, session=session)
         if web_push_service is not None and push_subscription_repository is not None and session is not None and getattr(order, "user_id", None):
             await web_push_service.send_to_user(
                 session=session,

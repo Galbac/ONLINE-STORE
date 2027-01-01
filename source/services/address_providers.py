@@ -3,7 +3,7 @@ from collections.abc import Iterator
 
 import aiohttp
 
-from source.schemas.pydantic.address_search import Candidate, Provider, SearchQuery, Suggestion
+from source.schemas.pydantic.address_search import Candidate, Provider, ReversePoint, SearchQuery, Suggestion
 
 CITY_LIMIT = 12
 
@@ -343,3 +343,42 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
     async with response as result:
         result.raise_for_status()
         return select_rows(parse(await result.json(content_type=None), cities), request, candidates)
+
+
+async def reverse_lookup(client: aiohttp.ClientSession, provider: Provider, point: ReversePoint) -> list[Suggestion]:
+    from source.config.settings import settings
+    from source.services.address_quality import distance
+
+    config = settings.address_search
+    lat, lon = point.latitude, point.longitude
+    radius = 60
+    if provider == "photon":
+        response = client.get(
+            f"{config.photon_url.rstrip('/')}/reverse",
+            params={"lat": lat, "lon": lon, "limit": 5, "layer": "house", "radius": radius / 1000},
+            allow_redirects=False,
+        )
+        parse = photon_rows
+    elif provider == "dadata":
+        response = client.post(
+            "https://suggestions.dadata.ru/suggestions/api/4_1/rs/geolocate/address",
+            headers={"Authorization": f"Token {config.dadata_token}"},
+            json={"lat": lat, "lon": lon, "radius_meters": radius, "count": 5}, allow_redirects=False,
+        )
+        parse = dadata_rows
+    else:
+        response = client.get(
+            "https://geocode-maps.yandex.ru/v1/",
+            params={"apikey": config.yandex_key, "geocode": f"{lon},{lat}", "kind": "house",
+                    "format": "json", "lang": "ru_RU", "results": 5}, allow_redirects=False,
+        )
+        parse = yandex_rows
+    async with response as result:
+        result.raise_for_status()
+        rows = parse(await result.json(content_type=None), False)
+        origin = Suggestion(city="", latitude=lat, longitude=lon)
+        valid = (row for row in rows if not row.source_error and row.latitude is not None
+                 and row.longitude is not None and 0 < len(row.city) <= 100 and 0 < len(row.street) <= 150
+                 and 0 < len(row.house) <= 50 and len(row.building) <= 50)
+        nearest = min(valid, key=lambda row: distance(origin, row), default=None)
+        return [nearest] if nearest and distance(origin, nearest) <= radius else []

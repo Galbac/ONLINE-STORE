@@ -145,7 +145,7 @@ async def test_order_creation_succeeds_even_if_notifications_fail(monkeypatch, c
         updated_date=datetime.now(UTC),
     )
     order_repo.create.return_value = created_order
-    pickup_repo.get_by_id.return_value = SimpleNamespace(id=1, is_active=True, is_deleted=False)
+    pickup_repo.get_by_id.return_value = SimpleNamespace(id=1, is_active=True, is_deleted=False, working_hours="24/7")
 
     service = OrderService()
     request_data = OrderCreateRequest(

@@ -327,3 +327,37 @@ async def test_address_point_is_paired_and_cleared_when_moving():
                            (dict(latitude=43, longitude=48), (43, 48))]:
         await repo.update(session=session, address=address, data=AddressUpdateRequest(**data))
         assert (address.latitude, address.longitude) == expected
+
+
+@pytest.mark.asyncio
+async def test_reverse_address_selects_nearest_house_and_rejects_distant_results(monkeypatch):
+    from source.schemas.pydantic.address_search import ReversePoint
+    from source.services.address_providers import reverse_lookup
+
+    with pytest.raises(ValidationError):
+        ReversePoint(latitude=91, longitude=47)
+    point = ReversePoint(latitude=42.97, longitude=47.46)
+    client = MagicMock()
+    response = client.get.return_value.__aenter__.return_value
+    response.raise_for_status = MagicMock()
+
+    def feature(number, lat, country="RU"):
+        return {"properties": {"countrycode": country, "city": "Махачкала",
+                               "street": "Липовая", "housenumber": number},
+                "geometry": {"coordinates": [47.46, lat]}}
+    response.json = AsyncMock(return_value={"features": [
+        feature("34", 42.9704), feature("27/7", 42.9701), feature("12", 42.97, "XX"), feature("", 42.97),
+    ]})
+    houses = await reverse_lookup(client, "photon", point)
+    assert [house.house for house in houses] == ["27/7"]
+    assert client.get.call_args.kwargs["params"]["lon"] == 47.46
+    response.json.return_value = {"features": [feature("34", 42.98)]}
+    assert await reverse_lookup(client, "photon", point) == []
+
+    monkeypatch.setattr(search, "configured", lambda provider: True)
+    monkeypatch.setattr(search, "count", AsyncMock())
+    lookup = AsyncMock(side_effect=[TimeoutError(), houses])
+    monkeypatch.setattr(search, "reverse_lookup", lookup)
+    result = await search.search(point, "website", SearchPreferences(), MagicMock())
+    assert result.provider == "dadata" and result.items == houses
+    assert lookup.await_count == 2

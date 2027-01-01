@@ -96,3 +96,38 @@ async def test_failed_admin_telegram_does_not_interrupt_customer_notice_and_push
         email_service=AsyncMock(), telegram_service=telegram, web_push_service=push, push_subscription_repository=object())
     notices.create.assert_awaited_once()
     push.send_to_user.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_admin_telegram_order_details_include_products_contact_and_totals(monkeypatch):
+    from datetime import date, time
+
+    monkeypatch.setattr(settings.telegram, "enabled", True)
+    monkeypatch.setattr(settings.telegram, "admin_chat_id", "admin")
+    telegram = TelegramNotificationService()
+    sent = AsyncMock()
+    monkeypatch.setattr(telegram, "send_message", sent)
+    order = SimpleNamespace(
+        order_number="ORD-000002", user_id=4, customer_name="Иван Петров", customer_phone="+70000000000",
+        delivery_type="delivery", status="created", payment_method="on_delivery", payment_status="unpaid",
+        delivery_price=399, subtotal=1344, discount_amount=Decimal("20.10"), final_price=Decimal("1722.90"),
+        comment="Пакет\nбумажный", leave_at_door=True, delivery_date=date(2027, 1, 2),
+    )
+    item = SimpleNamespace(product_name="Яблоки", quantity=Decimal("0.500"), unit="кг", price=140, final_price=70)
+    await telegram.notify_admin_order_created(
+        order=order, items=[item], address=SimpleNamespace(city="Махачкала", street="Липовая", house="34", apartment="5"),
+        slot=SimpleNamespace(start_time=time(10), end_time=time(11)), store=SimpleNamespace(name="Победа"),
+    )
+    sent.assert_awaited_once()
+    text = sent.await_args.kwargs["message"]
+    for part in ("ORD-000002", "Иван Петров", "+70000000000", "Липовая, 34, кв. 5", "Яблоки", "0,5 кг",
+                 "−20,10 ₽", "399,00 ₽", "1722,90 ₽", "Пакет бумажный", "Победа", "Не оплачен",
+                 "02.01.2027 · 10:00–11:00", "Оставить у двери"):
+        assert part in text
+    sent.reset_mock()
+    order.delivery_type = "pickup"
+    await telegram.notify_admin_order_created(order=order, items=[item] * 200)
+    messages = [call.kwargs["message"] for call in sent.await_args_list]
+    assert len(messages) > 1 and all(len(m.encode("utf-16-le")) <= 8000 and "ORD-000002" in m for m in messages)
+    assert sum(m.count("Яблоки") for m in messages) == 200
+    assert "Самовывоз" in messages[0] and "Итого" in messages[-1]

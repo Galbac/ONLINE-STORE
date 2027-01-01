@@ -720,6 +720,7 @@ class OrderService:
         )
         products_by_id = {product.id: product for product in products}
 
+        address = time_slot = None
         address_id = None
         pickup_point_id = None
         fulfilling_store_id = session.info.get("store_id") or getattr(cart, "store_id", None)
@@ -983,7 +984,7 @@ class OrderService:
                     final_price = max(Decimal("1.00"), items_subtotal_after_promos - Decimal(deducted)) + delivery_price
             order.final_price = final_price
 
-            await order_item_repository.bulk_create(
+            order_items = await order_item_repository.bulk_create(
                 session=session,
                 items=[
                     {
@@ -1053,6 +1054,10 @@ class OrderService:
             await delivery_cache_service.invalidate_time_slots(redis_service=redis_service)
         try:
             await notification_service.notify_order_created(
+                admin_details={
+                    "items": order_items, "store": fulfillment_point, "address": address, "slot": time_slot,
+                    "points": deducted, "promo": getattr(promo_code, "code", None),
+                },
                 email_service=email_service,
                 telegram_service=telegram_service,
                 order=order,
