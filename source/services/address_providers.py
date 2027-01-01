@@ -5,6 +5,8 @@ import aiohttp
 
 from source.schemas.pydantic.address_search import Candidate, Provider, SearchQuery, Suggestion
 
+CITY_LIMIT = 12
+
 
 def configured(provider: Provider) -> bool:
     from source.config.settings import settings
@@ -233,6 +235,11 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
     request = prepare_request(request)
     city = normalized(request.city)
     house, building = requested_house(request.query) if request.kind == "address" else ("", "")
+    limit = 5
+    if request.kind == "city":
+        limit = CITY_LIMIT
+        needle = normalized(clean_city(request.query))
+        rows = iter(sorted(rows, key=lambda row: normalized(clean_city(row.city)) != needle))
     accepted, hints = [], []
     seen = set()
     for row in rows:
@@ -264,8 +271,8 @@ def select_rows(rows: Iterator[Suggestion], request: SearchQuery,
         key = tuple(map(normalized, (row.city, row.street, row.house, row.building)))
         if not reason and (key, hint) in seen:
             reason = "Адрес уже есть в списке"
-        if not reason and len(hints if hint else accepted) >= 5:
-            reason = "Достигнут лимит в пять подсказок"
+        if not reason and len(hints if hint else accepted) >= limit:
+            reason = f"Достигнут лимит подсказок ({limit})"
         decision = "rejected"
         if not reason:
             decision = "hint" if hint else "accepted"
@@ -300,6 +307,7 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
     config = settings.address_search
     request = prepare_request(request)
     cities = request.kind == "city"
+    count = CITY_LIMIT if cities else 8
     city = "" if cities else request.city
     query = clean_city(request.query) if cities else request.query
     if not query:
@@ -307,7 +315,7 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
     if city and normalized(clean_city(query)) != normalized(city):
         query = f"{city}, {query}"
     if provider == "photon":
-        params = {"q": query, "countrycode": "RU", "limit": 12}
+        params = {"q": query, "countrycode": "RU", "limit": CITY_LIMIT if cities else 12}
         if cities:
             params["layer"] = "city"
         elif requested_house(query)[0]:
@@ -318,7 +326,7 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
         parse = photon_rows
     elif provider == "dadata":
         bound = "city" if cities else "house" if requested_house(query)[0] else "street"
-        payload = {"query": query, "count": 8, "to_bound": {"value": bound}}
+        payload = {"query": query, "count": count, "to_bound": {"value": bound}}
         if cities:
             payload["from_bound"] = {"value": "city"}
         response = client.post(
@@ -327,7 +335,7 @@ async def lookup(client: aiohttp.ClientSession, provider: Provider, request: Sea
         )
         parse = dadata_rows
     else:
-        params = {"apikey": config.yandex_key, "geocode": query, "format": "json", "lang": "ru_RU", "results": 8}
+        params = {"apikey": config.yandex_key, "geocode": query, "format": "json", "lang": "ru_RU", "results": count}
         if cities:
             params["kind"] = "locality"
         response = client.get("https://geocode-maps.yandex.ru/v1/", params=params, allow_redirects=False)

@@ -82,10 +82,23 @@ def test_photon_city_house_letter_and_coordinates():
 
 def test_city_search_only_and_cap():
     data = {"features": [{"properties": {"name": f"Город {i}", "type": "city", "countrycode": "RU"}}
-                         for i in range(8)]}
+                         for i in range(15)]}
     rows = select_rows(photon_rows(data, True), SearchQuery(kind="city", query="Город"))
-    assert len(rows) == 5
+    assert len(rows) == 12
     assert all(r.street == "" and r.latitude is None for r in rows)
+
+
+def test_city_exact_match_precedes_limit_and_repeated_names():
+    names = ["Кизлярский сельсовет", "Кизлярское сельское поселение", "Кизнер", "Килер",
+             "Кизел", "Кизилюрт", *(f"Город {i}" for i in range(6))]
+    query = SearchQuery(kind="city", query="г. кизляр")
+    rows = select_rows((Suggestion(city=name) for name in [*names, "Кизляр", "КИЗЛЯР"]), query)
+    assert [row.city for row in rows] == ["Кизляр", *names[:11]]
+
+
+def test_street_suggestions_still_limited_to_five():
+    rows = (Suggestion(city="Кизляр", street=f"Улица {i}") for i in range(8))
+    assert len(select_rows(rows, SearchQuery(query="Улица"))) == 5
 
 
 @pytest.mark.parametrize("query", ["Ленина 1", "Махачкала, пл. Ленина, д. 1", "Лени 1"])
