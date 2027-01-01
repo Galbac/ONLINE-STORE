@@ -695,9 +695,12 @@ class AdminDashboardService:
             top_stock_alerts=top_stock_alerts,
         )
 
-        # Customer metrics
-        customers_res = await session.execute(select(func.count(User.id)).where(customer_scope, User.role == "customer", User.is_deleted.is_(False)))
-        total_customers = customers_res.scalar() or 0
+        # Historical LTV includes anonymized buyers. Only the directory count excludes deleted accounts.
+        customers_res = await session.execute(
+            select(func.count(User.id), func.count(User.id).filter(User.is_deleted.is_(False)))
+            .where(customer_scope, User.role == "customer")
+        )
+        historical_customers, total_customers = customers_res.one()
 
         period_buyers = {o.user_id for o in orders if o.payment_status in retained_statuses and o.status not in cancelled_statuses}
         repeat_res = await session.execute(
@@ -718,12 +721,12 @@ class AdminDashboardService:
             select(func.coalesce(func.sum(net_amount), 0)).select_from(Order)
             .join(User, User.id == Order.user_id)
             .outerjoin(refunds_by_order, refunds_by_order.c.order_id == Order.id)
-            .where(order_scope, Order.payment_status.in_(captured_statuses), User.role == "customer", User.is_deleted.is_(False)),
+            .where(order_scope, Order.payment_status.in_(captured_statuses), User.role == "customer"),
         )
         lifetime_revenue = Decimal(str(lifetime_res.scalar() or 0))
         average_ltv = (
-            (lifetime_revenue / Decimal(str(total_customers))).quantize(Decimal("0.01"))
-            if total_customers
+            (lifetime_revenue / Decimal(historical_customers)).quantize(Decimal("0.01"))
+            if historical_customers
             else Decimal("0.00")
         )
         new_customers_res = await session.execute(select(func.count(User.id)).where(

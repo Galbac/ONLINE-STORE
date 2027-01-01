@@ -74,7 +74,8 @@ class CustomerAccessService:
                 await self.redis.expire(key, limits.rate_limit_window_seconds)
             if count > limit:
                 raise HTTPException(429, "Слишком много запросов. Повторите позже.")
-        cooldown = "access:cooldown:" + target
+        # A deletion proof must not block a fresh registration for the released contact.
+        cooldown = f"account_delete:cooldown:{profile_id}" if deletion else "access:cooldown:" + target
         if not await self.redis.set_if_not_exists(cooldown, "1", ttl_seconds=RESEND_AFTER_SECONDS):
             raise HTTPException(429, "Повторный запрос возможен через минуту.")
 

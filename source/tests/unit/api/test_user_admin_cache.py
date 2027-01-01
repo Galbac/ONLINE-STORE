@@ -9,6 +9,7 @@ from source.errors.auth import PhoneNumberRejectedError
 from source.api.api_v1.views.users import delete_user_me, send_phone_otp, update_marketing_consent, update_user_me, verify_phone_otp
 from source.db.models.choises.enum import UserRole
 from source.errors.auth import PhoneOtpInvalidError
+from source.services.profile_cache import ProfileCacheService
 from source.schemas.pydantic.user import MarketingConsentUpdateRequest, PhoneVerifyOtpRequest, UserMeDeleteRequest, UserMeUpdateRequest
 
 
@@ -48,6 +49,13 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
     redis = MemoryRedis(committed)
     if role == UserRole.MANAGER:
         redis.values.update({"admin:staff:list:query": "old staff list", "admin:staff:detail:3": "old staff detail"})
+    elif operation == "delete":
+        redis.values.update(dict.fromkeys((
+            "profile:summary:3", "profile:addresses:3:1", "profile:orders:3:1", "cart:3",
+            "cart:3:store:1", "favorites:3:v2:test", "orders:detail:3:1", "orders:my:3:key",
+            "admin:orders:list:key", "admin:orders:detail:1", "admin:users:3:orders:query",
+            "orders:status:3:1", "notifications:3:key",
+        ), "old data"))
     before = redis.values.copy()
 
     async def commit():
@@ -74,6 +82,7 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
                       request=SimpleNamespace(client=SimpleNamespace(host="127.0.0.1")))
     elif operation == "delete":
         fn = delete_user_me
+        kwargs["profile_cache_service"] = ProfileCacheService()
         kwargs.update(body=UserMeDeleteRequest(password="password", confirm=True),
                       authorization="Bearer test", auth_service=AsyncMock(), user_repository=AsyncMock())
     else:
@@ -105,6 +114,8 @@ async def test_user_changes_refresh_admin_after_commit_and_preserve_other_accoun
             version = redis.values.pop('admin:dashboard:version:summary')
             assert len(version) == 32
             int(version, 16)
+            if role == UserRole.CUSTOMER:
+                assert len(redis.values.pop("notifications:version:3")) == 32
         assert redis.values == expected
 
 

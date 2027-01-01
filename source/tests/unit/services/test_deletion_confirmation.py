@@ -55,6 +55,9 @@ async def test_deletion_call_uses_profile_contact_and_dedicated_purpose(monkeypa
     monkeypatch.setattr(SmsService, "start_call", call)
     result = await service.start_deletion(user, "app", AsyncMock(), "127.0.0.1")
     assert result.verification_method == "call"
+    service.redis.set_if_not_exists.assert_awaited_once_with(
+        f"account_delete:cooldown:{user.id}", "1", ttl_seconds=result.resend_after_seconds,
+    )
     assert result.backup_call_phone == "+78000000001"
     call.assert_awaited_once_with(PHONE)
     meta = json.loads(service.redis.set_many.await_args.args[0]["access:challenge:" + result.challenge_id])

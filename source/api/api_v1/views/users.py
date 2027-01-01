@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from source.api.dependencies import get_current_user
 from source.common.commiter import Commiter
+from source.db.models.choises.enum import UserRole
 from source.db.models.user import User
 from source.errors.auth import (
     ActiveOrdersExistError,
@@ -39,6 +40,9 @@ from source.services.admin_auth_cache import AdminAuthCacheService
 from source.services.admin_staff_cache import AdminStaffCacheService
 from source.services.auth import AuthService
 from source.services.auth_cache import AuthCacheService
+from source.services.cart_cache import CartCacheService
+from source.services.favorite_cache import FavoriteCacheService
+from source.services.order_cache import OrderCacheService
 from source.services.profile_cache import ProfileCacheService
 from source.services.admin_dashboard_cache import AdminDashboardCacheService
 from source.services.redis import RedisService
@@ -251,6 +255,18 @@ async def delete_user_me(
         await redis_service.delete_by_pattern("admin:users:list:*")
         await redis_service.delete_by_pattern(f"admin:users:detail:*:{current_user.id}")
         await AdminDashboardCacheService().invalidate_summary(redis_service=redis_service)
+        if current_user.role == UserRole.CUSTOMER:
+            user_id = current_user.id
+            await profile_cache_service.delete_summary(redis_service=redis_service, user_id=user_id)
+            await profile_cache_service.invalidate_addresses(redis_service=redis_service, user_id=user_id)
+            await profile_cache_service.invalidate_orders(redis_service=redis_service, user_id=user_id)
+            await CartCacheService().invalidate_cart(redis_service=redis_service, user_id=user_id)
+            await FavoriteCacheService().invalidate(redis_service=redis_service, user_id=user_id)
+            orders = OrderCacheService()
+            await orders.invalidate_my_orders(redis_service=redis_service, user_id=user_id)
+            await orders.invalidate_detail(redis_service=redis_service, user_id=user_id)
+            await orders.invalidate_status(redis_service=redis_service, user_id=user_id)
+            await redis_service.delete_by_pattern("admin:orders:*")
         return MessageResponse(message="Аккаунт успешно удалён")
     except UserDeleteConfirmationRequiredError as error:
         await commiter.rollback()

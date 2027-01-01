@@ -54,7 +54,7 @@ class FakeSession:
 
     async def execute(self, statement):
         self.executed_count += 1
-        if getattr(statement, "is_update", False):
+        if getattr(statement, "is_update", False) and statement.table.name == RefreshToken.__tablename__:
             now = datetime.now(UTC)
             for refresh_token in self.refresh_tokens:
                 if refresh_token.revoked_at is None:
@@ -606,6 +606,10 @@ async def test_delete_user_me_success_soft_delete() -> None:
     assert user.is_active is False
     assert user.is_deleted is True
     assert user.deleted_at is not None
+    assert user.phone == "+deleted_1"
+    assert user.email is None
+    assert user.password_hash is None
+    assert user.marketing_consent is False
     assert session.flush_called is True
     assert session.added[0] is user
 

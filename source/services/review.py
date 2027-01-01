@@ -25,6 +25,12 @@ def mask_user_name(name: str | None) -> str:
     return first
 
 
+def _review_author(user: User | None) -> str:
+    if getattr(user, "is_deleted", False):
+        return "Удалённый аккаунт"
+    return mask_user_name(user.name if user else None)
+
+
 class ReviewService:
     async def get_product_reviews(
         self,
@@ -59,12 +65,11 @@ class ReviewService:
         admin_list = product_id is None
         items = []
         for r in reviews:
-            user_name = mask_user_name(r.user.name) if r.user else "Покупатель"
             fields = dict(
                 id=r.id,
                 product_id=r.product_id,
                 user_id=r.user_id,
-                user_name=user_name,
+                user_name=_review_author(r.user),
                 rating=r.rating,
                 text=r.text,
                 pros=r.pros,
@@ -140,12 +145,11 @@ class ReviewService:
             return None
         updated = await review_repository.update(session=session, review=review, is_approved=is_approved)
         await commiter.commit()
-        user_name = mask_user_name(updated.user.name) if updated.user else "Покупатель"
         return ReviewResponse(
             id=updated.id,
             product_id=updated.product_id,
             user_id=updated.user_id,
-            user_name=user_name,
+            user_name=_review_author(updated.user),
             rating=updated.rating,
             text=updated.text,
             pros=updated.pros,

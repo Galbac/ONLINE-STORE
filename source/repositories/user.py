@@ -1,9 +1,12 @@
 from datetime import datetime, time
 
-from sqlalchemy import delete, desc, func, or_, select
+from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from source.db.models.push_subscription import PushSubscription
+from source.db.models import (
+    Address, AppInstallation, BadgeUnread, Cart, Favorite, Notification, Order,
+    PushDevice, PushJob, PushSubscription, RefreshToken, StockAlert,
+)
 from source.db.models.user import User
 from source.db.models.choises.enum import UserRole
 from source.schemas.pydantic.admin_staff import AdminStaffListQueryParams
@@ -128,6 +131,33 @@ class UserRepository:
         await session.flush()
         await session.refresh(user)
         return user
+
+    async def clear_customer_profile(self, *, session: AsyncSession, user: User) -> None:
+        user.name = "Удалённый аккаунт"
+        user.phone = f"+deleted_{user.id}"
+        user.surname = user.patronymic = user.birth_date = user.city = None
+        user.email = user.telegram_chat_id = user.password_hash = None
+        user.is_email_verified = user.is_phone_verified = False
+        user.phone_verified_at = user.agreed_to_privacy_at = None
+        user.agreed_to_privacy = user.marketing_consent = False
+        user.marketing_consent_at = user.marketing_consent_ip = None
+        user.block_reason = user.unblock_reason = None
+        user.assigned_pickup_point_id = None
+
+        # Admin order details read the delivery address by ID, even after it leaves the profile.
+        used_in_order = select(Order.id).where(Order.address_id == Address.id).exists()
+        await session.execute(delete(Address).where(Address.user_id == user.id, ~used_in_order))
+        await session.execute(
+            update(Address)
+            .where(Address.user_id == user.id, Address.is_deleted.is_(False))
+            .values(is_deleted=True, is_default=False, deleted_at=user.deleted_at)
+        )
+
+        await session.execute(update(AppInstallation).where(AppInstallation.user_id == user.id).values(user_id=None))
+        tokens = select(RefreshToken.id).where(RefreshToken.user_id == user.id)
+        await session.execute(delete(PushDevice).where(PushDevice.refresh_id.in_(tokens)))
+        for model in (Cart, Favorite, StockAlert, Notification, BadgeUnread, PushJob):
+            await session.execute(delete(model).where(model.user_id == user.id))
 
     async def soft_delete(
         self,

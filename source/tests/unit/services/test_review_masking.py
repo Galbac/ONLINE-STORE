@@ -76,3 +76,20 @@ async def test_review_service_masks_user_names():
     assert response.total == 2
     assert response.items[0].user_name == "Сергей С."
     assert response.items[1].user_name == "Ек***"
+
+
+@pytest.mark.asyncio
+async def test_review_moderation_keeps_deleted_author_label():
+    review = ProductReview(
+        id=1, product_id=5, user_id=1, rating=5, text="Вкусный чай",
+        is_approved=True, created_date=datetime.now(UTC),
+    )
+    review.user = User(id=1, name="Сергей Смирнов", is_deleted=True)
+    repo = AsyncMock()
+    repo.get_by_id.return_value = repo.update.return_value = review
+    result = await ReviewService().moderate_review(
+        session=AsyncMock(), review_repository=repo, commiter=AsyncMock(),
+        review_id=review.id, is_approved=True,
+    )
+    assert result.user_name == "Удалённый аккаунт"
+    assert result.text == review.text

@@ -196,7 +196,9 @@ class UserService:
         user.is_deleted = True
         user.deleted_at = now
         user.updated_date = now
-        if settings.user_delete.anonymize:
+        if user.role == UserRole.CUSTOMER:
+            await user_repository.clear_customer_profile(session=session, user=user)
+        elif settings.user_delete.anonymize:
             user.name = f"deleted_user_{user.id}"
             user.phone = f"+deleted_{user.id}"
             user.email = None
