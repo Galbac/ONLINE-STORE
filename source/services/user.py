@@ -126,6 +126,10 @@ class UserService:
         name = update_data.get("name")
         if name is not None:
             user.name = name
+        if "surname" in update_data:
+            user.surname = update_data["surname"]
+        if "city" in update_data:
+            user.city = update_data["city"]
 
         if "marketing_consent" in update_data:
             marketing_consent = update_data["marketing_consent"]

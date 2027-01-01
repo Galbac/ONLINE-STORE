@@ -317,6 +317,33 @@ async def test_update_user_me_name_success() -> None:
 
 
 @pytest.mark.asyncio
+async def test_update_user_me_surname_and_city() -> None:
+    user = build_user()
+    response = await execute_update_current_user_profile(
+        session=FakeSession(execute_results=[user]),
+        data=UserMeUpdateRequest(surname="  Петров  ", city="  Ростов-на-Дону "),
+    )
+
+    assert response.surname == user.surname == "Петров"
+    assert response.city == user.city == "Ростов-на-Дону"
+    assert user.email == "ivan@example.com"
+
+    response = await execute_update_current_user_profile(
+        session=FakeSession(execute_results=[user]),
+        data=UserMeUpdateRequest(city=None),
+    )
+    assert response.surname == "Петров"
+    assert response.city is None
+
+
+@pytest.mark.parametrize("field", ["surname", "city"])
+@pytest.mark.parametrize("value", ["   ", "а" * 101])
+def test_update_user_me_rejects_invalid_profile_text(field: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        UserMeUpdateRequest.model_validate({field: value})
+
+
+@pytest.mark.asyncio
 async def test_update_user_me_phone_success() -> None:
     user = build_user()
     session = FakeSession(execute_results=[user, None])

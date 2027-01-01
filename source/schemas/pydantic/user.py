@@ -14,11 +14,13 @@ class UserMeUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
+    surname: str | None = Field(default=None, min_length=1, max_length=100)
+    city: str | None = Field(default=None, min_length=1, max_length=100)
     phone: str | None = Field(default=None, min_length=5, max_length=32)
     email: EmailStr | None = None
     marketing_consent: bool | None = None
 
-    @field_validator("name", "phone", mode="before")
+    @field_validator("name", "surname", "city", "phone", mode="before")
     @classmethod
     def strip_string(cls, value: str | None) -> str | None:
         if isinstance(value, str):
