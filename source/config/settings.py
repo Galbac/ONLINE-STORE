@@ -252,9 +252,9 @@ class PasswordResetSettings(BaseSettings):
 
 class RegisterOtpSettings(BaseSettings):
     otp_ttl_seconds: int = Field(default=300, alias="REGISTER_OTP_TTL_SECONDS")
-    rate_limit_by_phone: int = Field(default=5, alias="REGISTER_OTP_RATE_LIMIT_BY_PHONE")
-    rate_limit_by_email: int = Field(default=5, alias="REGISTER_OTP_RATE_LIMIT_BY_EMAIL")
-    rate_limit_by_ip: int = Field(default=15, alias="REGISTER_OTP_RATE_LIMIT_BY_IP")
+    rate_limit_by_phone: int = Field(default=10, alias="REGISTER_OTP_RATE_LIMIT_BY_PHONE")
+    rate_limit_by_email: int = Field(default=10, alias="REGISTER_OTP_RATE_LIMIT_BY_EMAIL")
+    rate_limit_by_ip: int = Field(default=50, alias="REGISTER_OTP_RATE_LIMIT_BY_IP")
     rate_limit_window_seconds: int = Field(default=600, alias="REGISTER_OTP_RATE_LIMIT_WINDOW_SECONDS")
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
