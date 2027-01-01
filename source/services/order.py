@@ -5,9 +5,11 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
+from source.utils.schedule import preorder_label
 from source.errors.auth import OrderDeliveryPriceChangedError, OrderPriceChangedError
 from source.utils.money import validate_calculated_amount
 from source.services import tbank
+from source.services.order_hours import order_window, requires_slot, slot_in_store_hours, store_schedule, validate_preorder
 from source.services.store_catalog import StoreCatalogService
 from source.repositories.discount import DiscountRepository
 from source.repositories.loyalty import LoyaltyRepository
@@ -522,7 +524,7 @@ class OrderService:
 
         slot_id = getattr(order, "delivery_time_slot_id", None)
         slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
-        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else preorder_label(order)
         response = OrderDetailResponse(
             id=order.id,
             order_number=order.order_number,
@@ -761,6 +763,15 @@ class OrderService:
             raise OrderPickupPointInactiveError
         if cart.store_id != fulfilling_store_id:
             raise OrderPriceChangedError
+        week = store_schedule(fulfillment_point, store_settings)
+        window = order_window(week)
+        if not window.is_open and window.opens_at:
+            window.requires_slot = await requires_slot(
+                session, delivery_settings_repository, delivery_time_slot_repository, data.delivery_type, fulfilling_store_id,
+            )
+        validate_preorder(window, data)
+        preorder_at = window.opens_at if data.delivery_time_slot_id is None else None
+
         original_products_by_id = products_by_id
         scoped_products = await StoreCatalogService().scope_products(
             session=session, products=products, store_id=fulfilling_store_id, for_update=True,
@@ -776,12 +787,9 @@ class OrderService:
                 warehouse_external_1c_id=fulfillment_point.external_1c_id,
             )
 
-        if (
-            data.delivery_time_slot_id is not None
-            and data.delivery_date is not None
-            and delivery_time_slot_service is not None
-            and delivery_time_slot_repository is not None
-        ):
+        if data.delivery_time_slot_id is not None:
+            if data.delivery_date is None or delivery_time_slot_service is None or delivery_time_slot_repository is None:
+                raise DeliveryTimeSlotUnavailableError
             current_settings = await delivery_settings_repository.get_settings(session=session)
             if current_settings is not None and not current_settings.has_time_slots:
                 raise DeliveryTimeSlotUnavailableError
@@ -797,6 +805,7 @@ class OrderService:
                     lead_minutes=getattr(current_settings, "slot_lead_minutes", 45),
                 )
                 or time_slot.delivery_type != data.delivery_type
+                or not slot_in_store_hours(week, data.delivery_date, time_slot.start_time, time_slot.end_time)
                 or (data.delivery_type == "delivery" and time_slot.pickup_point_id is not None)
                 or (
                     data.delivery_type == "pickup"
@@ -928,7 +937,8 @@ class OrderService:
                 payment_method=data.payment_method,
                 payment_status="unpaid",
                 delivery_type=data.delivery_type,
-                delivery_date=data.delivery_date,
+                preorder_at=preorder_at,
+                delivery_date=preorder_at.date() if preorder_at else data.delivery_date,
                 delivery_time_slot_id=data.delivery_time_slot_id,
                 delivery_price=delivery_price,
                 subtotal=cart_snapshot.subtotal,

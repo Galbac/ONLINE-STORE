@@ -58,14 +58,23 @@ class SmsService:
             raise PhoneVerificationUnavailableError
         return result
 
-    async def start_call(self, phone: str) -> tuple[str, str]:
+    async def start_call(self, phone: str) -> tuple[str, str, str | None]:
         result = await self._callcheck("add", phone=phone.lstrip("+"))
-        check_id, number = result.get("check_id"), result.get("call_phone")
+        check_id = result.get("check_id")
         if not isinstance(check_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", check_id):
             raise PhoneVerificationUnavailableError
-        if not isinstance(number, str) or not re.fullmatch(r"[+]?[1-9][0-9]{6,14}", number):
+
+        def destination(field: str) -> str | None:
+            number = result.get(field)
+            if isinstance(number, str) and re.fullmatch(r"[+]?[1-9][0-9]{6,14}", number):
+                return "+" + number.lstrip("+")
+            return None
+
+        primary = destination("call_phone")
+        if primary is None:
             raise PhoneVerificationUnavailableError
-        return check_id, "+" + number.lstrip("+")
+        backup = destination("call_phone2")
+        return check_id, primary, backup if backup != primary else None
 
     async def call_status(self, check_id: str) -> str:
         result = await self._callcheck("status", check_id=check_id)

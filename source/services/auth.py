@@ -137,9 +137,9 @@ class AuthService:
         )
 
         ttl = settings.register_otp.otp_ttl_seconds
-        call_phone = challenge_id = None
+        call_phone = backup_call_phone = challenge_id = None
         if method == "call":
-            check_id, call_phone = await SmsService().start_call(data.phone)
+            check_id, call_phone, backup_call_phone = await SmsService().start_call(data.phone)
             challenge_id = token_urlsafe(24)
             await redis_service.set(
                 f"register_otp:call:{data.phone}:{email}", f"{challenge_id}:{check_id}", ttl_seconds=ttl,
@@ -161,7 +161,7 @@ class AuthService:
 
         return SendRegisterOtpResponse(
             message=message, email=email, verification_method=method,
-            call_phone=call_phone, challenge_id=challenge_id,
+            call_phone=call_phone, backup_call_phone=backup_call_phone, challenge_id=challenge_id,
             expires_in=ttl, cooldown_seconds=60,
         )
 

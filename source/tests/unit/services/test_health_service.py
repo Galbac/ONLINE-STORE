@@ -534,3 +534,22 @@ async def test_cached_online_health_cannot_override_missing_one_c_configuration(
     else:
         assert result.status == "disabled"
         assert not result.enabled and not result.available
+
+
+@pytest.mark.asyncio
+async def test_staff_summary_isolates_failures_and_omits_internal_data():
+    config = build_config(protect=True)
+    config.one_c = SimpleNamespace(sync_enabled=False)
+    report = await HealthService().summary(
+        session=object(), config=config,
+        database_health_checker=FakeDatabaseHealthChecker(fail=RuntimeError("private credentials")),
+        redis_service=FakeRedisService(),
+        storage_service=FakeStorageService(result={"readable": True, "writable": False}),
+        health_cache_service=HealthCacheService(), one_c_integration_service=FakeOneCIntegrationService(),
+    )
+    assert report.database.status == "error"
+    assert report.storage.status == "error"
+    assert report.redis.status == "ok"
+    assert report.one_c.status == "disabled"
+    assert "private" not in report.model_dump_json()
+    assert "secret" not in report.model_dump_json()

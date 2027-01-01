@@ -176,7 +176,7 @@ async def test_selected_registration_method_is_enforced_and_single_use(
     phone = f"+7995{uuid4().int % 10**7:07d}"
     delivery = AsyncMock()
     sms = AsyncMock()
-    start = AsyncMock(return_value=("check-id", "+78000000000"))
+    start = AsyncMock(return_value=("check-id", "+78000000000", "+78000000001"))
     status = AsyncMock(side_effect=["400", "401"])
     monkeypatch.setattr(SmsService, "send_code", sms)
     monkeypatch.setattr(SmsService, "start_call", start)
@@ -200,6 +200,7 @@ async def test_selected_registration_method_is_enforced_and_single_use(
         assert start.await_count == int(method == "call")
         if method == "call":
             assert challenge.call_phone == "+78000000000"
+            assert challenge.backup_call_phone == "+78000000001"
             code = "call"
         else:
             sender = delivery.send_register_otp_email if method == "email" else sms

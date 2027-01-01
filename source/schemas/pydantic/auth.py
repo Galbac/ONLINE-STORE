@@ -33,6 +33,7 @@ class SendRegisterOtpRequest(BaseModel):
 class SendRegisterOtpResponse(BaseModel):
     verification_method: RegistrationMethod = "email"
     call_phone: str | None = None
+    backup_call_phone: str | None = None
     challenge_id: str | None = None
     message: str = "Код подтверждения отправлен на указанную почту"
     email: EmailStr

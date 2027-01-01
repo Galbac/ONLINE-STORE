@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -37,3 +39,15 @@ class HealthOneCResponse(BaseModel):
     available: bool
     latency_ms: int | None = None
     message: str | None = None
+
+
+class HealthCheck(BaseModel):
+    status: Literal["ok", "error", "disabled"]
+    latency_ms: int | None = None
+
+
+class AdminSystemHealth(BaseModel):
+    database: HealthCheck
+    redis: HealthCheck
+    storage: HealthCheck
+    one_c: HealthCheck

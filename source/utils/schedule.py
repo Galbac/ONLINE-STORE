@@ -198,3 +198,8 @@ def calculate_schedule_status(
             return False, "Закрыто до завтра"
     except Exception:
         return True, "Открыто"
+
+
+def preorder_label(order) -> str | None:
+    opening = getattr(order, "preorder_at", None)
+    return f"Предзаказ · обработка с {opening.astimezone(settings.tz):%H:%M}" if opening else None

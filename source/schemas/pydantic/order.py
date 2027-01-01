@@ -21,6 +21,7 @@ class OrderCreateRequest(BaseModel):
     customer_name: str = Field(min_length=1, max_length=100)
     customer_phone: str = Field(min_length=5, max_length=32)
     customer_email: EmailStr | None = None
+    preorder_at: datetime | None = None
     delivery_date: date | None = None
     delivery_time_slot_id: DatabaseId | None = Field(default=None, gt=0)
     comment: str | None = Field(default=None, max_length=500)

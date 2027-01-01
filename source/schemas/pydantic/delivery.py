@@ -458,7 +458,16 @@ class DeliveryZoneShortResponse(BaseModel):
     name: str
 
 
+class OrderWindow(BaseModel):
+    is_open: bool
+    opens_at: datetime | None = None
+    closes_at: datetime | None = None
+    message: str | None = None
+    requires_slot: bool | None = None
+
+
 class DeliveryCalculateResponse(BaseModel):
+    order_window: OrderWindow | None = None
     available: bool
     delivery_price: Decimal | None = None
     free_delivery_from: Decimal | None = None

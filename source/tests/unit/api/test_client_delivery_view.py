@@ -183,7 +183,7 @@ async def test_get_delivery_time_slots_success():
         pickup_point_id=None,
         address_id=None,
         city=None,
-        session=AsyncMock(),
+        session=AsyncMock(info={}),
         redis_service=AsyncMock(),
         delivery_time_slot_service=service,
         delivery_cache_service=AsyncMock(),
@@ -242,7 +242,7 @@ async def test_calculate_delivery_success():
 
     response = await unwrap(calculate_delivery)(
         body=body,
-        session=AsyncMock(),
+        session=AsyncMock(info={}),
         redis_service=AsyncMock(),
         delivery_service=service,
         delivery_zone_service=AsyncMock(),
@@ -331,7 +331,7 @@ async def test_calculate_delivery_with_cart_total_and_address_id():
         response = await unwrap(calculate_delivery)(
             body=body,
             authorization="Bearer test_token",
-            session=AsyncMock(),
+            session=AsyncMock(info={}),
             redis_service=AsyncMock(),
             delivery_service=service,
             delivery_zone_service=AsyncMock(),
@@ -376,3 +376,54 @@ async def test_calculate_delivery_validation_error_returns_localized_field_detai
     assert exc.value.status_code == 400
     assert "order_amount" in exc.value.detail or "Сумма заказа" in exc.value.detail
     assert "должно быть больше" in exc.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["delivery", "pickup"])
+async def test_checkout_schedule_is_scoped_without_mutating_cached_quote_or_slots(method):
+    from source.utils.schedule import get_default_schedule
+
+    week = get_default_schedule()
+    week[0]["open_time"] = "10:00"
+    points = AsyncMock()
+    points.get_active_by_id.return_value = SimpleNamespace(schedule=week)
+    session = AsyncMock(info={"store_id": 2})
+    settings = AsyncMock()
+    settings.get_settings.return_value = SimpleNamespace(has_time_slots=True)
+    intervals = AsyncMock()
+    intervals.has_intervals.return_value = True
+    service = AsyncMock()
+    quote = DeliveryCalculateResponse(available=True, message="OK", delivery_price=0)
+    service.calculate.return_value = quote
+    pickup = 5 if method == "pickup" else None
+    store = pickup or 2
+    body = {"delivery_type": method, "order_amount": 2000}
+    if pickup:
+        body["pickup_point_id"] = pickup
+    else:
+        body.update(city="Кизляр", street="Мира", house="1")
+    result = await unwrap(calculate_delivery)(
+        body=body, session=session, delivery_service=service, delivery_settings_repository=settings,
+        pickup_point_repository=points, slot_repository=intervals,
+    )
+    points.get_active_by_id.assert_awaited_once_with(session=session, pickup_point_id=store)
+    intervals.has_intervals.assert_awaited_once_with(session=session, delivery_type=method, store_id=store)
+    assert result.order_window.requires_slot
+    assert quote.order_window is None
+
+    monday = date(2030, 4, 1)
+    slots = DeliveryTimeSlotsResponse(
+        date=monday, delivery_type=method, items=[
+            dict(id=1, start_time="09:00", end_time="11:00", label="Утро", available=True),
+            dict(id=2, start_time="10:00", end_time="11:00", label="День", available=True),
+            dict(id=3, start_time="21:00", end_time="23:00", label="Вечер", available=True),
+        ],
+    )
+    service.get_available_slots.return_value = slots
+    response = await unwrap(get_delivery_time_slots)(
+        date_=monday, delivery_type=method, city=None, address_id=None, pickup_point_id=pickup,
+        session=session, delivery_time_slot_service=service, pickup_point_repository=points,
+    )
+    points.get_active_by_id.assert_awaited_with(session=session, pickup_point_id=store)
+    assert [slot.id for slot in response.items] == [2]
+    assert len(slots.items) == 3

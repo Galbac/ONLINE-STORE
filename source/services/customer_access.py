@@ -68,10 +68,10 @@ class CustomerAccessService:
         if deletion:
             meta["purpose"] = "delete"
         values = {}
-        call_phone = None
+        call_phone = backup_call_phone = None
         try:
             if data.method == "call":
-                meta["check_id"], call_phone = await SmsService().start_call(target)
+                meta["check_id"], call_phone, backup_call_phone = await SmsService().start_call(target)
             else:
                 code = str(100000 + randbelow(900000))
                 if data.method == "sms":
@@ -85,7 +85,8 @@ class CustomerAccessService:
         values[key] = json.dumps(meta)
         await self.redis.set_many(values, ttl_seconds=limits.otp_ttl_seconds)
         return AccessChallenge(
-            challenge_id=challenge_id, call_phone=call_phone, expires_in=limits.otp_ttl_seconds,
+            challenge_id=challenge_id, call_phone=call_phone, backup_call_phone=backup_call_phone,
+            expires_in=limits.otp_ttl_seconds,
             resend_after_seconds=RESEND_AFTER_SECONDS,
         )
 

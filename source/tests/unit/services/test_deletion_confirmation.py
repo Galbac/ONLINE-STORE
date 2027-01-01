@@ -51,10 +51,11 @@ async def test_deletion_call_uses_profile_contact_and_dedicated_purpose(monkeypa
     service.deletion_method = AsyncMock(return_value="call")
     service.redis.incr.return_value = 1
     service.redis.set_if_not_exists.return_value = True
-    call = AsyncMock(return_value=("provider-check", "+79990000002"))
+    call = AsyncMock(return_value=("provider-check", "+79990000002", "+78000000001"))
     monkeypatch.setattr(SmsService, "start_call", call)
     result = await service.start_deletion(user, "app", AsyncMock(), "127.0.0.1")
     assert result.verification_method == "call"
+    assert result.backup_call_phone == "+78000000001"
     call.assert_awaited_once_with(PHONE)
     meta = json.loads(service.redis.set_many.await_args.args[0]["access:challenge:" + result.challenge_id])
     assert meta["purpose"] == "delete"

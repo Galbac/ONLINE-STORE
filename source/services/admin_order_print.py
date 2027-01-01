@@ -3,6 +3,7 @@ from decimal import Decimal
 from hashlib import sha256
 from html import escape
 
+from source.utils.schedule import preorder_label
 from source.config.settings import settings
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError, OrderNotFoundError, OrderPrintFormatError
 from source.repositories.loyalty import LoyaltyRepository
@@ -55,7 +56,7 @@ class AdminOrderPrintService:
 
         slot_id = getattr(order, "delivery_time_slot_id", None)
         slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
-        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else preorder_label(order)
         picking_list = [
             (line.id, line.product_id, line.product_name, str(line.quantity), line.unit)
             for line in order_items

@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+from source.utils.schedule import preorder_label
 from source.repositories.address_review import delivery_completed
 from source.config.settings import settings
 from source.repositories.loyalty import LoyaltyRepository
@@ -260,7 +261,7 @@ class AdminOrderService:
 
         slot_id = getattr(order, "delivery_time_slot_id", None)
         slot = await delivery_time_slot_repository.get_by_id(session=session, slot_id=slot_id) if slot_id is not None else None
-        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else None
+        slot_label = (slot.label or f"{slot.start_time:%H:%M}–{slot.end_time:%H:%M}") if slot is not None else preorder_label(order)
         cancelled_by = getattr(order, "cancelled_by", None)
         response = AdminOrderDetailResponse(
             id=order.id,

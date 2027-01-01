@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy import cast, Date, desc, func, or_, select, String, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.utils.schedule import preorder_label
 from source.config.settings import settings
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
@@ -679,6 +680,7 @@ class OrderRepository:
             payment_status=order.payment_status,
             delivery_type=order.delivery_type,
             delivery_date=getattr(order, "delivery_date", None),
+            delivery_time_slot_label=preorder_label(order),
             items_count=getattr(order, "items_count", None),
             customer_name=order.customer_name,
             customer_phone=order.customer_phone,

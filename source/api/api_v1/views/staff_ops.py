@@ -150,7 +150,7 @@ async def get_orders_for_assembly(
     items = []
     for order in orders:
         item = order_repository._build_admin_order_response(order)
-        item.delivery_time_slot_label = slots.get(order.delivery_time_slot_id)
+        item.delivery_time_slot_label = slots.get(order.delivery_time_slot_id) or item.delivery_time_slot_label
         items.append(item)
     return AdminOrderListResponse(items=items, total=total, page=page, limit=limit, pages=(total + limit - 1) // limit)
 
@@ -330,7 +330,7 @@ async def get_courier_orders_queue(
                 for field in CourierOrderAddressResponse.model_fields
             })
         item = order_repository._build_admin_order_response(order)
-        item.delivery_time_slot_label = slots.get(order.delivery_time_slot_id)
+        item.delivery_time_slot_label = slots.get(order.delivery_time_slot_id) or item.delivery_time_slot_label
         items.append(CourierOrderListItemResponse(
             **item.model_dump(),
             address=delivery_address, comment=order.comment,

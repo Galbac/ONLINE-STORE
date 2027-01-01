@@ -53,6 +53,7 @@ from source.errors.auth import (
     OneCSyncError,
 )
 from source.errors.delivery import (
+    StoreHoursChangedError,
     DeliveryMinOrderAmountError,
     DeliveryDisabledError,
     DeliveryUnavailableError,
@@ -528,6 +529,9 @@ async def cancel_order(
         409: {
             "description": "Изменение корзины, недействительный промокод или конфликт ключа оформления",
             "content": {"application/json": {"examples": {
+                "hoursChanged": {"summary": "Изменилось время работы магазина", "value": {
+                    "code": "STORE_HOURS_CHANGED", "detail": "Проверьте время получения.",
+                }},
                 "unavailableItems": {"summary": "Остаток в магазине изменился", "value": {
                     "code": "UNAVAILABLE_ITEMS", "detail": "Некоторые товары недоступны",
                     "items": [{"product_id": 1, "name": "Яблоки", "reason": "Недостаточно товара в магазине",
@@ -589,7 +593,7 @@ async def create_order(
     loyalty_service: FromDishka[LoyaltyService] = None,
 ) -> OrderCreateResponse:
     # Пропускаем новые необязательные поля, чтобы старые клиенты могли повторить запрос.
-    exclude = {field for field in ("expected_delivery_price", "expected_items") if getattr(body, field) is None}
+    exclude = {field for field in ("expected_delivery_price", "expected_items", "preorder_at") if getattr(body, field) is None}
     request_hash = hashlib.sha256(body.model_dump_json(exclude=exclude).encode()).hexdigest()
     if idempotency_key:
         if len(idempotency_key) > 128:
@@ -676,6 +680,8 @@ async def create_order(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Пользователь заблокирован или удалён",
         ) from error
+    except StoreHoursChangedError as error:
+        return JSONResponse(status_code=409, content={"code": "STORE_HOURS_CHANGED", "detail": str(error)})
     except OrderMaintenanceError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

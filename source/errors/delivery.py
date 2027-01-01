@@ -1,3 +1,7 @@
+class StoreHoursChangedError(Exception):
+    pass
+
+
 class DeliveryDisabledError(Exception):
     pass
 

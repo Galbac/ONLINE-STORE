@@ -1,7 +1,7 @@
-from datetime import date
+from datetime import date, time
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Body, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from redis.asyncio import Redis
@@ -12,7 +12,8 @@ from source.repositories.settings import SettingsRepository
 from source.schemas.pydantic.constraints import DatabaseId
 from source.schemas.pydantic.settings import mobile_home_settings
 from source.services.store_routes import store_route
-from source.api.dependencies import resolve_current_user
+from source.api.dependencies import resolve_current_user, select_store_context
+from source.services.order_hours import order_window, requires_slot, slot_in_store_hours, store_schedule
 from source.errors.delivery import (
     DeliveryAddressAccessDeniedError,
     DeliveryDateInPastError,
@@ -202,8 +203,19 @@ async def calculate_route(payload: StoreRouteRequest, destination: tuple[float, 
     return route
 
 
+async def _checkout_schedule(session, points, store_id):
+    if store_id is None:
+        return None
+    point = await points.get_active_by_id(session=session, pickup_point_id=store_id)
+    if point is None:
+        raise PickupPointNotFoundError
+    defaults = None if point.schedule else await SettingsRepository().get(session=session)
+    return store_schedule(point, defaults)
+
+
 @router.get(
     "/delivery/time-slots",
+    dependencies=[Depends(select_store_context)],
     response_model=DeliveryTimeSlotsResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
@@ -236,7 +248,7 @@ async def get_delivery_time_slots(
             address_id=address_id,
             city=city,
         )
-        return await delivery_time_slot_service.get_available_slots(
+        slots = await delivery_time_slot_service.get_available_slots(
             session=session,
             redis_service=redis_service,
             delivery_cache_service=delivery_cache_service,
@@ -246,6 +258,13 @@ async def get_delivery_time_slots(
             order_repository=order_repository,
             query=query,
         )
+        store_id = pickup_point_id if delivery_type == "pickup" and pickup_point_id else session.info.get("store_id")
+        week = await _checkout_schedule(session, pickup_point_repository, store_id)
+        # The same cached delivery slots can be shared by stores with different opening hours.
+        return slots.model_copy(update={"items": [
+            slot for slot in slots.items
+            if slot_in_store_hours(week, date_, time.fromisoformat(slot.start_time), time.fromisoformat(slot.end_time))
+        ]})
     except ValidationError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -265,6 +284,7 @@ async def get_delivery_time_slots(
 
 @router.post(
     "/delivery/calculate",
+    dependencies=[Depends(select_store_context)],
     response_model=DeliveryCalculateResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
@@ -293,6 +313,7 @@ async def calculate_delivery(
     delivery_zone_repository: FromDishka[DeliveryZoneRepository] = None,
     address_repository: FromDishka[AddressRepository] = None,
     pickup_point_repository: FromDishka[PickupPointRepository] = None,
+    slot_repository: FromDishka[DeliveryTimeSlotRepository] = None,
 ) -> DeliveryCalculateResponse | JSONResponse:
     try:
         data = DeliveryCalculateRequest.model_validate(body)
@@ -303,7 +324,7 @@ async def calculate_delivery(
                 session=session,
                 redis_service=redis_service,
             )
-        return await delivery_service.calculate(
+        quote = await delivery_service.calculate(
             session=session,
             redis_service=redis_service,
             delivery_cache_service=delivery_cache_service,
@@ -315,6 +336,15 @@ async def calculate_delivery(
             user_id=current_user.id if current_user is not None else None,
             data=data,
         )
+        store_id = data.pickup_point_id if data.delivery_type == "pickup" else session.info.get("store_id")
+        if store_id is None or not quote.available:
+            return quote
+        week = await _checkout_schedule(session, pickup_point_repository, store_id)
+        window = order_window(week)
+        window.requires_slot = await requires_slot(
+            session, delivery_settings_repository, slot_repository, data.delivery_type, store_id,
+        )
+        return quote.model_copy(update={"order_window": window})
     except ValidationError as error:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

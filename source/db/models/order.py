@@ -40,6 +40,7 @@ class Order(IdBigIntPkMixin, CreateUpdateMixin, Base):
     payment_method: Mapped[str | None] = mapped_column(String(50))
     payment_status: Mapped[str | None] = mapped_column(String(50), index=True)
     delivery_type: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    preorder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivery_date: Mapped[date | None] = mapped_column(Date)
     delivery_time_slot_id: Mapped[int | None]
     delivery_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, server_default="0", nullable=False)

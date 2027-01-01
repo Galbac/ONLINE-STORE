@@ -248,10 +248,11 @@ class UserService:
             raise PhoneOtpRateLimitError
 
         if method == "call":
-            check_id, number = await SmsService().start_call(user.phone)
+            check_id, number, backup_call_phone = await SmsService().start_call(user.phone)
             await redis_service.set(f"phone_call:{user.id}:{user.phone}", check_id, ttl_seconds=300)
             return PhoneChallengeResponse(
-                verification_method="call", message="Позвоните для подтверждения номера", call_phone=number,
+                verification_method="call", message="Позвоните для подтверждения номера",
+                call_phone=number, backup_call_phone=backup_call_phone,
             )
 
         code = "1234" if self._phone_test_mode_enabled() else f"{secrets.randbelow(10000):04d}"

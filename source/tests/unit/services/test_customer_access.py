@@ -88,7 +88,7 @@ async def test_app_phone_sign_in_from_challenge_to_session(monkeypatch, method):
     service.redis.incr.return_value = 1
     service.redis.set_if_not_exists.return_value = True
     sms = AsyncMock()
-    call = AsyncMock(return_value=("check", "+79990000002"))
+    call = AsyncMock(return_value=("check", "+79990000002", "+78000000001"))
     status = AsyncMock(side_effect=["400", "401"])
     monkeypatch.setattr(SmsService, "send_code", sms)
     monkeypatch.setattr(SmsService, "start_call", call)
@@ -109,6 +109,7 @@ async def test_app_phone_sign_in_from_challenge_to_session(monkeypatch, method):
         sms.assert_not_awaited()
         call.assert_awaited_once_with(PHONE)
         assert challenge.call_phone == "+79990000002"
+        assert challenge.backup_call_phone == "+78000000001"
         proof = AccessConfirm(challenge_id=challenge.challenge_id)
         assert (await service.confirm(proof)).step == "pending"
         service.auth.issue_session.assert_not_awaited()

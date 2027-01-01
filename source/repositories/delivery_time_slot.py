@@ -13,6 +13,13 @@ class DeliveryTimeSlotRepository:
         result = await session.execute(select(DeliveryTimeSlot.delivery_type).distinct())
         return set(result.scalars())
 
+    async def has_intervals(self, *, session: AsyncSession, delivery_type: str, store_id: int) -> bool:
+        point = DeliveryTimeSlot.pickup_point_id
+        scope = point.is_(None) if delivery_type == "delivery" else or_(point.is_(None), point == store_id)
+        # A disabled schedule must not allow orders without an interval.
+        query = select(DeliveryTimeSlot.id).where(DeliveryTimeSlot.delivery_type == delivery_type, scope)
+        return bool(await session.scalar(select(query.exists())))
+
     async def get_by_id(self, *, session: AsyncSession, slot_id: int, for_update: bool = False) -> DeliveryTimeSlot | None:
         statement = select(DeliveryTimeSlot).where(DeliveryTimeSlot.id == slot_id)
         if for_update:

@@ -78,7 +78,7 @@ async def test_phone_call_requires_confirmed_provider_status(monkeypatch, config
     redis.set_if_not_exists.return_value = True
     user = SimpleNamespace(id=11, phone="+79990000003", is_active=True, is_deleted=False, is_phone_verified=False)
     provider = AsyncMock(side_effect=[
-        {"check_id": "test-123", "call_phone": "78000000000"},
+        {"check_id": "test-123", "call_phone": "78000000000", "call_phone2": "+78000000001"},
         {"check_status": 400}, {"check_status": 401},
     ])
     monkeypatch.setattr(SmsService, "_callcheck", provider)
@@ -88,6 +88,7 @@ async def test_phone_call_requires_confirmed_provider_status(monkeypatch, config
     )
     assert result.verification_method == "call"
     assert result.call_phone == "+78000000000"
+    assert result.backup_call_phone == "+78000000001"
     redis.set.assert_awaited_once_with("phone_call:11:+79990000003", "test-123", ttl_seconds=300)
     redis.get.return_value = "test-123"
     session = AsyncMock()
@@ -162,3 +163,18 @@ async def test_sms_only_retries_connect_timeouts(monkeypatch, configured, error,
         await SmsService().send_code(phone="+79990000003", code="8542")
     assert post.await_count == expected_calls
     assert all(call.kwargs["allow_redirects"] is False for call in post.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backup,expected", [
+    (None, None), ("", None), ("+78000000000", None), ("+78000000001#123", None),
+    (78000000001, None), ("78000000001", "+78000000001"),
+])
+async def test_call_backup_is_optional_validated_and_distinct(monkeypatch, backup, expected):
+    data = {"check_id": "test-123", "call_phone": "78000000000"}
+    if backup is not None:
+        data["call_phone2"] = backup
+    provider = AsyncMock(return_value=data)
+    monkeypatch.setattr(SmsService, "_callcheck", provider)
+    assert await SmsService().start_call("+79990000003") == ("test-123", "+78000000000", expected)
+    provider.assert_awaited_once_with("add", phone="79990000003")

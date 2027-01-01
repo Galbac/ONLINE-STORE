@@ -51,6 +51,7 @@ class PhoneChallengeResponse(BaseModel):
     message: str
     verification_method: PhoneMethod
     call_phone: str | None = None
+    backup_call_phone: str | None = None
 
 
 class PhoneVerifyOtpRequest(BaseModel):

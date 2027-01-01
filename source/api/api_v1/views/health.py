@@ -1,14 +1,18 @@
 from secrets import compare_digest
 
 from dishka.integrations.fastapi import FromDishka, inject
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from source.api.dependencies import require_permission
 from source.config.settings import Settings, settings
-from source.schemas.pydantic.health import HealthDbResponse, HealthOneCResponse, HealthRedisResponse, HealthResponse, HealthStorageResponse
-from source.services.health_cache import HealthCacheService
+from source.schemas.pydantic.health import (
+    AdminSystemHealth, HealthDbResponse, HealthOneCResponse,
+    HealthRedisResponse, HealthResponse, HealthStorageResponse,
+)
 from source.services.health import HealthService
+from source.services.health_cache import HealthCacheService
 from source.services.one_c import OneCIntegrationService
 from source.services.redis import RedisService
 from source.services.storage import StorageService
@@ -101,31 +105,10 @@ async def get_one_c_health(
         authorization=authorization,
         x_internal_token=x_internal_token,
     )
-    use_cache = (
-        config.one_c.sync_enabled
-        and bool(config.one_c.api_url)
-        and config.app.health_1c_cache_ttl_seconds > 0
+    response = await health_service.cached_one_c(
+        config=config, redis_service=redis_service, health_cache_service=health_cache_service,
+        one_c_integration_service=one_c_integration_service,
     )
-    response = await health_cache_service.get_1c_status(redis_service=redis_service) if use_cache else None
-    if response is None or not response.enabled:
-        try:
-            response = await health_service.check_1c(
-                config=config,
-                one_c_integration_service=one_c_integration_service,
-            )
-        except Exception:
-            response = HealthOneCResponse(
-                status="error",
-                enabled=True,
-                available=False,
-                message="Сервис 1С недоступен",
-            )
-        if use_cache:
-            await health_cache_service.set_1c_status(
-                redis_service=redis_service,
-                response=response,
-                ttl_seconds=config.app.health_1c_cache_ttl_seconds,
-            )
     if response.status == "error":
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -142,18 +125,13 @@ async def get_redis_health(
     config: FromDishka[Settings] = None,
     redis_service: FromDishka[RedisService] = None,
 ):
-    import time
-
     verify_internal_health_token(config=config, authorization=authorization, x_internal_token=x_internal_token)
     if redis_service is None:
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis service not available"})
     try:
-        start = time.perf_counter()
-        await redis_service.set("healthcheck_ping", "ok", ttl_seconds=5)
-        val = await redis_service.get("healthcheck_ping")
-        latency = round((time.perf_counter() - start) * 1000, 2)
-        if val in ("ok", b"ok"):
-            return {"status": "ok", "service": "redis", "latency_ms": latency}
+        response = await HealthService().check_redis(redis_service=redis_service)
+        if response.status == "ok":
+            return response.model_dump()
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis invalid response"})
     except Exception:
         return JSONResponse(status_code=503, content={"status": "error", "message": "Redis unavailable"})
@@ -175,3 +153,29 @@ def verify_internal_health_token(
             token = value
     if not expected_token or not token or not compare_digest(token.encode("utf-8"), expected_token.encode("utf-8")):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
+
+
+@router.get(
+    "/admin/system/health",
+    response_model=AdminSystemHealth,
+    response_model_exclude_none=True,
+    dependencies=[Depends(require_permission("admin:settings:read"))],
+)
+@inject
+async def get_admin_system_health(
+    response: Response,
+    session: FromDishka[AsyncSession],
+    config: FromDishka[Settings],
+    redis_service: FromDishka[RedisService],
+    health_service: FromDishka[HealthService],
+    database_health_checker: FromDishka[DatabaseHealthChecker],
+    storage_service: FromDishka[StorageService],
+    health_cache_service: FromDishka[HealthCacheService],
+    one_c_integration_service: FromDishka[OneCIntegrationService],
+) -> AdminSystemHealth:
+    response.headers["Cache-Control"] = "no-store"
+    return await health_service.summary(
+        session=session, config=config, redis_service=redis_service, database_health_checker=database_health_checker,
+        storage_service=storage_service, health_cache_service=health_cache_service,
+        one_c_integration_service=one_c_integration_service,
+    )

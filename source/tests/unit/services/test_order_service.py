@@ -31,7 +31,7 @@ from source.schemas.pydantic.order import OrderCancelRequest, OrderCreateRequest
 from source.schemas.pydantic.order import OrderDetailResponse, OrderMyListQueryParams, OrderMyListResponse, OrderShortResponse, OrderStatusResponse
 from source.services.cart import CartCalculatorService, CartService
 from source.services.delivery import DeliveryService, DeliveryTimeSlotService, DeliveryZoneService
-from source.errors.delivery import DeliveryTimeSlotUnavailableError
+from source.errors.delivery import DeliveryTimeSlotUnavailableError, StoreHoursChangedError
 from source.services.delivery_cache import DeliveryCacheService
 from source.services.one_c import OneCIntegrationService
 from source.services.order import OrderService
@@ -573,6 +573,8 @@ async def execute_create_order(
     accepted_terms_version=None,
     delivery_date=None,
     time_slot=None,
+    preorder_at=None,
+    has_intervals=False,
 ):
     user = SimpleNamespace(id=1, is_active=True, is_deleted=False, is_phone_verified=True, role=UserRole.CUSTOMER) if user is None else user
     items = [build_cart_item()] if items is None else items
@@ -580,10 +582,12 @@ async def execute_create_order(
     cart = SimpleNamespace(id=10, user_id=1, promo_code_id=None if promo_code is None else promo_code.id) if cart is None else cart
     cart.store_id = 1
     address = SimpleNamespace(id=5, user_id=1, is_deleted=False) if address is None else address
-    pickup_point = SimpleNamespace(id=1, is_active=True, is_deleted=False) if pickup_point is None else pickup_point
+    if pickup_point is None:
+        pickup_point = SimpleNamespace(id=1, is_active=True, is_deleted=False, working_hours="24/7")
     commiter = FakeCommiter()
     cart_item_repository = FakeCartItemRepository(items)
     order_repository = FakeOrderRepository(fail_create=fail_create)
+    order_repository.count_orders_by_time_slot = AsyncMock(return_value=0)
     order_item_repository = FakeOrderItemRepository()
     payment_repository = FakePaymentRepository()
     cart_cache_service = FakeCartCacheService()
@@ -603,6 +607,7 @@ async def execute_create_order(
             delivery_type=delivery_type,
             payment_method=payment_method,
             delivery_date=delivery_date,
+            preorder_at=preorder_at,
             delivery_time_slot_id=time_slot.id if time_slot is not None else None,
             address_id=5 if delivery_type == "delivery" else None,
             pickup_point_id=1 if delivery_type == "pickup" else None,
@@ -631,7 +636,10 @@ async def execute_create_order(
         delivery_zone_service=DeliveryZoneService(),
         delivery_cache_service=delivery_cache_service or DeliveryCacheService(),
         delivery_time_slot_service=DeliveryTimeSlotService() if time_slot is not None else None,
-        delivery_time_slot_repository=SimpleNamespace(get_by_id=AsyncMock(return_value=time_slot)),
+        delivery_time_slot_repository=SimpleNamespace(
+            get_by_id=AsyncMock(return_value=time_slot),
+            has_intervals=AsyncMock(return_value=has_intervals or time_slot is not None),
+        ),
         payment_service=PaymentService(),
         cart_cache_service=cart_cache_service,
         order_cache_service=order_cache_service,
@@ -1826,3 +1834,51 @@ async def test_customer_order_detail_keeps_complete_address_and_refreshes_legacy
         cache.values["orders:detail:1:101"] = cached.model_dump_json(exclude={"address": {"building", "entrance", "floor", "intercom"}})
     response = await execute_get_order_detail(address=address, order_cache_service=cache)
     assert response.address.model_dump() == vars(address)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["pickup", "delivery"])
+async def test_closed_branch_only_accepts_confirmed_preorder(method):
+    from source.config.settings import settings
+    from source.utils.schedule import get_default_schedule, preorder_label
+
+    today = datetime.now(settings.tz).date()
+    opening = datetime.combine(today + timedelta(days=1), time(8), tzinfo=settings.tz)
+    week = get_default_schedule()
+    week[today.weekday()]["is_day_off"] = True
+    branch = SimpleNamespace(id=1, is_active=True, schedule=week)
+    args = dict(delivery_type=method, pickup_point=branch)
+    product = build_product()
+    before = product.reserved_quantity
+    for timestamp in (None, opening - timedelta(minutes=1), opening + timedelta(days=1)):
+        with pytest.raises(StoreHoursChangedError):
+            await execute_create_order(**args, preorder_at=timestamp, product=product)
+    assert product.reserved_quantity == before
+
+    result = await execute_create_order(**args, preorder_at=opening)
+    order = result.order_repository.order
+    assert order.delivery_date == opening.date()
+    assert order.preorder_at == opening
+    assert preorder_label(order) == "Предзаказ · обработка с 08:00"
+
+    with pytest.raises(StoreHoursChangedError):
+        await execute_create_order(**args, has_intervals=True, preorder_at=opening)
+    slot = SimpleNamespace(
+        id=3, is_active=True, delivery_type=method, pickup_point_id=None,
+        weekdays="0,1,2,3,4,5,6", start_time=time(7), end_time=time(9), orders_limit=5, label=None,
+    )
+    with pytest.raises(DeliveryTimeSlotUnavailableError):
+        await execute_create_order(**args, delivery_date=opening.date(), time_slot=slot)
+    slot.start_time = time(8)
+    result = await execute_create_order(**args, delivery_date=opening.date(), time_slot=slot)
+    assert result.order_repository.order.delivery_time_slot_id == slot.id
+    assert result.order_repository.order.preorder_at is None
+
+    for day in week:
+        day["is_day_off"] = True
+    with pytest.raises(StoreHoursChangedError):
+        await execute_create_order(**args, preorder_at=opening)
+    branch.schedule = None
+    branch.working_hours = "Круглосуточно"
+    with pytest.raises(StoreHoursChangedError):
+        await execute_create_order(**args, preorder_at=opening)
