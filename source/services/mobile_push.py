@@ -2,6 +2,7 @@ import asyncio
 import time
 from decimal import Decimal
 from functools import lru_cache
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import google.auth
@@ -17,6 +18,7 @@ from source.db.models.product_stock import ProductStock
 from source.repositories.product import ProductRepository
 from source.db.models.push_subscription import PushSubscription
 from source.repositories.push_subscription import PushSubscriptionRepository
+from source.services.app_badge import badge_count
 from source.services.notifications import cancellation_body
 from source.services.web_push import WebPushService
 
@@ -63,6 +65,12 @@ def _push_text(job) -> tuple[str, str]:
 
 
 def fcm_payload(job):
+    badge = getattr(job, "badge", None)
+    if job.kind == "badge":
+        return {"message": {"fid": job.token, "apns": {
+            "headers": {"apns-collapse-id": "badge", "apns-push-type": "alert", "apns-expiration": str(int(time.time()) + 600)},
+            "payload": {"aps": {"badge": badge}},
+        }}}
     image = public_image(job.image)
     title, body = _push_text(job)
     notification = {"title": title[:80], "body": body[:200]}
@@ -71,6 +79,9 @@ def fcm_payload(job):
         "payload": {"aps": {"sound": "default"}},
         "headers": {"apns-expiration": str(int(time.time()) + 600), "apns-collapse-id": str(job.id)},
     }
+    if badge is not None:
+        apns["payload"]["aps"]["badge"] = badge
+        android["notification_count"] = badge
     if image:
         android["image"] = image
         apns["fcm_options"] = {"image": image}
@@ -80,6 +91,7 @@ def fcm_payload(job):
             "fid": job.token,
             "notification": notification,
             "data": {
+                **({"badge": str(badge)} if badge is not None else {}),
                 "user_id": str(job.user_id), "url": job.url, "kind": job.kind, "id": str(job.id),
                 **({"store_id": str(job.banner_store_id)} if getattr(job, "banner_store_id", None) else {}),
                 **({"notice_id": job.event.removeprefix("inbox:")} if job.kind == "inbox" else {}),
@@ -369,10 +381,11 @@ async def deliver_next(session):
             await session.execute(text("UPDATE push_jobs SET status='skipped' WHERE id=:id"), {"id": job.id})
             return True
     state = "skipped"
-    audience_matches = job.kind == "test" or job.kind.startswith("staff-") or job.role == "customer"
+    audience_matches = job.kind in ("test", "badge") or job.kind.startswith("staff-") or job.role == "customer"
     consent = job.kind not in ("campaign", "cart", "coupons", "banner") or job.marketing_consent
     if job.active and job.enabled and audience_matches and consent:
         if job.device_id:
+            job = SimpleNamespace(**job._mapping, badge=await badge_count(session, job.user_id))
             try:
                 state = await asyncio.to_thread(send_fcm, job)
             except Exception as error:

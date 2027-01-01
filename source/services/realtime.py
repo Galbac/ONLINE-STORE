@@ -12,7 +12,7 @@ from source.config.settings import settings
 from source.db.models.choises.enum import UserRole
 
 PUBLIC = frozenset({"catalog", "banners", "coupons", "delivery", "settings", "reviews"})
-PERSONAL = frozenset({"support", "orders", "cart", "favorites", "notifications", "loyalty", "account", "addresses"})
+PERSONAL = frozenset({"badge", "support", "orders", "cart", "favorites", "notifications", "loyalty", "account", "addresses"})
 
 
 @dataclass(frozen=True)

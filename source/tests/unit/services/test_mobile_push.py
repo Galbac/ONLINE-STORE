@@ -29,6 +29,7 @@ def test_delivery_outcomes_and_native_message(code, error, expected, monkeypatch
         url="/product/apple",
         image="https://shop.test/fruit.png",
         kind="campaign",
+        badge=5,
     )
     monkeypatch.setattr(settings.fcm, "project_id", "pobeda-test")
     with (
@@ -45,6 +46,9 @@ def test_delivery_outcomes_and_native_message(code, error, expected, monkeypatch
         assert payload["fid"] == "device" and payload["data"]["user_id"] == "9"
         assert payload["android"]["notification"]["image"] == payload["apns"]["fcm_options"]["image"] == job.image
         assert payload["apns"]["payload"]["aps"]["mutable-content"] == 1
+        assert payload["apns"]["payload"]["aps"]["badge"] == 5
+        assert payload["android"]["notification"]["notification_count"] == 5
+        assert payload["data"]["badge"] == "5"
 
 
 def test_photo_needs_https_and_has_no_credentials(monkeypatch):

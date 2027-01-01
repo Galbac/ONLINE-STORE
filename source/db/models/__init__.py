@@ -20,7 +20,7 @@ from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
 from source.db.models.order_status_history import OrderStatusHistory
-from source.db.models.mobile_push import PushDevice, PushJob, PushPolicy
+from source.db.models.mobile_push import BadgeUnread, PushDevice, PushJob, PushPolicy
 from source.db.models.notification import Notification, NotificationLog, NotificationSettings
 from source.db.models.push_subscription import PushSubscription
 from source.db.models.payment import Payment
@@ -71,6 +71,7 @@ __all__ = (
     "Notification",
     "NotificationLog",
     "NotificationSettings",
+    "BadgeUnread",
     "PushDevice",
     "PushJob",
     "PushPolicy",

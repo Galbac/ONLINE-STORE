@@ -19,11 +19,50 @@ from source.db.models.mobile_push import PushDevice, PushJob, PushPolicy
 from source.db.models.refresh_token import RefreshToken
 from source.db.models.user import User
 from source.schemas.pydantic.constraints import DatabaseId
+from source.services.app_badge import badge_count, read_chat, read_order
 from source.services.mobile_push import public_image
 from source.services.redis import RedisService
 from source.services.web_push import WebPushService
 
 router = APIRouter(tags=["push-notifications"])
+
+
+class ChatRead(BaseModel):
+    ticket_id: DatabaseId
+    through_reply: int = Field(ge=0, le=2**63 - 1)
+
+
+class OrderRead(BaseModel):
+    order_id: DatabaseId
+    status: str = Field(max_length=50)
+    payment_status: str | None = Field(max_length=50)
+    sync_status: str = Field(max_length=50)
+
+
+@router.get("/notifications/badge")
+@inject
+async def get_badge(
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+) -> dict[str, int]:
+    return {"count": await badge_count(session, current_user.id)}
+
+
+@router.patch("/notifications/badge")
+@inject
+async def mark_badge_read(
+    body: ChatRead | OrderRead,
+    current_user: User = Depends(get_current_user),
+    session: FromDishka[AsyncSession] = None,
+    commiter: FromDishka[Commiter] = None,
+) -> dict[str, int]:
+    if isinstance(body, ChatRead):
+        await read_chat(session, current_user.id, body.ticket_id, body.through_reply)
+    else:
+        await read_order(session, current_user.id, body.order_id, body.status, body.payment_status, body.sync_status)
+    count = await badge_count(session, current_user.id)
+    await commiter.commit()
+    return {"count": count}
 
 
 class Installation(BaseModel):

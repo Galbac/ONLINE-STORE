@@ -1,10 +1,21 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from source.db.models.base import Base
 from source.db.models.mixins.id_int_pk import IdBigIntPkMixin
+
+
+class BadgeUnread(IdBigIntPkMixin, Base):
+    __tablename__ = "badge_unread"
+    __table_args__ = (CheckConstraint("num_nonnulls(ticket_id, order_id)=1", name="one_source"),)
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(Text)
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey("feedbacks.id", ondelete="CASCADE"), index=True)
+    reply_id: Mapped[int | None] = mapped_column(ForeignKey("feedback_replies.id", ondelete="CASCADE"))
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
 
 
 class PushDevice(IdBigIntPkMixin, Base):
