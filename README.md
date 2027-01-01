@@ -51,7 +51,7 @@
 ./scripts/compose-shared.sh prod ps
 ```
 
-Команда `scripts/prepare_shared_nginx.sh /path/to/911` подготавливает конфигурацию доменов и отдельные nginx snippets в checkout проекта 911. В `docker/nginx/Dockerfile.nginx.preprod` того проекта должны быть инструкции `COPY ./docker/nginx/pobeda.conf /etc/nginx/conf.d/pobeda.conf` и `COPY ./docker/nginx/pobeda/ /etc/nginx/pobeda/`. До перезапуска общего nginx получите сертификат для обоих доменов в его существующей папке Certbot. После обновления API nginx автоматически обновляет адрес upstream через Docker DNS.
+Команда `scripts/prepare_shared_nginx.sh /path/to/911` подготавливает конфигурацию доменов и отдельные nginx snippets в checkout проекта 911. В `docker/nginx/Dockerfile.nginx.preprod` того проекта должны быть инструкции `COPY ./docker/nginx/pobeda.conf /etc/nginx/conf.d/pobeda.conf` и `COPY ./docker/nginx/pobeda/ /etc/nginx/pobeda/`. До перезапуска общего nginx получите сертификат для `pobedakiz.ru` и `api.pobedakiz.ru`, а также отдельный сертификат для `admin.pobedakiz.ru` в существующей папке Certbot. Ссылки `/admin` на витрине перенаправляются на поддомен. Панель использует собственную сессию и сохраняет пути разделов `/admin/…`. После обновления API nginx автоматически обновляет адрес upstream через Docker DNS.
 
 Запускайте команды из корня backend через `scripts/compose.sh`. Скрипт передаёт Compose нужный файл настроек и имя проекта. Исходники Next.js для серверной сборки должны лежать рядом в `../GroceryStore-front`.
 
@@ -59,7 +59,7 @@
 | --- | --- | --- | --- |
 | local | `.env` | `grocerystore` | localhost |
 | test | `.env.test` | `grocerystore-test` | Задайте тестовые домены перед первым запуском |
-| prod | `.env.prod` | `grocerystore-prod` | pobedakiz.ru и api.pobedakiz.ru |
+| prod | `.env.prod` | `grocerystore-prod` | pobedakiz.ru, api.pobedakiz.ru и admin.pobedakiz.ru |
 
 Локальный стек использует существующий `docker-compose.dev.yml` и его тома.
 
