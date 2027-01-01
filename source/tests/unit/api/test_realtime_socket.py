@@ -74,3 +74,33 @@ async def test_order_burst_preserves_first_and_last_updates_and_does_not_delay_s
     await asyncio.wait_for(realtime.publish(ws, client, "test", None, None), timeout=2)
     assert sent == [(100.25, [topic]), (100.5, ["support"]), (102.25, [topic])]
     assert identify.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_support_returns_contact_and_message_errors_without_input(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    ws = MagicMock(spec=WebSocket)
+    ws.client_state = ws.application_state = WebSocketState.CONNECTED
+    ws.client = None
+    ws.send_json = AsyncMock()
+    limits = MagicMock()
+    limits.pipeline.return_value.__aenter__.return_value = MagicMock(execute=AsyncMock(return_value=[1, True]))
+    ws.app.state.dishka_container.get = AsyncMock(return_value=limits)
+    monkeypatch.setattr(realtime.db_helper, "session_factory", MagicMock())
+    ws.receive = AsyncMock(side_effect=[
+        {"type": "websocket.receive", "text": json.dumps({
+            "request_id": 1, "support": "create",
+            "data": {"name": "Я", "email": "private@bad", "phone": "1" * 51, "subject": "Заказ", "message": "123"},
+        })},
+        {"type": "websocket.disconnect"},
+    ])
+
+    await realtime.receive_support(ws, "", None)
+
+    reply = ws.send_json.await_args.args[0]
+    assert reply["status"] == 422
+    assert {item["loc"][-1] for item in reply["detail"]} == {"name", "email", "phone", "message"}
+    assert all(set(item) == {"loc", "msg"} and item["msg"] for item in reply["detail"])
+    assert "private@bad" not in str(reply)

@@ -4,13 +4,14 @@ import time
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from redis.asyncio import Redis
 from starlette.websockets import WebSocketState
 
 from source.api.api_v1.views.delivery import calculate_route, route_destination
 from source.api.api_v1.views.feedback import handle_support
 from source.schemas.pydantic.feedback import FeedbackFrame
-from source.utils.validation import validate_no_null_characters
+from source.utils.validation import format_validation_error_message, validate_no_null_characters
 from source.api.dependencies import resolve_access_token, resolve_current_user_by_payload
 from source.config.settings import settings
 from source.db.db_helper import db_helper
@@ -176,6 +177,14 @@ async def receive_support(ws: WebSocket, token: str, redis: RedisService):
             if exc.status_code == 401 and token:
                 raise
             result = {"status": exc.status_code, "error": exc.detail}
+        except ValidationError as exc:
+            result = {"status": 422, "error": "Проверьте данные обращения"}
+            if frame.support == "create" and exc.title == "FeedbackCreateRequest":
+                result["detail"] = [
+                    {"loc": ["body", *issue["loc"]], "msg": format_validation_error_message(issue["msg"])}
+                    for issue in exc.errors(include_input=False)
+                    if issue["loc"] in {("name",), ("email",), ("phone",), ("message",), ("subject",), ("order_id",)}
+                ]
         except ValueError:
             result = {"status": 422, "error": "Проверьте данные обращения"}
         if socket_closed(ws):
