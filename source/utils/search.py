@@ -59,10 +59,10 @@ def _word_variants(word: str) -> str:
 def _word_pattern(word: str, *, prefix: bool) -> str:
     pattern = _word_variants(word)
     if prefix:
-        # У неполного слова разрешаем лишь замену внутри префикса.
+        # У неполного слова разрешаем одну замену после первой буквы.
         # Удаление буквы превращало «молко» в «моло» и находило весь молочный раздел.
         if len(word) >= 4:
-            starts = "|".join(word[:i] + "[а-яa-z]" + word[i + 1:] for i in range(1, len(word) - 1))
+            starts = "|".join(word[:i] + "[а-яa-z]" + word[i + 1:] for i in range(1, len(word)))
             pattern = f"({pattern}|({starts})[а-яa-z]+)"
         else:
             pattern += "[а-яa-z]*"

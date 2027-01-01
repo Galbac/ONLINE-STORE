@@ -109,6 +109,27 @@ class ProductRepository:
             ProductStock.pickup_point_id == store_id,
         )))
 
+    @staticmethod
+    def _product_matches(value: str):
+        clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", value, flags=re.IGNORECASE).strip()
+        search_conditions = [
+            catalog_matches(Category.name, value),
+            catalog_matches(Product.name, value),
+            catalog_matches(Product.food_info["brand"].as_string(), value),
+            catalog_matches(Product.description, value),
+            text_matches(Product.article, value),
+            text_matches(Product.barcode, value),
+            catalog_matches(Product.search_keywords, value),
+            typo_matches(func.concat_ws(
+                " ", Product.name, Category.name, Product.food_info["brand"].as_string(), Product.search_keywords,
+            ), value),
+        ]
+        if clean_q and clean_q != value:
+            search_conditions.append(text_matches(Product.article, clean_q))
+        if (product_id := _search_product_id(clean_q)) is not None:
+            search_conditions.append(Product.id == product_id)
+        return or_(*search_conditions)
+
     @classmethod
     def _admin_statement(cls, *, query: AdminProductFilters):
         statement = (
@@ -143,9 +164,7 @@ class ProductRepository:
         if query.q is not None:
             statement = statement.where(
                 or_(
-                    catalog_matches(Product.name, query.q),
-                    text_matches(Product.article, query.q),
-                    text_matches(Product.barcode, query.q),
+                    cls._product_matches(query.q),
                     text_matches(Product.external_1c_id, query.q),
                 ),
             )
@@ -524,31 +543,13 @@ class ProductRepository:
 
     def _search_statement(self, *, query: ProductSearchQueryParams, category_ids: set[int] | None):
         price, old_price = self._store_prices(query.store_id)
-        clean_q = re.sub(r"^(арт|art)\.?\s*[:\-]?\s*", "", query.q, flags=re.IGNORECASE).strip()
-        search_conditions = [
-            catalog_matches(Category.name, query.q),
-            catalog_matches(Product.name, query.q),
-            catalog_matches(Product.food_info["brand"].as_string(), query.q),
-            catalog_matches(Product.description, query.q),
-            text_matches(Product.article, query.q),
-            text_matches(Product.barcode, query.q),
-            catalog_matches(Product.search_keywords, query.q),
-            typo_matches(func.concat_ws(
-                " ", Product.name, Category.name, Product.food_info["brand"].as_string(), Product.search_keywords,
-            ), query.q),
-        ]
-        if clean_q and clean_q != query.q:
-            search_conditions.append(text_matches(Product.article, clean_q))
-        if (product_id := _search_product_id(clean_q)) is not None:
-            search_conditions.append(Product.id == product_id)
-
         statement = (
             select(Product, Category)
             .outerjoin(Category, Product.category_id == Category.id)
             .where(
                 Product.is_active.is_(True),
                 Product.is_deleted.is_(False),
-                or_(*search_conditions),
+                self._product_matches(query.q),
             )
         )
         if category_ids is not None:

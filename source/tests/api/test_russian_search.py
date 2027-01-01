@@ -18,6 +18,7 @@ from source.repositories.category import CategoryRepository
 from source.repositories.delivery_zone import DeliveryZoneRepository
 from source.repositories.pickup_point import PickupPointRepository
 from source.repositories.product import ProductRepository
+from source.schemas.pydantic.admin_product import AdminProductListQueryParams
 from source.schemas.pydantic.product import ProductListQueryParams, ProductSearchQueryParams
 from source.tests.api.test_profile_address_concurrency import address_database
 from source.tests.api.test_staff_operation_boundaries import staff_api
@@ -142,6 +143,46 @@ async def test_delivery_tariff_is_visible_even_outside_the_filtered_admin_page(a
 
 
 @pytest.mark.asyncio
+async def test_admin_product_search_includes_catalog_matches_and_keeps_admin_filters(address_database):
+    factory, _ = address_database
+    async with factory() as session:
+        category = Category(name="Напитки", slug=uuid4().hex)
+        session.add(category)
+        await session.flush()
+
+        def add(name, **fields):
+            product = Product(
+                name=name, category_id=category.id, slug=uuid4().hex, price=90, unit="шт", **fields,
+            )
+            session.add(product)
+            return product
+
+        juice = add(
+            "Сок яблочный", article="MKH-0042", barcode="4601234567890", external_1c_id="one-c-42",
+            food_info={"brand": "Садовый"}, search_keywords="нектар", description="Прямой отжим",
+        )
+        hidden = add("Яблоки Гала", is_active=False)
+        add("Яблочное пюре", is_deleted=True)
+        await session.flush()
+        repo = ProductRepository()
+
+        async def search(q, **filters):
+            query = AdminProductListQueryParams(q=q, category_id=category.id, sort="name_asc", **filters)
+            rows = await repo.admin_get_list(session=session, query=query)
+            return [row.id for row in rows], await repo.admin_count(session=session, query=query)
+
+        assert await search("ябла", limit=1) == ([juice.id], 2)
+        assert await search("ябла", page=2, limit=1) == ([hidden.id], 2)
+        assert await search("ябла", is_active=False) == ([hidden.id], 1)
+        for q in [
+            "ябла", "СОК ЯБЛА", "яблочынй", "z,kjxysq", "yablochnyy", "нектар", "Садовый",
+            "напитки", "отжим", "арт. MKH-0042", "4601234567890", "one-c-42", str(juice.id),
+        ]:
+            assert await search(q, is_active=True) == ([juice.id], 1), q
+        assert await search("ябл.*") == ([], 0)
+
+
+@pytest.mark.asyncio
 async def test_catalog_typos_respect_store_discount_and_new_products(address_database):
     factory, _ = address_database
     async with factory() as session:
@@ -176,7 +217,7 @@ async def test_catalog_typos_respect_store_discount_and_new_products(address_dat
             query = ProductSearchQueryParams(q=q, store_id=store.id, sort="price_asc", **filters)
             return [row.id for row in await repo.search_active(session=session, query=query)]
 
-        for q in ["оващи", "яблки", "яблокии", "ялбоки", "ялбоко", "яблоко"]:
+        for q in ["оващи", "ябла", "яблки", "яблокии", "ялбоки", "ялбоко", "яблоко"]:
             assert await search(q) == [sale, recent]
         assert await search("ялбако") == []
         assert await search("ялбоки гала") == [sale]
