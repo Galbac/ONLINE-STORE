@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import aliased
 
 from source.config.settings import settings
@@ -10,7 +10,9 @@ from source.db.models.banner import Banner
 from source.db.models.category import Category
 from source.db.models.delivery_zone import DeliveryZone
 from source.db.models.choises.enum import UserRole
-from source.db.models.feedback import Feedback
+from source.db.models.discount import Discount
+from source.db.models.feedback import Feedback, FeedbackReply
+from source.db.models.notification import NotificationSettings
 from source.db.models.loyalty import LoyaltyAccount, LoyaltyTransaction
 from source.db.models.order import Order
 from source.db.models.order_item import OrderItem
@@ -24,7 +26,9 @@ from source.db.models.upload import Upload
 from source.db.models.user import User
 from source.errors.auth import AdminAuthAccessDeniedError, InactiveUserError
 from source.repositories.order import (
+    ASSEMBLY_ORDER_STATUSES,
     CAPTURED_ORDER_PAYMENT_STATUSES,
+    COURIER_ORDER_STATUSES,
     PROFILE_ORDER_STATUS_GROUPS,
     successful_refunds_by_order,
 )
@@ -72,7 +76,27 @@ class AdminDashboardService:
     async def get_navigation_counts(self, *, session, user: User, permission_service) -> dict[str, int]:
         permissions = permission_service.get_user_permissions(role=user.role)
         counts = []
-        for key, model in (("products", Product), ("categories", Category), ("promo_codes", PromoCode)):
+        store_id = getattr(user, "assigned_pickup_point_id", None)
+        order_counts = []
+        if "admin:orders:read" in permissions:
+            order_counts.extend((
+                func.count(Order.id).filter(Order.status == "new").label("orders"),
+                func.coalesce(func.max(Order.id), 0).label("latest_order_id"),
+            ))
+        if "admin:orders:pick" in permissions:
+            order_counts.append(func.count(Order.id).filter(Order.status.in_(ASSEMBLY_ORDER_STATUSES)).label("assembly"))
+        if "admin:orders:deliver" in permissions:
+            order_counts.append(func.count(Order.id).filter(
+                Order.delivery_type == "delivery", Order.status.in_(COURIER_ORDER_STATUSES),
+            ).label("courier"))
+        if order_counts:
+            orders = select(*order_counts)
+            if store_id is not None:
+                orders = orders.where(Order.fulfilling_store_id == store_id)
+            counts.extend(orders.subquery().c)
+        for key, model in (
+            ("products", Product), ("categories", Category), ("promo_codes", PromoCode), ("discounts", Discount),
+        ):
             if f"admin:{key}:read" in permissions:
                 counts.append(select(func.count(model.id)).where(model.is_deleted.is_(False)).scalar_subquery().label(key))
         if "admin:settings:read" in permissions:
@@ -86,12 +110,32 @@ class AdminDashboardService:
         if "admin:staff:read" in permissions:
             counts.append(users.where(User.role.in_(STAFF_ROLES)).scalar_subquery().label("staff"))
         if user.role in {UserRole.ADMIN, UserRole.MANAGER}:
-            new_feedback = select(func.count(Feedback.id)).where(Feedback.status == "new")
-            counts.append(new_feedback.scalar_subquery().label("feedback"))
+            counts.append(select(func.count(ProductReview.id)).scalar_subquery().label("reviews"))
+            tickets = select(func.count(Feedback.id)).where(Feedback.status == "new")
+            latest_ticket = select(func.coalesce(func.max(Feedback.id), 0))
+            replies = select(func.coalesce(func.max(FeedbackReply.id), 0)).where(FeedbackReply.from_support.is_(False))
+            if store_id is not None:
+                # Match the audience of staff push notifications.
+                branch_orders = select(Order.id).where(Order.fulfilling_store_id == store_id)
+                branch_ticket = Feedback.order_id.in_(branch_orders)
+                tickets = tickets.where(branch_ticket)
+                latest_ticket = latest_ticket.where(branch_ticket)
+                replies = replies.where(FeedbackReply.feedback_id.in_(select(Feedback.id).where(branch_ticket)))
+            counts.append(tickets.scalar_subquery().label("feedback"))
+            counts.append(latest_ticket.scalar_subquery().label("latest_feedback_id"))
+            counts.append(replies.scalar_subquery().label("latest_customer_reply_id"))
+            volume = select(case(
+                (NotificationSettings.admin_order_sound_enabled, NotificationSettings.admin_order_sound_volume),
+                else_=0,
+            )).order_by(NotificationSettings.id).limit(1)
+            counts.append(func.coalesce(volume.scalar_subquery(), 1).label("alert_volume"))
         if not counts:
             return {}
         result = await session.execute(select(*counts))
-        return dict(result.mappings().one())
+        snapshot = dict(result.mappings().one())
+        if "alert_volume" in snapshot:
+            snapshot["alert_volume"] = round(snapshot["alert_volume"] * 100)
+        return snapshot
 
     def _scope_summary(self, *, response: AdminDashboardResponse, permissions: list[str]) -> AdminDashboardResponse:
         can_read_sales = "admin:dashboard:sales:read" in permissions
